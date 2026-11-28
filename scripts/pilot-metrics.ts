@@ -344,10 +344,16 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   const missingRunOrders = [...factOrderIds].filter((orderId) => !runOrderIds.has(orderId)).sort();
   const missingFactOrders = [...runOrderIds].filter((orderId) => !factOrderIds.has(orderId)).sort();
   if (missingRunOrders.length > 0) {
-    runError = `no eligible FORMAL calculation run for financial order(s): ${missingRunOrders.join(", ")}`;
+    runError = [
+      runError,
+      `no eligible FORMAL calculation run for financial order(s): ${missingRunOrders.join(", ")}`,
+    ].filter(Boolean).join("; ");
   }
   if (missingFactOrders.length > 0) {
-    factError = `no POSTED GROSS_PROFIT financial fact for calculation order(s): ${missingFactOrders.join(", ")}`;
+    factError = [
+      factError,
+      `no POSTED GROSS_PROFIT financial fact for calculation order(s): ${missingFactOrders.join(", ")}`,
+    ].filter(Boolean).join("; ");
   }
 
   const byOrder: Array<{
