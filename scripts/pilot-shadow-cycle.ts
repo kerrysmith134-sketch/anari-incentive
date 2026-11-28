@@ -213,17 +213,19 @@ async function runReport(): Promise<void> {
   const runs = (await store.listRuns()).filter(
     (run) => run.cycleId === cycleId && run.status !== "REVERSED",
   );
-  const benchmarkRun = [...runs]
-    .filter(
-      (run) =>
-        run.mode === "FORMAL" &&
-        (run.status === "APPROVED" || run.status === "LOCKED"),
-    )
-    .sort((a, b) =>
-      (b.lockedAt ?? b.calculatedAt ?? b.createdAt).localeCompare(
-        a.lockedAt ?? a.calculatedAt ?? a.createdAt,
-      ),
-    )[0];
+  const benchmarkRuns = runs
+    .filter((run) => run.mode === "FORMAL")
+    .map((run) => ({
+      id: run.id,
+      mode: run.mode,
+      status: run.status,
+      orderId: run.inputSnapshot?.order?.id ?? "",
+      orderGrossProfit: run.inputSnapshot?.order?.grossProfit,
+      currency: run.inputSnapshot?.order?.currency ?? "",
+      createdAt: run.createdAt,
+      calculatedAt: run.calculatedAt,
+      lockedAt: run.lockedAt,
+    }));
 
   const cycleFinancialFacts = (await platformStore.listFinancialFacts(tenantId)).filter(
     (fact) => fact.payload?.cycleId === cycleId,
@@ -246,15 +248,7 @@ async function runReport(): Promise<void> {
         fact.orderId ??
         (typeof fact.payload?.orderId === "string" ? fact.payload.orderId : ""),
     })),
-    benchmarkRun: benchmarkRun
-      ? {
-          id: benchmarkRun.id,
-          mode: benchmarkRun.mode,
-          status: benchmarkRun.status,
-          orderGrossProfit: benchmarkRun.inputSnapshot?.order?.grossProfit,
-          currency: benchmarkRun.inputSnapshot?.order?.currency ?? "",
-        }
-      : undefined,
+    benchmarkRuns,
     claims: (await store.listClaims()).map((claim) => ({
       id: claim.id,
       workPackageId: claim.workPackageId,
@@ -309,12 +303,15 @@ async function runReport(): Promise<void> {
     const pct = (value: number | null) =>
       value === null ? "N/A" : `${Math.round(value * 10_000) / 100}%`;
     console.log(`=== 试点影子周期验收（cycle ${cycleId}）===`);
+    const orderVariance = report.financial.byOrder
+      .map((item) => `${item.orderId} ${item.deltaMicros}`)
+      .join("；");
     console.log(
       line(
         1,
         "财务差异",
         report.financial.verdict,
-        `delta=${report.financial.deltaMicros} 微单位（${report.financial.detail}）`,
+        `delta=${report.financial.deltaMicros} 微单位（${report.financial.detail}；逐单：${orderVariance || "无"}）`,
       ),
     );
     const roleDetail = Object.entries(report.evidenceCoverage.byRole)

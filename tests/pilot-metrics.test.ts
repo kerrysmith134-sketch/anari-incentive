@@ -35,13 +35,10 @@ function baseInputs(overrides: Partial<PilotMetricInputs> = {}): PilotMetricInpu
         payload: { cycleId: CYCLE.id },
       },
     ],
-    benchmarkRun: {
-      id: "run-1",
-      mode: "FORMAL",
-      status: "LOCKED",
-      orderGrossProfit: "100000",
-      currency: "CNY",
-    },
+    benchmarkRuns: [{
+      id: "run-1", mode: "FORMAL", status: "LOCKED", orderId: "SO-001",
+      orderGrossProfit: "100000", currency: "CNY", createdAt: "2026-10-31T23:59:00.000Z",
+    }],
     claims: [
       {
         id: "c1",
@@ -115,20 +112,17 @@ describe("AUD-022 pilot metrics", () => {
   });
 
   it("无正式运行 → 财务 FAIL；差异非零 → FAIL（微单位整数判定）", () => {
-    const noRun = computePilotMetrics(baseInputs({ benchmarkRun: undefined }));
+    const noRun = computePilotMetrics(baseInputs({ benchmarkRuns: [] }));
     expect(noRun.financial.verdict).toBe("FAIL");
     expect(noRun.financial.detail).toContain("no FORMAL");
     expect(noRun.pass).toBe(false);
 
     const variant = computePilotMetrics(
       baseInputs({
-        benchmarkRun: {
-          id: "run-1",
-          mode: "FORMAL",
-          status: "LOCKED",
-          orderGrossProfit: "99999.999999",
-          currency: "CNY",
-        },
+        benchmarkRuns: [{
+          id: "run-1", mode: "FORMAL", status: "LOCKED", orderId: "SO-001",
+          orderGrossProfit: "99999.999999", currency: "CNY", createdAt: "2026-10-31T23:59:00.000Z",
+        }],
       }),
     );
     expect(variant.financial.deltaMicros).toBe("1"); // 0.000001 也被抓住
@@ -138,13 +132,10 @@ describe("AUD-022 pilot metrics", () => {
   it("SHADOW/未锁定运行不能当基准 → FAIL", () => {
     const shadow = computePilotMetrics(
       baseInputs({
-        benchmarkRun: {
-          id: "run-shadow",
-          mode: "SHADOW",
-          status: "LOCKED",
-          orderGrossProfit: "100000",
-          currency: "CNY",
-        },
+        benchmarkRuns: [{
+          id: "run-shadow", mode: "SHADOW", status: "LOCKED", orderId: "SO-001",
+          orderGrossProfit: "100000", currency: "CNY", createdAt: "2026-10-31T23:59:00.000Z",
+        }],
       }),
     );
     expect(shadow.financial.verdict).toBe("FAIL");
@@ -264,6 +255,92 @@ describe("AUD-022 pilot metrics", () => {
     expect(mixed.financial.detail).toContain("mixed");
   });
 
+  it("reconciles every pilot order against its own latest FORMAL run", () => {
+    const report = computePilotMetrics(
+      baseInputs({
+        facts: [
+          { amount: "100000", currency: "CNY", qualityStatus: "VALID", factType: "GROSS_PROFIT", postingStatus: "POSTED", orderId: "SO-001", payload: { cycleId: CYCLE.id } },
+          { amount: "75000", currency: "CNY", qualityStatus: "VALID", factType: "GROSS_PROFIT", postingStatus: "POSTED", orderId: "SO-002", payload: { cycleId: CYCLE.id } },
+        ],
+        benchmarkRuns: [
+          { id: "run-old-1", mode: "FORMAL", status: "LOCKED", orderId: "SO-001", orderGrossProfit: "90000", currency: "CNY", createdAt: "2026-10-10T00:00:00.000Z", lockedAt: "2026-10-10T01:00:00.000Z" },
+          { id: "run-new-1", mode: "FORMAL", status: "LOCKED", orderId: "SO-001", orderGrossProfit: "100000", currency: "CNY", createdAt: "2026-10-20T00:00:00.000Z", lockedAt: "2026-10-20T01:00:00.000Z" },
+          { id: "run-2", mode: "FORMAL", status: "APPROVED", orderId: "SO-002", orderGrossProfit: "75000", currency: "CNY", createdAt: "2026-10-21T00:00:00.000Z" },
+        ],
+      }),
+    );
+    expect(report.financial.verdict).toBe("PASS");
+    expect(report.financial.declaredMicros).toBe("175000000000");
+    expect(report.financial.runMicros).toBe("175000000000");
+    expect(report.financial.byOrder).toEqual([
+      { orderId: "SO-001", declaredMicros: "100000000000", runMicros: "100000000000", deltaMicros: "0", verdict: "PASS" },
+      { orderId: "SO-002", declaredMicros: "75000000000", runMicros: "75000000000", deltaMicros: "0", verdict: "PASS" },
+    ]);
+  });
+
+  it("fails when a posted gross-profit order has no matching formal run or vice versa", () => {
+    const missingRun = computePilotMetrics(
+      baseInputs({
+        facts: [
+          { amount: "100000", currency: "CNY", qualityStatus: "VALID", factType: "GROSS_PROFIT", postingStatus: "POSTED", orderId: "SO-002", payload: { cycleId: CYCLE.id } },
+        ],
+      }),
+    );
+    expect(missingRun.financial.verdict).toBe("FAIL");
+    expect(missingRun.financial.detail).toContain("SO-002");
+
+    const missingFact = computePilotMetrics(
+      baseInputs({
+        benchmarkRuns: [
+          { id: "run-1", mode: "FORMAL", status: "LOCKED", orderId: "SO-001", orderGrossProfit: "100000", currency: "CNY", createdAt: "2026-10-31T23:59:00.000Z" },
+          { id: "run-2", mode: "FORMAL", status: "LOCKED", orderId: "SO-002", orderGrossProfit: "50000", currency: "CNY", createdAt: "2026-10-31T23:59:00.000Z" },
+        ],
+      }),
+    );
+    expect(missingFact.financial.verdict).toBe("FAIL");
+    expect(missingFact.financial.detail).toContain("SO-002");
+  });
+
+  it("does not add POSTED REVENUE to POSTED GROSS_PROFIT", () => {
+    const report = computePilotMetrics(
+      baseInputs({
+        facts: [
+          { amount: "100000", currency: "CNY", qualityStatus: "VALID", factType: "GROSS_PROFIT", postingStatus: "POSTED", orderId: "SO-001", payload: { cycleId: CYCLE.id } },
+          { amount: "500000", currency: "CNY", qualityStatus: "VALID", factType: "REVENUE", postingStatus: "POSTED", orderId: "SO-001", payload: { cycleId: CYCLE.id } },
+        ],
+      }),
+    );
+    expect(report.financial.verdict).toBe("PASS");
+    expect(report.financial.deltaMicros).toBe("0");
+    expect(report.financial.bridgeByType.REVENUE?.postedCount).toBe(1);
+    expect(report.financial.bridgeByType.REVENUE?.totalMicros).toBe("500000000000");
+  });
+
+  it("does not let REVENUE alone satisfy the gross-profit reconciliation gate", () => {
+    const report = computePilotMetrics(
+      baseInputs({
+        facts: [
+          { amount: "500000", currency: "CNY", qualityStatus: "VALID", factType: "REVENUE", postingStatus: "POSTED", orderId: "SO-001", payload: { cycleId: CYCLE.id } },
+        ],
+      }),
+    );
+    expect(report.financial.verdict).toBe("FAIL");
+    expect(report.financial.detail).toContain("no POSTED GROSS_PROFIT");
+  });
+
+  it("fails closed if any non-reversed FORMAL run remains unfinalised", () => {
+    const report = computePilotMetrics(
+      baseInputs({
+        benchmarkRuns: [
+          { id: "run-locked", mode: "FORMAL", status: "LOCKED", orderId: "SO-001", orderGrossProfit: "100000", currency: "CNY", createdAt: "2026-10-20T00:00:00.000Z" },
+          { id: "run-pending", mode: "FORMAL", status: "NEEDS_REVIEW", orderId: "SO-001", orderGrossProfit: "110000", currency: "CNY", createdAt: "2026-10-21T00:00:00.000Z" },
+        ],
+      }),
+    );
+    expect(report.financial.verdict).toBe("FAIL");
+    expect(report.financial.detail).toContain("NEEDS_REVIEW");
+  });
+
   it("NP-018：复核时长优先使用 reviewStartedAt", () => {
     const report = computePilotMetrics(
       baseInputs({
@@ -298,9 +375,10 @@ describe("AUD-022 pilot metrics", () => {
           { amount: "5000", currency: "CNY", qualityStatus: "VALID", factType: "COST", postingStatus: "POSTED", orderId: "SO-001", payload: { cycleId: CYCLE.id } },
           { amount: "2000", currency: "CNY", qualityStatus: "VALID", factType: "REFUND", postingStatus: "POSTED", orderId: "SO-001", payload: { cycleId: CYCLE.id } },
         ],
-        benchmarkRun: {
-          id: "run-1", mode: "FORMAL", status: "LOCKED", orderGrossProfit: "100000", currency: "CNY",
-        },
+        benchmarkRuns: [{
+          id: "run-1", mode: "FORMAL", status: "LOCKED", orderId: "SO-001",
+          orderGrossProfit: "100000", currency: "CNY", createdAt: "2026-10-31T23:59:00.000Z",
+        }],
       }),
     );
     // COST/REFUND 不再被错误计入毛利对比（此前 107000 ≠ 100000 会 FAIL）

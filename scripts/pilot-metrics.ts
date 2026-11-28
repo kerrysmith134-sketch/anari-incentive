@@ -33,10 +33,13 @@ export interface PilotRunInput {
   mode: string;
   status: string;
   orderGrossProfit?: string;
+  /** 正式计算运行必须绑定订单，否则不可用于试点财务对账。 */
+  orderId: string;
   /** 运行币种必须显式提供，缺失时财务对账失败。 */
   currency: string;
-  /** NP-ALGO-001：运行关联订单 id（订单级对账基准）。 */
-  orderId?: string;
+  createdAt: string;
+  calculatedAt?: string;
+  lockedAt?: string;
 }
 
 export interface PilotClaimInput {
@@ -82,8 +85,8 @@ export interface PilotDecisionInput {
 export interface PilotMetricInputs {
   cycle: { id: string; startsAt: string; endsAt: string };
   facts: PilotFactInput[];
-  /** 每周期最新 FORMAL APPROVED/LOCKED 运行（调用方负责挑选）。 */
-  benchmarkRun?: PilotRunInput;
+  /** 周期内全部非冲销运行；纯函数按订单选择最新正式运行，并拒绝未定稿正式运行。 */
+  benchmarkRuns: PilotRunInput[];
   claims: PilotClaimInput[];
   workPackages: PilotWorkPackageInput[];
   evidence: PilotEvidenceInput[];
@@ -101,8 +104,10 @@ export interface PilotMetricsReport {
     deltaMicros: string;
     verdict: PilotVerdict;
     detail: string;
-    /** NP-ALGO-001：非毛利类事实桥接披露（COST/REFUND/ADJUSTMENT…）。 */
-    bridgeByType: Record<string, { count: number; totalMicros: string }>;
+    /** 非 GROSS_PROFIT 事实（REVENUE/COST/REFUND/ADJUSTMENT…）只作桥接披露，不与毛利相加。 */
+    bridgeByType: Record<string, { count: number; postedCount: number; draftCount: number; totalMicros: string }>;
+    /** 逐订单财务事实与正式计算运行对账明细。 */
+    byOrder: Array<{ orderId: string; declaredMicros: string; runMicros: string; deltaMicros: string; verdict: PilotVerdict }>;
     draftExcluded: number;
   };
   evidenceCoverage: {
@@ -175,115 +180,206 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     inWindow(claim.createdAt, input.cycle.startsAt, input.cycle.endsAt),
   );
 
-  // 1) 财务差异：仅使用明确归属本周期的事实；禁止按会计期间重叠兜底。
+  // 1) 财务差异：逐订单匹配。仅 POSTED GROSS_PROFIT 与同一订单最新正式运行比较；
+  // REVENUE/COST/REFUND 等单独桥接披露，禁止把收入与毛利相加造成双重计算。
   const cycleFacts = input.facts.filter((fact) => {
-    if (fact.qualityStatus === "INVALID" || fact.qualityStatus === "MISSING") {
-      return false;
-    }
+    if (fact.qualityStatus === "INVALID" || fact.qualityStatus === "MISSING") return false;
     return fact.payload?.cycleId === input.cycle.id;
   });
   let declaredMicros = 0n;
+  let runMicros = 0n;
   let factError: string | undefined;
-  // 没有本周期事实不得 PASS；混币种、缺少类型/订单/状态均 fail-closed。
+  let runError: string | undefined;
   if (cycleFacts.length === 0) {
     factError = "no financial facts explicitly attributed to this cycle";
   }
-  if (cycleFacts.some((fact) => !fact.currency?.trim())) {
-    factError = "financial facts are missing currency";
-  }
-  const factCurrencies = new Set(
-    cycleFacts.map((fact) => fact.currency.toUpperCase()),
-  );
-  const runCurrency = input.benchmarkRun?.currency?.trim().toUpperCase() ?? "";
-  if (input.benchmarkRun && !runCurrency) {
-    factError = "benchmark run has no currency";
-  } else if (factCurrencies.size > 1) {
-    factError = `mixed financial-fact currencies: ${[...factCurrencies].join("/")}`;
-  } else if (
-    cycleFacts.length > 0 &&
-    runCurrency &&
-    !factCurrencies.has(runCurrency)
-  ) {
-    factError = `financial facts currency ${[...factCurrencies].join("/")} does not match run currency ${runCurrency}`;
-  }
-  // NP-ALGO-001：只有 GROSS_PROFIT/REVENUE 进入现有毛利比较口径；
-  // 其它已知类型作为桥接项披露；DRAFT 不参与对账。
+
   const factTypeOf = (fact: PilotFactInput) =>
     String(fact.factType ?? "UNKNOWN").trim().toUpperCase() || "UNKNOWN";
   const postingStatusOf = (fact: PilotFactInput) =>
     String(fact.postingStatus ?? "UNKNOWN").trim().toUpperCase() || "UNKNOWN";
-  const comparable = cycleFacts.filter((fact) => {
-    const type = factTypeOf(fact);
-    return type === "GROSS_PROFIT" || type === "REVENUE";
-  });
-  const bridgeByType: Record<string, { count: number; totalMicros: string }> = {};
-  const draftExcluded = comparable.filter(
-    (fact) => postingStatusOf(fact) === "DRAFT",
-  ).length;
-  const postedComparable = comparable.filter(
-    (fact) => postingStatusOf(fact) === "POSTED",
-  );
-  const unknownPostingStatus = comparable.filter(
+  const invalidStatuses = cycleFacts.filter(
     (fact) => !["DRAFT", "POSTED"].includes(postingStatusOf(fact)),
   );
-  if (unknownPostingStatus.length > 0) {
+  if (invalidStatuses.length > 0) {
     factError = "financial facts contain an unrecognised posting status";
   }
-  if (postedComparable.some((fact) => !fact.orderId?.trim())) {
-    factError = "POSTED GROSS_PROFIT/REVENUE financial facts are missing orderId";
+
+  const postedFacts = cycleFacts.filter((fact) => postingStatusOf(fact) === "POSTED");
+  if (postedFacts.some((fact) => !fact.currency?.trim())) {
+    factError = "POSTED financial facts are missing currency";
   }
-  if (cycleFacts.length > 0 && postedComparable.length === 0 && !factError) {
-    factError =
-      "no POSTED GROSS_PROFIT/REVENUE financial facts matched this cycle; DRAFT facts are excluded";
+  if (postedFacts.some((fact) => !fact.orderId?.trim())) {
+    factError = "POSTED financial facts are missing orderId";
+  }
+  const factCurrencies = new Set(
+    postedFacts.map((fact) => fact.currency.trim().toUpperCase()).filter(Boolean),
+  );
+  if (factCurrencies.size > 1) {
+    factError = `mixed financial-fact currencies: ${[...factCurrencies].join("/")}`;
   }
 
+  const bridgeByType: Record<
+    string,
+    { count: number; postedCount: number; draftCount: number; totalMicros: string }
+  > = {};
+  let draftExcluded = 0;
+  const postedGrossProfitByOrder = new Map<string, bigint>();
   for (const fact of cycleFacts) {
     const type = factTypeOf(fact);
-    if (type === "GROSS_PROFIT" || type === "REVENUE") continue;
-    const key = type;
-    bridgeByType[key] = bridgeByType[key] ?? { count: 0, totalMicros: "0" };
-    bridgeByType[key]!.count += 1;
-    try {
-      bridgeByType[key]!.totalMicros = String(
-        BigInt(bridgeByType[key]!.totalMicros) + amountToMicros(fact.amount),
-      );
-    } catch {
-      /* 桥接项解析失败不阻塞毛利对账 */
+    const postingStatus = postingStatusOf(fact);
+    if (type === "GROSS_PROFIT") {
+      if (postingStatus === "DRAFT") {
+        draftExcluded += 1;
+        continue;
+      }
+      if (postingStatus !== "POSTED" || !fact.orderId?.trim()) continue;
+      try {
+        const orderId = fact.orderId.trim();
+        postedGrossProfitByOrder.set(
+          orderId,
+          (postedGrossProfitByOrder.get(orderId) ?? 0n) + amountToMicros(fact.amount),
+        );
+      } catch (error) {
+        factError = (error as Error).message;
+      }
+      continue;
     }
+
+    // REVENUE is a bridge item for this GROSS_PROFIT pilot gate, never summed into gross profit.
+    const summary = bridgeByType[type] ?? {
+      count: 0,
+      postedCount: 0,
+      draftCount: 0,
+      totalMicros: "0",
+    };
+    summary.count += 1;
+    if (postingStatus === "DRAFT") {
+      summary.draftCount += 1;
+    } else if (postingStatus === "POSTED") {
+      summary.postedCount += 1;
+      try {
+        summary.totalMicros = String(
+          BigInt(summary.totalMicros) + amountToMicros(fact.amount),
+        );
+      } catch (error) {
+        factError = (error as Error).message;
+      }
+    }
+    bridgeByType[type] = summary;
+  }
+  if (postedGrossProfitByOrder.size === 0 && !factError) {
+    factError = "no POSTED GROSS_PROFIT financial facts matched this cycle; REVENUE is a bridge item, not a gross-profit substitute";
   }
 
-  for (const fact of postedComparable) {
-    try {
-      declaredMicros += amountToMicros(fact.amount);
-    } catch (error) {
-      factError = (error as Error).message;
-    }
+  // Use all non-reversed FORMAL runs. Any non-finalised FORMAL run blocks the
+  // pilot; selecting an older approved run must not hide a newer pending run.
+  const formalRuns = input.benchmarkRuns.filter(
+    (run) => run.mode === "FORMAL" && run.status !== "REVERSED",
+  );
+  if (formalRuns.length === 0) {
+    runError = "no FORMAL calculation runs for this cycle";
   }
-  let runMicros = 0n;
-  let runError: string | undefined;
-  const benchmarkRun = input.benchmarkRun;
-  const eligibleRun =
-    benchmarkRun !== undefined &&
-    benchmarkRun.mode === "FORMAL" &&
-    (benchmarkRun.status === "APPROVED" || benchmarkRun.status === "LOCKED");
-  if (!eligibleRun || !benchmarkRun) {
-    runError = "no FORMAL APPROVED/LOCKED calculation run for this cycle";
-  } else if (!benchmarkRun.currency?.trim()) {
-    runError = "benchmark run has no currency";
-  } else if (typeof benchmarkRun.orderGrossProfit !== "string") {
-    runError = "benchmark run has no grossProfit in its input snapshot";
-  } else {
+  const unfinalisedRuns = formalRuns.filter(
+    (run) => run.status !== "APPROVED" && run.status !== "LOCKED",
+  );
+  if (unfinalisedRuns.length > 0) {
+    runError = `${unfinalisedRuns.length} FORMAL run(s) are not APPROVED/LOCKED: ${[
+      ...new Set(unfinalisedRuns.map((run) => run.status || "UNKNOWN")),
+    ].join(", ")}`;
+  }
+  if (formalRuns.some((run) => !run.orderId?.trim())) {
+    runError = "FORMAL calculation runs are missing orderId in their input snapshots";
+  }
+  const sortAt = (run: PilotRunInput) =>
+    run.lockedAt ?? run.calculatedAt ?? run.createdAt;
+  if (
+    formalRuns.some((run) => {
+      const value = sortAt(run);
+      return !value || Number.isNaN(Date.parse(value));
+    })
+  ) {
+    runError = "FORMAL calculation runs contain a missing or invalid timestamp";
+  }
+
+  // Sort oldest-to-newest; map overwrite leaves the latest run for each order.
+  const sortedRuns = [...formalRuns].sort(
+    (left, right) =>
+      sortAt(left).localeCompare(sortAt(right)) || left.id.localeCompare(right.id),
+  );
+  const latestRunByOrder = new Map<string, PilotRunInput>();
+  for (const run of sortedRuns) {
+    if (run.orderId?.trim()) latestRunByOrder.set(run.orderId.trim(), run);
+  }
+
+  const runCurrencies = new Set<string>();
+  const runMicrosByOrder = new Map<string, bigint>();
+  for (const [orderId, run] of latestRunByOrder) {
+    const currency = run.currency?.trim().toUpperCase() ?? "";
+    if (!currency) runError = `FORMAL run for order ${orderId} has no currency`;
+    else runCurrencies.add(currency);
+    if (typeof run.orderGrossProfit !== "string") {
+      runError = `FORMAL run for order ${orderId} has no grossProfit in its input snapshot`;
+      continue;
+    }
     try {
-      runMicros = amountToMicros(benchmarkRun.orderGrossProfit);
+      runMicrosByOrder.set(orderId, amountToMicros(run.orderGrossProfit));
     } catch (error) {
       runError = (error as Error).message;
     }
+  }
+  if (runCurrencies.size > 1) {
+    runError = `mixed FORMAL run currencies: ${[...runCurrencies].join("/")}`;
+  }
+  if (
+    factCurrencies.size === 1 &&
+    runCurrencies.size === 1 &&
+    !factCurrencies.has([...runCurrencies][0]!)
+  ) {
+    runError = `financial facts currency ${[...factCurrencies].join("/")} does not match run currency ${[...runCurrencies].join("/")}`;
+  }
+
+  const factOrderIds = new Set(postedGrossProfitByOrder.keys());
+  const runOrderIds = new Set(runMicrosByOrder.keys());
+  const missingRunOrders = [...factOrderIds].filter((orderId) => !runOrderIds.has(orderId)).sort();
+  const missingFactOrders = [...runOrderIds].filter((orderId) => !factOrderIds.has(orderId)).sort();
+  if (missingRunOrders.length > 0) {
+    runError = `no eligible FORMAL calculation run for financial order(s): ${missingRunOrders.join(", ")}`;
+  }
+  if (missingFactOrders.length > 0) {
+    factError = `no POSTED GROSS_PROFIT financial fact for calculation order(s): ${missingFactOrders.join(", ")}`;
+  }
+
+  const byOrder: Array<{
+    orderId: string;
+    declaredMicros: string;
+    runMicros: string;
+    deltaMicros: string;
+    verdict: PilotVerdict;
+  }> = [];
+  const allOrderIds = [...new Set([...factOrderIds, ...runOrderIds])].sort();
+  for (const orderId of allOrderIds) {
+    const declared = postedGrossProfitByOrder.get(orderId) ?? 0n;
+    const run = runMicrosByOrder.get(orderId) ?? 0n;
+    const delta = declared - run;
+    declaredMicros += declared;
+    runMicros += run;
+    byOrder.push({
+      orderId,
+      declaredMicros: declared.toString(),
+      runMicros: run.toString(),
+      deltaMicros: delta.toString(),
+      verdict:
+        factOrderIds.has(orderId) && runOrderIds.has(orderId) && delta === 0n
+          ? "PASS"
+          : "FAIL",
+    });
   }
   const deltaMicros = declaredMicros - runMicros;
   const financialVerdict: PilotVerdict =
     factError || runError
       ? "FAIL"
-      : deltaMicros === 0n
+      : deltaMicros === 0n && byOrder.every((entry) => entry.verdict === "PASS")
         ? "PASS"
         : "FAIL";
 
@@ -431,11 +527,13 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       deltaMicros: deltaMicros.toString(),
       verdict: financialVerdict,
       detail:
-        factError ?? runError ??
-        (cycleFacts.length === 0
-          ? "no financial facts matched this cycle"
-          : "GROSS_PROFIT/REVENUE facts vs benchmark run gross profit"),
+        factError ??
+        runError ??
+        (financialVerdict === "PASS"
+          ? "POSTED GROSS_PROFIT facts match the latest FORMAL run per order; REVENUE is disclosed as a bridge item"
+          : `per-order GROSS_PROFIT variance: ${byOrder.filter((entry) => entry.verdict !== "PASS").map((entry) => `${entry.orderId}=${entry.deltaMicros}`).join(", ")}`),
       bridgeByType,
+      byOrder,
       draftExcluded,
     },
     evidenceCoverage: {
