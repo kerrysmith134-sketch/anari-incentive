@@ -593,8 +593,27 @@ describe("round 131: notification read marking works", () => {
     });
     expect(created.status).toBe(201);
     const notificationId = created.body.data.id;
-    const read = await call("POST", `/api/v1/notifications/${notificationId}/read`);
-    expect(read.status).toBeLessThan(300);
+    const memberApp = buildApp(
+      appStore,
+      undefined,
+      {
+        async authenticate() {
+          return {
+            tenantId: "tenant-demo",
+            userId: "member-notification-read",
+            roles: ["employee"],
+            personId: MEMBER,
+          };
+        },
+      },
+      platformStore,
+      { sessionSecret: SECRET },
+    );
+    const read = await memberApp.inject({
+      method: "POST",
+      url: `/api/v1/notifications/${notificationId}/read`,
+    } as never);
+    expect(read.statusCode).toBeLessThan(300);
   });
 });
 

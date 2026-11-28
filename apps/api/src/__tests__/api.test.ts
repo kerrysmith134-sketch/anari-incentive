@@ -98,6 +98,30 @@ function createHarnessEvaluation(
   });
 }
 
+async function listNotificationsAs(personId: string, roles: string[]) {
+  const scopedApp = buildApp(appStore, undefined, {
+    async authenticate() {
+      return {
+        tenantId: "tenant-demo",
+        userId: `test-${personId}`,
+        roles,
+        personId,
+      };
+    },
+  });
+  const response = await scopedApp.inject({
+    method: "GET",
+    url: "/api/v1/notifications",
+  } as never);
+  return response.json().data as Array<{
+    id: string;
+    audience: string;
+    recipientPersonId?: string;
+    title: string;
+    status: string;
+  }>;
+}
+
 async function createAcceptedWorkPackage() {
   const created = await call("POST", "/api/v1/work-packages", {
     title: "Cross-team order delivery",
@@ -4090,7 +4114,7 @@ describe("in-app notifications", () => {
       method: "POST",
       url: `/api/v1/notifications/${memberPersonal.id}/read`,
     } as never);
-    expect(forbiddenOtherPersonal.statusCode).toBe(404);
+    expect(forbiddenOtherPersonal.statusCode).toBe(403);
 
     const readAllA = await managerA.inject({
       method: "POST",
@@ -5433,10 +5457,10 @@ describe("vertical slice", () => {
       list.body.data.some((issue: { id: string }) => issue.id === issueId),
     ).toBe(true);
 
-    const notices = await call("GET", "/api/v1/notifications");
+    const notices = await listNotificationsAs(ADJUDICATOR, ["employee"]);
     expect(
-      notices.body.data.some(
-        (notification: { recipientPersonId: string; title: string }) =>
+      notices.some(
+        (notification) =>
           notification.recipientPersonId === ADJUDICATOR &&
           notification.title === "Data-quality issue assigned",
       ),
@@ -5680,10 +5704,10 @@ evidenceOpened: 1,
       ).status,
     ).toBe("SUPERSEDED");
 
-    const notices = await call("GET", "/api/v1/notifications");
+    const notices = await listNotificationsAs(MEMBER, ["employee"]);
     expect(
-      notices.body.data.some(
-        (notification: { recipientPersonId: string; title: string }) =>
+      notices.some(
+        (notification) =>
           notification.recipientPersonId === MEMBER &&
           notification.title === "Evaluation approved",
       ),

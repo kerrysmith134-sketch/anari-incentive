@@ -29,7 +29,9 @@ export function registerNotificationRoutes(deps: {
       const audiences: string[] = [];
       if (roles.includes("manager")) audiences.push("MANAGER");
       if (roles.includes("finance")) audiences.push("FINANCE");
-      if (roles.includes("admin") || roles.includes("platform_admin")) audiences.push("ADMIN");
+      if (roles.includes("admin") || roles.includes("platform_admin")) {
+        audiences.push("MANAGER", "FINANCE", "ADMIN");
+      }
       return { personId, audiences };
     };
 
@@ -68,6 +70,13 @@ export function registerNotificationRoutes(deps: {
 
     app.post("/api/v1/notifications/:id/read", async (request) => {
       const viewer = notificationViewer(request);
+      const visible = await storeFor(request).listNotifications({
+        viewerPersonId: viewer.personId,
+        viewerAudiences: viewer.audiences,
+      });
+      if (!visible.some((notification) => notification.id === idOf(request))) {
+        throw new ForbiddenError("notification is not visible to this person");
+      }
       return data(
         await storeFor(request).markNotificationRead(
           idOf(request),

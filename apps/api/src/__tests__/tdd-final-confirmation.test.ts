@@ -419,10 +419,31 @@ describe("final confirmation rounds 45-64", () => {
       title: "提醒",
       body: "x",
     });
-    const first = await call("POST", "/api/v1/notifications/read-all");
-    const second = await call("POST", "/api/v1/notifications/read-all");
-    expect(first.body.data.marked).toBe(1);
-    expect(second.body.data.marked).toBe(0);
+    const memberApp = buildApp(
+      appStore,
+      undefined,
+      {
+        async authenticate() {
+          return {
+            tenantId: "tenant-demo",
+            userId: "member-read-all",
+            roles: ["employee"],
+            personId: MEMBER,
+          };
+        },
+      },
+      platformStore,
+    );
+    const first = await memberApp.inject({
+      method: "POST",
+      url: "/api/v1/notifications/read-all",
+    } as never);
+    const second = await memberApp.inject({
+      method: "POST",
+      url: "/api/v1/notifications/read-all",
+    } as never);
+    expect(first.json().data.marked).toBe(1);
+    expect(second.json().data.marked).toBe(0);
   });
 
   it("61: data governance coverage has no unmapped core table", async () => {
