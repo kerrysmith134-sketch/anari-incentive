@@ -4014,6 +4014,103 @@ describe("in-app notifications", () => {
     } as never);
     expect(forbiddenCreate.statusCode).toBe(403);
   });
+
+  it("isolates manager audience broadcasts and per-person read receipts", async () => {
+    const broadcast = await appStore.createNotification({
+      audience: "MANAGER",
+      title: "Cycle readiness blocked",
+      body: "Resolve the cycle blocking gates.",
+      sourceType: "EVALUATION_CYCLE",
+      sourceId: CYCLE,
+      idempotencyKey: "test-cycle-readiness-broadcast",
+    });
+    const ownerPersonal = await appStore.createNotification({
+      recipientPersonId: OWNER,
+      audience: "PERSON",
+      title: "Owner only",
+      body: "Owner personal notice.",
+    });
+    const memberPersonal = await appStore.createNotification({
+      recipientPersonId: MEMBER,
+      audience: "PERSON",
+      title: "Member only",
+      body: "Member personal notice.",
+    });
+    const adjudicatorPersonal = await appStore.createNotification({
+      recipientPersonId: ADJUDICATOR,
+      audience: "PERSON",
+      title: "Adjudicator only",
+      body: "Adjudicator personal notice.",
+    });
+    const auth = (userId: string, personId: string, roles: string[]): Authenticator => ({
+      async authenticate() {
+        return { tenantId: "tenant-demo", userId, roles, personId };
+      },
+    });
+    const managerA = buildApp(appStore, undefined, auth("manager-a", OWNER, ["manager"]));
+    const managerB = buildApp(appStore, undefined, auth("manager-b", MEMBER, ["manager"]));
+    const employee = buildApp(appStore, undefined, auth("employee-c", ADJUDICATOR, ["employee"]));
+
+    const [aBefore, bBefore, employeeBefore] = await Promise.all([
+      managerA.inject({ method: "GET", url: "/api/v1/notifications" } as never),
+      managerB.inject({ method: "GET", url: "/api/v1/notifications" } as never),
+      employee.inject({ method: "GET", url: "/api/v1/notifications" } as never),
+    ]);
+    const aRows = aBefore.json().data as Array<{ id: string; status: string }>;
+    const bRows = bBefore.json().data as Array<{ id: string; status: string }>;
+    const employeeRows = employeeBefore.json().data as Array<{ id: string; status: string }>;
+    expect(aRows.map((row) => row.id)).toContain(broadcast.id);
+    expect(aRows.map((row) => row.id)).toContain(ownerPersonal.id);
+    expect(aRows.map((row) => row.id)).not.toContain(memberPersonal.id);
+    expect(aRows.map((row) => row.id)).not.toContain(adjudicatorPersonal.id);
+    expect(bRows.map((row) => row.id)).toContain(broadcast.id);
+    expect(bRows.map((row) => row.id)).toContain(memberPersonal.id);
+    expect(bRows.map((row) => row.id)).not.toContain(ownerPersonal.id);
+    expect(employeeRows.map((row) => row.id)).toEqual([adjudicatorPersonal.id]);
+
+    const readByA = await managerA.inject({
+      method: "POST",
+      url: `/api/v1/notifications/${broadcast.id}/read`,
+    } as never);
+    expect(readByA.statusCode).toBe(200);
+    expect(readByA.json().data.status).toBe("READ");
+
+    const [aAfterRead, bAfterRead] = await Promise.all([
+      managerA.inject({ method: "GET", url: "/api/v1/notifications" } as never),
+      managerB.inject({ method: "GET", url: "/api/v1/notifications" } as never),
+    ]);
+    expect(
+      (aAfterRead.json().data as Array<{ id: string; status: string }>).find((row) => row.id === broadcast.id)?.status,
+    ).toBe("READ");
+    expect(
+      (bAfterRead.json().data as Array<{ id: string; status: string }>).find((row) => row.id === broadcast.id)?.status,
+    ).toBe("UNREAD");
+
+    const forbiddenOtherPersonal = await managerA.inject({
+      method: "POST",
+      url: `/api/v1/notifications/${memberPersonal.id}/read`,
+    } as never);
+    expect(forbiddenOtherPersonal.statusCode).toBe(404);
+
+    const readAllA = await managerA.inject({
+      method: "POST",
+      url: "/api/v1/notifications/read-all",
+    } as never);
+    expect(readAllA.statusCode).toBe(200);
+    const [bAfterReadAll, employeeAfterReadAll] = await Promise.all([
+      managerB.inject({ method: "GET", url: "/api/v1/notifications" } as never),
+      employee.inject({ method: "GET", url: "/api/v1/notifications" } as never),
+    ]);
+    expect(
+      (bAfterReadAll.json().data as Array<{ id: string; status: string }>).find((row) => row.id === broadcast.id)?.status,
+    ).toBe("UNREAD");
+    expect(
+      (bAfterReadAll.json().data as Array<{ id: string; status: string }>).find((row) => row.id === memberPersonal.id)?.status,
+    ).toBe("UNREAD");
+    expect(
+      (employeeAfterReadAll.json().data as Array<{ id: string; status: string }>).find((row) => row.id === adjudicatorPersonal.id)?.status,
+    ).toBe("UNREAD");
+  });
 });
 
 describe("employee data redaction", () => {
