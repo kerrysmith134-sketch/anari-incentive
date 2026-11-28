@@ -1,8 +1,6 @@
 -- 123: per-viewer read receipts for audience-wide notifications.
 -- Shared MANAGER/FINANCE/ADMIN announcements are immutable messages; their
 -- read state belongs to each person, not to the shared notification row.
-BEGIN;
-
 CREATE TABLE notification_reads (
   tenant_id uuid NOT NULL,
   notification_id uuid NOT NULL,
@@ -24,4 +22,3 @@ CREATE POLICY tenant_isolation ON notification_reads
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 
-COMMIT;

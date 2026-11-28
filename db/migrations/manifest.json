@@ -613,8 +613,8 @@
     },
     {
       "file": "123_notification_read_receipts.sql",
-      "bytes": 1094,
-      "sha256": "5ac8aecf5c0c7bfb13ea0378e2149521b986a68427542b744c7fc4b730b90fd7"
+      "bytes": 1078,
+      "sha256": "9ffb2e2a3fe784fdf338733342812a40f9f36116a65ff6b518600463aa51c5f9"
     }
   ]
 }
