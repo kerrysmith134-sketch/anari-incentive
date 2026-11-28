@@ -58,7 +58,7 @@ export function NotificationsPage() {
       <PageHeader
         eyebrow="自助服务"
         title="通知中心"
-        description="只显示发给本人的通知：提醒、审批结果与结算事件。"
+        description="显示发给本人的通知，以及当前角色可见的管理、财务或管理员广播；已读状态按当前登录用户隔离。"
         actions={
           <Button variant="secondary" onClick={() => notifications.reload()}>
             刷新

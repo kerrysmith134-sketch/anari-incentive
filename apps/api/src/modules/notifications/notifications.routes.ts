@@ -4,7 +4,7 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
 import type { IncentiveStore } from "../../store-interface.js";
 import { createNotificationSchema } from "@anari/contracts";
-import { data, idOf, parse, personFilter, requireRoles } from "../../http-helpers.js";
+import { data, idOf, ownPersonId, parse, requireRoles } from "../../http-helpers.js";
 import { ForbiddenError } from "@anari/auth";
 
 export function registerNotificationRoutes(deps: {
@@ -20,13 +20,26 @@ export function registerNotificationRoutes(deps: {
         .send(data(await storeFor(request).createNotification(body), request));
     });
 
+    const notificationViewer = (request: FastifyRequest) => {
+      const personId = ownPersonId(request);
+      if (!personId) {
+        throw new ForbiddenError("employee identity is required to view and mark notifications");
+      }
+      const roles = request.authContext?.roles ?? [];
+      const audiences: string[] = [];
+      if (roles.includes("manager")) audiences.push("MANAGER");
+      if (roles.includes("finance")) audiences.push("FINANCE");
+      if (roles.includes("admin") || roles.includes("platform_admin")) audiences.push("ADMIN");
+      return { personId, audiences };
+    };
+
     app.get("/api/v1/notifications", async (request) => {
-      const query = request.query as { status?: string; audience?: string };
-      const person = personFilter(request);
+      const query = request.query as { status?: string };
+      const viewer = notificationViewer(request);
       return data(
         await storeFor(request).listNotifications({
-          recipientPersonId: person,
-          audience: query.audience,
+          viewerPersonId: viewer.personId,
+          viewerAudiences: viewer.audiences,
           status: query.status,
         }),
         request,
@@ -34,14 +47,19 @@ export function registerNotificationRoutes(deps: {
     });
 
     app.post("/api/v1/notifications/read-all", async (request) => {
-      const person = personFilter(request);
-      const notifications = await storeFor(request).listNotifications(
-        person ? { recipientPersonId: person } : {},
-      );
+      const viewer = notificationViewer(request);
+      const notifications = await storeFor(request).listNotifications({
+        viewerPersonId: viewer.personId,
+        viewerAudiences: viewer.audiences,
+      });
       let marked = 0;
       for (const notification of notifications) {
         if (notification.status === "UNREAD") {
-          await storeFor(request).markNotificationRead(notification.id);
+          await storeFor(request).markNotificationRead(
+            notification.id,
+            viewer.personId,
+            viewer.audiences,
+          );
           marked += 1;
         }
       }
@@ -49,21 +67,13 @@ export function registerNotificationRoutes(deps: {
     });
 
     app.post("/api/v1/notifications/:id/read", async (request) => {
-      const person = personFilter(request);
-      if (person) {
-        const own = (
-          await storeFor(request).listNotifications({
-            recipientPersonId: person,
-          })
-        ).find((notification) => notification.id === idOf(request));
-        if (!own) {
-          throw new ForbiddenError(
-            "notification is not visible to this person",
-          );
-        }
-      }
+      const viewer = notificationViewer(request);
       return data(
-        await storeFor(request).markNotificationRead(idOf(request)),
+        await storeFor(request).markNotificationRead(
+          idOf(request),
+          viewer.personId,
+          viewer.audiences,
+        ),
         request,
       );
     });

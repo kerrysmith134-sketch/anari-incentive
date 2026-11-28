@@ -67,39 +67,112 @@ export class PgStoreNotifications extends PgStoreMeasurement {
     recipientPersonId?: string;
     audience?: string;
     status?: string;
+    viewerPersonId?: string;
+    viewerAudiences?: string[];
   }): Promise<InAppNotification[]> {
     return this.tx(async (client) => {
+      if (filter?.viewerPersonId) {
+        const values: unknown[] = [
+          this.tenantId,
+          filter.viewerPersonId,
+          filter.viewerAudiences ?? [],
+        ];
+        const conditions = [
+          `(n.recipient_person_id=$2 OR (n.recipient_person_id IS NULL AND n.audience=ANY($3::text[])))`,
+        ];
+        if (filter.status) {
+          values.push(filter.status);
+          conditions.push(
+            `(CASE WHEN n.recipient_person_id IS NULL THEN
+              CASE WHEN nr.read_at IS NULL THEN 'UNREAD' ELSE 'READ' END
+              ELSE n.status END)=${values.length}`,
+          );
+        }
+        const { rows } = await client.query(
+          `SELECT n.*, nr.read_at AS viewer_read_at
+             FROM notifications n
+             LEFT JOIN notification_reads nr
+               ON nr.tenant_id=n.tenant_id
+              AND nr.notification_id=n.id
+              AND nr.person_id=$2
+            WHERE n.tenant_id=$1 AND ${conditions.join(" AND ")}
+            ORDER BY n.created_at DESC`,
+          values,
+        );
+        return rows.map((row) => this.mapNotification(row, filter.viewerPersonId));
+      }
       const conditions = ["tenant_id=$1"];
       const values: unknown[] = [this.tenantId];
       if (filter?.recipientPersonId) {
         values.push(filter.recipientPersonId);
-        conditions.push(`recipient_person_id=$${values.length}`);
+        conditions.push(`recipient_person_id=${values.length}`);
       }
       if (filter?.audience) {
         values.push(filter.audience);
-        conditions.push(`audience=$${values.length}`);
+        conditions.push(`audience=${values.length}`);
       }
       if (filter?.status) {
         values.push(filter.status);
-        conditions.push(`status=$${values.length}`);
+        conditions.push(`status=${values.length}`);
       }
       const { rows } = await client.query(
-        `SELECT * FROM notifications
-          WHERE ${conditions.join(" AND ")}
-          ORDER BY created_at DESC`,
+        `SELECT * FROM notifications WHERE ${conditions.join(" AND ")} ORDER BY created_at DESC`,
         values,
       );
       return rows.map((row) => this.mapNotification(row));
     });
   }
 
-  async markNotificationRead(id: string): Promise<InAppNotification> {
+  async markNotificationRead(
+    id: string,
+    viewerPersonId?: string,
+    viewerAudiences: string[] = [],
+  ): Promise<InAppNotification> {
     return this.tx(async (client) => {
+      if (viewerPersonId) {
+        const selected = await client.query(
+          `SELECT * FROM notifications
+            WHERE tenant_id=$1 AND id=$2
+              AND (recipient_person_id=$3 OR
+                (recipient_person_id IS NULL AND audience=ANY($4::text[])))
+            LIMIT 1`,
+          [this.tenantId, id, viewerPersonId, viewerAudiences],
+        );
+        const notification = selected.rows[0];
+        if (!notification) notFound("Notification", id);
+
+        if (notification.recipient_person_id === null) {
+          await client.query(
+            `INSERT INTO notification_reads (tenant_id, notification_id, person_id)
+             VALUES ($1,$2,$3)
+             ON CONFLICT (tenant_id, notification_id, person_id) DO NOTHING`,
+            [this.tenantId, id, viewerPersonId],
+          );
+          const receipt = await client.query(
+            `SELECT read_at FROM notification_reads
+              WHERE tenant_id=$1 AND notification_id=$2 AND person_id=$3`,
+            [this.tenantId, id, viewerPersonId],
+          );
+          return this.mapNotification(
+            { ...notification, viewer_read_at: receipt.rows[0]?.read_at },
+            viewerPersonId,
+          );
+        }
+
+        const { rows } = await client.query(
+          `UPDATE notifications SET status='READ', read_at=COALESCE(read_at, now())
+            WHERE tenant_id=$1 AND id=$2 AND recipient_person_id=$3 RETURNING *`,
+          [this.tenantId, id, viewerPersonId],
+        );
+        if (!rows[0]) notFound("Notification", id);
+        return this.mapNotification(rows[0]);
+      }
+
+      // Backwards-compatible direct store calls may mark only a personal notice.
+      // Broadcast reads always require an authenticated viewer.
       const { rows } = await client.query(
-        `UPDATE notifications
-            SET status='READ', read_at=COALESCE(read_at, now())
-          WHERE tenant_id=$1 AND id=$2
-          RETURNING *`,
+        `UPDATE notifications SET status='READ', read_at=COALESCE(read_at, now())
+          WHERE tenant_id=$1 AND id=$2 AND recipient_person_id IS NOT NULL RETURNING *`,
         [this.tenantId, id],
       );
       if (!rows[0]) notFound("Notification", id);
@@ -107,7 +180,12 @@ export class PgStoreNotifications extends PgStoreMeasurement {
     });
   }
 
-  private mapNotification(row: QueryResultRow): InAppNotification {
+  private mapNotification(
+    row: QueryResultRow,
+    viewerPersonId?: string,
+  ): InAppNotification {
+    const broadcast = Boolean(viewerPersonId) && row.recipient_person_id == null;
+    const readAt = broadcast ? row.viewer_read_at : row.read_at;
     return {
       id: row.id,
       tenantId: row.tenant_id,
@@ -118,9 +196,9 @@ export class PgStoreNotifications extends PgStoreMeasurement {
       sourceType: row.source_type ?? undefined,
       sourceId: row.source_id ?? undefined,
       idempotencyKey: row.idempotency_key ?? undefined,
-      status: row.status,
+      status: broadcast ? (readAt ? "READ" : "UNREAD") : row.status,
       createdAt: iso(row.created_at) ?? new Date().toISOString(),
-      readAt: iso(row.read_at),
+      readAt: iso(readAt),
     };
   }
 }
