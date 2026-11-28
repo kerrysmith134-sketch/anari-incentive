@@ -376,6 +376,10 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     });
   }
   const deltaMicros = declaredMicros - runMicros;
+  const financialDetail = [factError, runError].filter(Boolean).join("; ") ||
+    (deltaMicros === 0n && byOrder.every((entry) => entry.verdict === "PASS")
+      ? "POSTED GROSS_PROFIT facts match the latest FORMAL run per order; REVENUE is disclosed as a bridge item"
+      : `per-order GROSS_PROFIT variance: ${byOrder.filter((entry) => entry.verdict !== "PASS").map((entry) => `${entry.orderId}=${entry.deltaMicros}`).join(", ")}`);
   const financialVerdict: PilotVerdict =
     factError || runError
       ? "FAIL"
@@ -526,12 +530,7 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       runMicros: runMicros.toString(),
       deltaMicros: deltaMicros.toString(),
       verdict: financialVerdict,
-      detail:
-        factError ??
-        runError ??
-        (financialVerdict === "PASS"
-          ? "POSTED GROSS_PROFIT facts match the latest FORMAL run per order; REVENUE is disclosed as a bridge item"
-          : `per-order GROSS_PROFIT variance: ${byOrder.filter((entry) => entry.verdict !== "PASS").map((entry) => `${entry.orderId}=${entry.deltaMicros}`).join(", ")}`),
+      detail: financialDetail,
       bridgeByType,
       byOrder,
       draftExcluded,

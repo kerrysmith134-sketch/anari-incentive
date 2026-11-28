@@ -70,7 +70,7 @@ DATABASE_URL=postgres://... npm run pilot:report -- --cycle <cycleId> [--json]
 
 | 指标 | 口径 | 阈值 |
 |---|---|---|
-| 财务差异 | 本周期明确标注 `payload.cycleId` 的财务事实（排除 INVALID/MISSING 与 DRAFT）− 每周期最新 FORMAL APPROVED/LOCKED 运行毛利；1e6 微单位整数运算 | = 0 |
+| 财务差异 | 本周期明确标注 `payload.cycleId` 的 POSTED `GROSS_PROFIT` 事实按 `orderId` 汇总，与每个订单最新的 FORMAL APPROVED/LOCKED 运行快照 `inputSnapshot.order.grossProfit` 逐单对账；订单集合必须完全一致。POSTED `REVENUE`/`COST`/`REFUND` 仅作为桥接披露，绝不与毛利相加；DRAFT 排除；1e6 微单位整数运算 | 每单差异 = 0 |
 | 证据覆盖 | 周期窗口内申报中「有 evidenceRefs 或该工作包有证据节点」的比例，按责任角色分层（角色样本 <3 标 N/A） | ≥ 70%（分层） |
 | 员工补证 | 申报 `submittedAt` → 同工作包首份证据 `createdAt` 的中位分钟数 | ≤ 30 min |
 | 经理复核 | 草案 `createdAt` → 独立决定 `createdAt` 的中位分钟数（含等待，口径保守） | ≤ 2 h |
@@ -80,6 +80,13 @@ DATABASE_URL=postgres://... npm run pilot:report -- --cycle <cycleId> [--json]
 不会用“期间重叠”兜底纳入同月其它订单。缺少周期归属的事实不会参与本次报告。
 申报按 `createdAt` 落在周期窗口 `[startsAt, endsAt]` 内计数（申报本身不带
 cycleId）。
+
+试点财务门禁明确针对**毛利**：`GROSS_PROFIT` 与计算运行逐订单核对；`REVENUE`
+是收入确认金额，不等价于毛利，不能与 `GROSS_PROFIT` 直接相加。每个非冲销
+FORMAL 运行必须为 APPROVED/LOCKED；每个订单只取按 `lockedAt/calculatedAt/createdAt`
+排序后的最新正式运行。存在未定稿正式运行、财务事实订单缺少对应运行、或运行订单缺少
+POSTED 毛利事实时，一律 FAIL。不同订单的差异即使正负抵消也不能 PASS。
+
 
 ## 4. 影子结算对账（逐人金额）
 

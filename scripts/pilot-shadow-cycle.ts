@@ -210,6 +210,8 @@ async function runReport(): Promise<void> {
   }
   const cycle = await store.getEvaluationCycle(cycleId);
 
+  // Keep all non-reversed cycle runs: the metric must detect pending FORMAL
+  // runs and compare the latest finalised run for each order, not one cycle-wide run.
   const runs = (await store.listRuns()).filter(
     (run) => run.cycleId === cycleId && run.status !== "REVERSED",
   );
