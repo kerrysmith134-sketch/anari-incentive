@@ -85,7 +85,7 @@ export class PgStoreNotifications extends PgStoreMeasurement {
           conditions.push(
             `(CASE WHEN n.recipient_person_id IS NULL THEN
               CASE WHEN nr.read_at IS NULL THEN 'UNREAD' ELSE 'READ' END
-              ELSE n.status END)=${values.length}`,
+              ELSE n.status END)=$${values.length}`,
           );
         }
         const { rows } = await client.query(
@@ -105,15 +105,15 @@ export class PgStoreNotifications extends PgStoreMeasurement {
       const values: unknown[] = [this.tenantId];
       if (filter?.recipientPersonId) {
         values.push(filter.recipientPersonId);
-        conditions.push(`recipient_person_id=${values.length}`);
+        conditions.push(`recipient_person_id=$${values.length}`);
       }
       if (filter?.audience) {
         values.push(filter.audience);
-        conditions.push(`audience=${values.length}`);
+        conditions.push(`audience=$${values.length}`);
       }
       if (filter?.status) {
         values.push(filter.status);
-        conditions.push(`status=${values.length}`);
+        conditions.push(`status=$${values.length}`);
       }
       const { rows } = await client.query(
         `SELECT * FROM notifications WHERE ${conditions.join(" AND ")} ORDER BY created_at DESC`,
