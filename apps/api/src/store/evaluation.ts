@@ -508,26 +508,54 @@ export function withEvaluation<TBase extends StoreCtor<StoreBase & AuditApi>>(Ba
     recipientPersonId?: string;
     audience?: string;
     status?: string;
+    viewerPersonId?: string;
+    viewerAudiences?: string[];
   }): Promise<InAppNotification[]> {
+    const viewerPersonId = filter?.viewerPersonId;
+    const viewerAudiences = filter?.viewerAudiences ?? [];
     return [...this.notifications.values()]
-      .filter(
-        (notification) =>
-          (!filter?.recipientPersonId ||
-            notification.recipientPersonId === filter.recipientPersonId) &&
-          (!filter?.audience || notification.audience === filter.audience) &&
-          (!filter?.status || notification.status === filter.status),
-      )
+      .filter((notification) => {
+        if (viewerPersonId) {
+          return notification.recipientPersonId === viewerPersonId ||
+            (!notification.recipientPersonId && viewerAudiences.includes(notification.audience));
+        }
+        return (!filter?.recipientPersonId || notification.recipientPersonId === filter.recipientPersonId) &&
+          (!filter?.audience || notification.audience === filter.audience);
+      })
+      .map((notification) => {
+        if (viewerPersonId && !notification.recipientPersonId) {
+          const readAt = this.notificationReadReceipts.get(`${notification.id}:${viewerPersonId}`);
+          return { ...notification, status: readAt ? "READ" as const : "UNREAD" as const, readAt };
+        }
+        return notification;
+      })
+      .filter((notification) => !filter?.status || notification.status === filter.status)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async markNotificationRead(id: string): Promise<InAppNotification> {
+  async markNotificationRead(
+    id: string,
+    viewerPersonId?: string,
+    viewerAudiences: string[] = [],
+  ): Promise<InAppNotification> {
     const notification = this.notifications.get(id);
     if (!notification) notFound("Notification", id);
-    if (notification.status !== "READ") {
-      notification.status = "READ";
-      notification.readAt = now();
+    if (notification.recipientPersonId) {
+      if (viewerPersonId && notification.recipientPersonId !== viewerPersonId) notFound("Notification", id);
+      if (notification.status !== "READ") {
+        notification.status = "READ";
+        notification.readAt = now();
+      }
+      return notification;
     }
-    return notification;
+    if (!viewerPersonId || !viewerAudiences.includes(notification.audience)) notFound("Notification", id);
+    const key = `${notification.id}:${viewerPersonId}`;
+    let readAt = this.notificationReadReceipts.get(key);
+    if (!readAt) {
+      readAt = now();
+      this.notificationReadReceipts.set(key, readAt);
+    }
+    return { ...notification, status: "READ", readAt };
   }
 
   async createDataQualityIssue(input: {
