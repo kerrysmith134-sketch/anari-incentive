@@ -343,6 +343,7 @@ export interface IncentiveStore {
     body: string;
     sourceType?: string;
     sourceId?: string;
+    idempotencyKey?: string;
   }): Promise<InAppNotification>;
   listNotifications(filter?: {
     recipientPersonId?: string;
