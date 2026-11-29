@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-29T17:24:00.000Z",
+  "generatedAt": "2026-11-29T18:05:00.000Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -618,8 +618,8 @@
     },
     {
       "file": "124_settlement_go_decision_immutable_scope.sql",
-      "bytes": 8755,
-      "sha256": "8552c507bb7f22b6bb1a358ba8212293dd03c955694cd107d52cf1da346208c2"
+      "bytes": 8756,
+      "sha256": "ad52b9d71fbf5eeac9a14a8e9a980c7f6ba90636e58cf32919716a6e9f763066"
     }
   ]
 }
