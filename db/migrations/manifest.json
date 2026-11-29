@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-27T17:44:04.309Z",
+  "generatedAt": "2026-11-29T13:20:06.026Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -610,6 +610,11 @@
       "file": "122_decision_subject_unique.sql",
       "bytes": 3603,
       "sha256": "c480d393c210b10fc0991dd3d1f3128d59c8b121934d06f926f0b786ac1f0fc7"
+    },
+    {
+      "file": "123_evaluation_review_started_at.sql",
+      "bytes": 495,
+      "sha256": "b4d59249ebd5c44dd2fdcff5e9505cc1fe638015b257b20f6396765469aee46a"
     }
   ]
 }
