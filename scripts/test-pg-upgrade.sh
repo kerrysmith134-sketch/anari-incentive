@@ -6,7 +6,7 @@
 #   1) 应用 --until 基线（PREVIOUS_RELEASE，默认 089）；
 #   2) 全量应用（幂等：已应用跳过、checksum 必须一致）；
 #   3) 活动 RLS 门禁（migration-manifest --check，需 DATABASE_URL）；
-#   4) 增量 schema 不变量冒烟（090/091/092、123-126 的表/列/索引/触发器 + FORCE RLS）；
+#   4) 增量 schema 不变量冒烟（090/091/092、123-131 的表/列/索引/触发器 + FORCE RLS）；
 #   5) 在升级后的库上跑 store 契约套件（Memory/PG 双跑中的 PG 侧）。
 set -euo pipefail
 
@@ -53,7 +53,7 @@ fi
 echo "== phase 3: live RLS / manifest gate on upgraded schema =="
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migration-manifest.ts --check
 
-echo "== phase 4: incremental schema invariants (090/091/092/123/124/125/126) =="
+echo "== phase 4: incremental schema invariants (090/091/092/123-131) =="
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 DECLARE
@@ -337,7 +337,7 @@ DECLARE
   case_id uuid;
   legacy_id uuid;
 BEGIN
-  SELECT id INTO tenant FROM tenants ORDER BY created_at LIMIT 1;
+  SELECT id INTO tenant FROM tenants LIMIT 1;
   IF tenant IS NULL THEN
     RAISE EXCEPTION 'seed did not create a tenant for strategic-pool trigger test';
   END IF;
