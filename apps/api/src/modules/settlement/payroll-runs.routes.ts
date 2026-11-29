@@ -29,7 +29,7 @@ import {
   policyBody,
   requireActor,
   requireActorRequired,  requireTenantModule,
-  requireSettlementGo,
+  withSettlementGoExecution,
   SettlementGoRequiredError,
 } from "../../http-helpers.js";
 
@@ -177,184 +177,132 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/export", async (request, reply) => {
     requireRoles(request, "manager", "finance");
-    // Count authorized export attempts before resource lookup, including 404s.
     assertExportAllowed(request);
     const rawRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
-    await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(rawRun));
-    const query = request.query as {
-      approvalRequestId?: string;
-      dlpApprovalRequestId?: string;
-    };
-    await ensureApproval(
-      request,
-      "PAYROLL_EXPORT",
-      query.approvalRequestId,
-    );
-    if (query.approvalRequestId) {
-      await consumeApprovalForAction(request, {
-        approvalRequestId: query.approvalRequestId,
-        actionType: "PAYROLL_EXPORT",
-        targetType: "PAYROLL_RUN",
-        targetId: idOf(request),
-      });
-    }
-    const run = await payrollRunForViewer(
-      request,
-      await platformStore.getPayrollRun(
-        tenantOf(request),
-        idOf(request),
-      ),
-    );
-    assertPayrollExportable(run);
-    const csv = payrollCsv(run);
-    await assertExportDlp(
-      request,
-      csv,
-      "PAYROLL_RUN",
-      run.id,
-      query.dlpApprovalRequestId,
-    );
-    await auditExport(
-      request,
-      "PAYROLL_RUN_EXPORTED",
-      "PAYROLL_RUN",
-      run.id,
-      `rows=${run.lineCount ?? ""}`,
-    );
-    return reply
-      .type("text/csv; charset=utf-8")
-      .headers(exportHeaders(request, csv, "CONFIDENTIAL"))
-      .header(
-        "content-disposition",
-        `attachment; filename="payroll-${run.id}.csv"`,
-      )
-      .send(csv);
+    const scope = await payrollGoScope(rawRun);
+    return withSettlementGoExecution(request, platformStore, "PAYROLL", async () => {
+      const query = request.query as {
+        approvalRequestId?: string;
+        dlpApprovalRequestId?: string;
+      };
+      await ensureApproval(request, "PAYROLL_EXPORT", query.approvalRequestId);
+      if (query.approvalRequestId) {
+        await consumeApprovalForAction(request, {
+          approvalRequestId: query.approvalRequestId,
+          actionType: "PAYROLL_EXPORT",
+          targetType: "PAYROLL_RUN",
+          targetId: idOf(request),
+        });
+      }
+      const run = await payrollRunForViewer(
+        request,
+        await platformStore.getPayrollRun(tenantOf(request), idOf(request)),
+      );
+      assertPayrollExportable(run);
+      const csv = payrollCsv(run);
+      await assertExportDlp(request, csv, "PAYROLL_RUN", run.id, query.dlpApprovalRequestId);
+      await auditExport(
+        request,
+        "PAYROLL_RUN_EXPORTED",
+        "PAYROLL_RUN",
+        run.id,
+        `rows=${run.lineCount ?? ""}`,
+      );
+      return reply
+        .type("text/csv; charset=utf-8")
+        .headers(exportHeaders(request, csv, "CONFIDENTIAL"))
+        .header("content-disposition", `attachment; filename="payroll-${run.id}.csv"`)
+        .send(csv);
+    }, scope);
   });
 
   app.get("/api/v1/payroll-runs/:id/bank-file", async (request, reply) => {
     requireRoles(request, "finance");
     assertExportAllowed(request);
     const rawRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
-    await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(rawRun));
-    const query = request.query as {
-      approvalRequestId?: string;
-      dlpApprovalRequestId?: string;
-    };
-    await ensureApproval(
-      request,
-      "PAYROLL_BANK_FILE",
-      query.approvalRequestId,
-    );
-    if (query.approvalRequestId) {
-      await consumeApprovalForAction(request, {
-        approvalRequestId: query.approvalRequestId,
-        actionType: "PAYROLL_BANK_FILE",
-        targetType: "PAYROLL_RUN",
-        targetId: idOf(request),
-      });
-    }
-    const run = await platformStore.getPayrollRun(
-      tenantOf(request),
-      idOf(request),
-    );
-    assertPayrollExportable(run);
-    const format = (
-      (request.query as { format?: string }).format ?? "GENERIC"
-    ).toUpperCase();
-    if (!["GENERIC", "ICBC", "CMB"].includes(format)) {
-      return reply.status(400).send({
-        ...errorBody(
-          "VALIDATION_ERROR",
-          "format must be one of GENERIC, ICBC, CMB",
-        ),
-        meta: { correlation_id: request.id },
-      });
-    }
-    // ICBC/CMB templates express RMB amounts in fen/yuan. Applying them to a
-    // JPY/KWD run would silently mis-scale the money, so fail closed.
-    if (format !== "GENERIC" && run.currency !== "CNY") {
-      throw new ConflictError(
-        `PAYROLL_BANK_FILE_CURRENCY_UNSUPPORTED: ${format} template is only defined for CNY runs, got ${run.currency}`,
+    const scope = await payrollGoScope(rawRun);
+    return withSettlementGoExecution(request, platformStore, "PAYROLL", async () => {
+      const query = request.query as {
+        approvalRequestId?: string;
+        dlpApprovalRequestId?: string;
+      };
+      await ensureApproval(request, "PAYROLL_BANK_FILE", query.approvalRequestId);
+      if (query.approvalRequestId) {
+        await consumeApprovalForAction(request, {
+          approvalRequestId: query.approvalRequestId,
+          actionType: "PAYROLL_BANK_FILE",
+          targetType: "PAYROLL_RUN",
+          targetId: idOf(request),
+        });
+      }
+      const run = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+      assertPayrollExportable(run);
+      const format = ((request.query as { format?: string }).format ?? "GENERIC").toUpperCase();
+      if (!["GENERIC", "ICBC", "CMB"].includes(format)) {
+        return reply.status(400).send({
+          ...errorBody("VALIDATION_ERROR", "format must be one of GENERIC, ICBC, CMB"),
+          meta: { correlation_id: request.id },
+        });
+      }
+      if (format !== "GENERIC" && run.currency !== "CNY") {
+        throw new ConflictError(
+          `PAYROLL_BANK_FILE_CURRENCY_UNSUPPORTED: ${format} template is only defined for CNY runs, got ${run.currency}`,
+        );
+      }
+      const csv = payrollBankFileCsv(run, format as "GENERIC" | "ICBC" | "CMB");
+      await assertExportDlp(request, csv, "PAYROLL_RUN", run.id, query.dlpApprovalRequestId);
+      await auditExport(
+        request,
+        "PAYROLL_BANK_FILE_EXPORTED",
+        "PAYROLL_RUN",
+        run.id,
+        `format=${format}`,
       );
-    }
-    const csv = payrollBankFileCsv(
-      run,
-      format as "GENERIC" | "ICBC" | "CMB",
-    );
-    await assertExportDlp(
-      request,
-      csv,
-      "PAYROLL_RUN",
-      run.id,
-      query.dlpApprovalRequestId,
-    );
-    await auditExport(
-      request,
-      "PAYROLL_BANK_FILE_EXPORTED",
-      "PAYROLL_RUN",
-      run.id,
-      `format=${format}`,
-    );
-    return reply
-      .type("text/csv; charset=utf-8")
-      .headers(exportHeaders(request, csv, "RESTRICTED"))
-      .header(
-        "content-disposition",
-        `attachment; filename="payroll-bank-${run.id}-${format.toLowerCase()}.csv"`,
-      )
-      .send(csv);
+      return reply
+        .type("text/csv; charset=utf-8")
+        .headers(exportHeaders(request, csv, "RESTRICTED"))
+        .header(
+          "content-disposition",
+          `attachment; filename="payroll-bank-${run.id}-${format.toLowerCase()}.csv"`,
+        )
+        .send(csv);
+    }, scope);
   });
 
   app.get("/api/v1/payroll-runs/:id/tax-filing", async (request, reply) => {
     requireRoles(request, "finance");
     assertExportAllowed(request);
     const rawRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
-    await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(rawRun));
-    const query = request.query as {
-      approvalRequestId?: string;
-      dlpApprovalRequestId?: string;
-    };
-    await ensureApproval(
-      request,
-      "PAYROLL_TAX_FILING",
-      query.approvalRequestId,
-    );
-    if (query.approvalRequestId) {
-      await consumeApprovalForAction(request, {
-        approvalRequestId: query.approvalRequestId,
-        actionType: "PAYROLL_TAX_FILING",
-        targetType: "PAYROLL_RUN",
-        targetId: idOf(request),
-      });
-    }
-    const run = await platformStore.getPayrollRun(
-      tenantOf(request),
-      idOf(request),
-    );
-    assertPayrollExportable(run);
-    const csv = payrollTaxFilingCsv(run);
-    await assertExportDlp(
-      request,
-      csv,
-      "PAYROLL_RUN",
-      run.id,
-      query.dlpApprovalRequestId,
-    );
-    countEvent("payroll_tax_filing_exported");
-    await auditExport(
-      request,
-      "PAYROLL_TAX_FILING_EXPORTED",
-      "PAYROLL_RUN",
-      run.id,
-    );
-    return reply
-      .type("text/csv; charset=utf-8")
-      .headers(exportHeaders(request, csv, "RESTRICTED"))
-      .header(
-        "content-disposition",
-        `attachment; filename="payroll-tax-filing-${run.id}.csv"`,
-      )
-      .send(csv);
+    const scope = await payrollGoScope(rawRun);
+    return withSettlementGoExecution(request, platformStore, "PAYROLL", async () => {
+      const query = request.query as {
+        approvalRequestId?: string;
+        dlpApprovalRequestId?: string;
+      };
+      await ensureApproval(request, "PAYROLL_TAX_FILING", query.approvalRequestId);
+      if (query.approvalRequestId) {
+        await consumeApprovalForAction(request, {
+          approvalRequestId: query.approvalRequestId,
+          actionType: "PAYROLL_TAX_FILING",
+          targetType: "PAYROLL_RUN",
+          targetId: idOf(request),
+        });
+      }
+      const run = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+      assertPayrollExportable(run);
+      const csv = payrollTaxFilingCsv(run);
+      await assertExportDlp(request, csv, "PAYROLL_RUN", run.id, query.dlpApprovalRequestId);
+      countEvent("payroll_tax_filing_exported");
+      await auditExport(request, "PAYROLL_TAX_FILING_EXPORTED", "PAYROLL_RUN", run.id);
+      return reply
+        .type("text/csv; charset=utf-8")
+        .headers(exportHeaders(request, csv, "RESTRICTED"))
+        .header(
+          "content-disposition",
+          `attachment; filename="payroll-tax-filing-${run.id}.csv"`,
+        )
+        .send(csv);
+    }, scope);
   });
 
   app.get("/api/v1/payroll-runs/:id/payslips/:personId", async (request, reply) => {
@@ -616,35 +564,46 @@ export function registerPayrollRunRoutes(deps: {
 
   app.post("/api/v1/payroll-runs/:id/pay", async (request) => {
     requireRoles(request, "finance");
-    // D-07：向员工实际支付属正式结算动作，需租户 GO。
     const currentRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
-    await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(currentRun));
-    const run = await platformStore.payPayrollRun({
-      tenantId: tenantOf(request),
-      runId: idOf(request),
-    });
-    countEvent("payroll_run_paid");
-    return data(run, request);
+    const scope = await payrollGoScope(currentRun);
+    return withSettlementGoExecution(
+      request,
+      platformStore,
+      "PAYROLL",
+      async () => {
+        const run = await platformStore.payPayrollRun({
+          tenantId: tenantOf(request),
+          runId: idOf(request),
+        });
+        countEvent("payroll_run_paid");
+        return data(run, request);
+      },
+      scope,
+    );
   });
 
   app.post("/api/v1/payroll-runs/:id/reverse", async (request) => {
     requireRoles(request, "finance", "admin");
     const currentRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
-    await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(currentRun));
+    const scope = await payrollGoScope(currentRun);
     const body = parse(reversePayrollRunSchema, request.body);
-    const reversedBy = requireActorRequired(
+    const reversedBy = requireActorRequired(request, body.reversedBy, "reversing a payroll run");
+    return withSettlementGoExecution(
       request,
-      body.reversedBy,
-      "reversing a payroll run",
+      platformStore,
+      "PAYROLL",
+      async () => {
+        const run = await platformStore.reversePayrollRun({
+          tenantId: tenantOf(request),
+          runId: idOf(request),
+          reason: body.reason,
+          reversedBy,
+        });
+        countEvent("payroll_run_reversed");
+        return data(run, request);
+      },
+      scope,
     );
-    const run = await platformStore.reversePayrollRun({
-      tenantId: tenantOf(request),
-      runId: idOf(request),
-      reason: body.reason,
-      reversedBy,
-    });
-    countEvent("payroll_run_reversed");
-    return data(run, request);
   });
 
   app.post("/api/v1/payroll-runs/:id/cancel", async (request) => {
