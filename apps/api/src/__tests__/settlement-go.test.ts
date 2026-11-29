@@ -173,7 +173,7 @@ describe("D-07 auditable settlement GO", () => {
         { authContext: { tenantId: tenant.id } } as never,
         platformStore,
         "PAYROLL",
-        { currency: "CNY" },
+        { currency: "CNY", legalEntityRefs: ["ANARI_CN"] },
       ),
     ).rejects.toThrow("SETTLEMENT_GO_REQUIRED");
 
