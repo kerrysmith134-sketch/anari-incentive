@@ -5490,6 +5490,21 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       },
     );
     await entered;
+    let pilotWriteFinished = false;
+    const pilotWrite = platformStore.recordPilotAcceptanceRun({
+      tenantId: DEMO_TENANT_ID,
+      cycleId: CYCLE,
+      verdict: "PASS",
+      reportHash: sha256({ report, suffix, race: "execution-lock" }).replace(/^sha256:/, ""),
+      sourceSnapshotHash: sha256({ facts: ["pg-source-race"], suffix }).replace(/^sha256:/, ""),
+      evidenceManifestHash: sha256({ evidence: ["pg-evidence-race"], suffix }).replace(/^sha256:/, ""),
+      report,
+      inputSnapshot: { sourceRecords: [{ id: `source-race-${suffix}` }] },
+      recordedBy: requester.id,
+    }).then((run) => {
+      pilotWriteFinished = true;
+      return run;
+    });
     let revokeFinished = false;
     const revocation = platformStore.revokeSettlementGo({
       tenantId: DEMO_TENANT_ID,
@@ -5501,9 +5516,11 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       return decision;
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(pilotWriteFinished).toBe(false);
     expect(revokeFinished).toBe(false);
     releaseExecution();
     await expect(execution).resolves.toBe("payment-committed");
+    await expect(pilotWrite).resolves.toMatchObject({ cycleId: CYCLE });
     const revoked = await revocation;
     expect(revoked.status).toBe("REVOKED");
     expect(await platformStore.getActiveSettlementGo(DEMO_TENANT_ID)).toBeNull();
