@@ -519,7 +519,16 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         .sort((a, b) => b.legalApprovedAt!.localeCompare(a.legalApprovedAt!));
       for (const decision of candidates) {
         const run = this.pilotAcceptanceRuns.get(decision.pilotAcceptanceRunId);
-        if (!run || run.tenantId !== tenantId || run.verdict !== "PASS" || run.reportHash !== decision.reportHash) continue;
+        if (
+          !run ||
+          run.tenantId !== tenantId ||
+          run.cycleId !== decision.cycleId ||
+          run.verdict !== "PASS" ||
+          run.report.pass !== true ||
+          run.reportHash !== decision.reportHash ||
+          run.sourceSnapshotHash !== decision.sourceSnapshotHash ||
+          run.evidenceManifestHash !== decision.evidenceManifestHash
+        ) continue;
         const superseding = [...this.pilotAcceptanceRuns.values()].some(
           (candidate) =>
             candidate.tenantId === tenantId &&
