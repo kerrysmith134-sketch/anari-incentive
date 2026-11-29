@@ -8,6 +8,7 @@ const event: OutboxEvent = {
   eventType: "ContributionClaimSubmitted",
   payload: { claimId: "claim-1" },
   occurredAt: "2026-11-29T10:00:00.000Z",
+  claimAttempt: 2,
 };
 
 describe("OutboxPoller tenant-scoped claims", () => {
