@@ -363,8 +363,8 @@ async function runReport(): Promise<void> {
         "经理复核",
         report.review.verdict,
         report.review.medianMinutes === null
-          ? "无样本"
-          : `中位 ${report.review.medianMinutes} 分钟（样本 ${report.review.samples}，阈值 ≤120）`,
+          ? `无样本（待处理草稿 ${report.review.pendingDrafts}，拒绝 ${report.review.rejectedDrafts}，不可测 ${report.review.unmeasurableReviews}）`
+          : `中位 ${report.review.medianMinutes} 分钟（样本 ${report.review.samples}，待处理 ${report.review.pendingDrafts}，拒绝 ${report.review.rejectedDrafts}，不可测 ${report.review.unmeasurableReviews}，阈值 ≤120）`,
       ),
     );
     console.log(
