@@ -339,7 +339,7 @@ DATABASE_URL="$MIGRATION_URL" npm run db:seed
 
 echo "== phase 5a: strategic-pool source entity trigger behavior =="
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
-DO $
+DO $sp_guard_test$
 DECLARE
   tenant uuid;
   case_id uuid;
@@ -411,7 +411,7 @@ BEGIN
   END;
 
   DELETE FROM strategic_pool_cases WHERE tenant_id=tenant AND id=case_id;
-END $;
+END $sp_guard_test$;
 SQL
 
 DATABASE_URL="$APP_URL" npx vitest run \
