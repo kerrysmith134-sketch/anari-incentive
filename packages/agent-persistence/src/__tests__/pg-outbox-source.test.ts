@@ -69,19 +69,60 @@ describe("PgOutboxSource signed tenant boundaries", () => {
     expect(recovery?.values).toEqual([["tenant-a", "tenant-b"]]);
   });
 
-  it("scopes publish acknowledgement by both event ID and tenant ID", async () => {
+  it("fences publish acknowledgement by signed tenant scope and live worker lease", async () => {
     const { pool, calls } = poolHarness();
     const source = new PgOutboxSource(pool, "tenant-default");
+    const claim = {
+      workerId: "worker-1",
+      leaseMs: 30_000,
+      tenantIds: ["tenant-a", "tenant-b"],
+    };
 
-    await source.markPublished({ id: "event-1", tenantId: "tenant-b" });
+    await source.markPublished({ id: "event-1", tenantId: "tenant-b" }, claim);
 
     const acknowledgement = calls.find((call) =>
       call.sql.includes("SET published_at"),
     );
-    expect(acknowledgement?.sql).toContain(
-      "WHERE id=$1 AND tenant_id=$2",
-    );
-    expect(acknowledgement?.values).toEqual(["event-1", "tenant-b"]);
+    expect(acknowledgement?.sql).toContain("id = $1");
+    expect(acknowledgement?.sql).toContain("tenant_id = $2");
+    expect(acknowledgement?.sql).toContain("claimed_by = $3");
+    expect(acknowledgement?.sql).toContain("claimed_until > now()");
+    expect(acknowledgement?.sql).toContain("published_at IS NULL");
+    expect(acknowledgement?.values).toEqual(["event-1", "tenant-b", "worker-1"]);
+  });
+
+  it("rejects acknowledgements outside the signed tenant allowlist before DB access", async () => {
+    const { pool } = poolHarness();
+    const source = new PgOutboxSource(pool, "tenant-default");
+
+    await expect(source.markPublished(
+      { id: "event-1", tenantId: "tenant-outside" },
+      { workerId: "worker-1", leaseMs: 30_000, tenantIds: ["tenant-a", "tenant-b"] },
+    )).rejects.toThrow("OUTBOX_PUBLISH_TENANT_SCOPE_MISMATCH");
+    expect(pool.connect).not.toHaveBeenCalled();
+  });
+
+  it("rejects acknowledgements after lease expiry or reassignment", async () => {
+    const { pool, client } = poolHarness();
+    vi.mocked(client.query).mockImplementation(async (sql: string, values?: unknown[]) => {
+      if (sql.includes("SET published_at")) return { rows: [], rowCount: 0 } as never;
+      return { rows: [], rowCount: 0 } as never;
+    });
+    const source = new PgOutboxSource(pool, "tenant-default");
+
+    await expect(source.markPublished(
+      { id: "event-1", tenantId: "tenant-a" },
+      { workerId: "stale-worker", leaseMs: 30_000, tenantId: "tenant-a" },
+    )).rejects.toThrow("OUTBOX_PUBLISH_LEASE_MISMATCH");
+  });
+
+  it("requires explicit claim context for privileged publish acknowledgements", async () => {
+    const { pool } = poolHarness();
+    const source = new PgOutboxSource(pool, "tenant-default");
+    await expect(
+      source.markPublished({ id: "event-1", tenantId: "tenant-default" }),
+    ).rejects.toThrow("OUTBOX_PUBLISH_SCOPE_REQUIRED");
+    expect(pool.connect).not.toHaveBeenCalled();
   });
 
   it("fails closed for an empty multi-tenant scope without opening a DB transaction", async () => {
@@ -116,7 +157,10 @@ describe("PgOutboxSource signed tenant boundaries", () => {
     });
 
     await expect(
-      source.markPublished({ id: "event-1", tenantId: "tenant-wrong" }),
-    ).rejects.toThrow("OUTBOX_PUBLISH_TENANT_MISMATCH");
+      source.markPublished(
+        { id: "event-1", tenantId: "tenant-wrong" },
+        { workerId: "worker-1", leaseMs: 30_000, tenantIds: ["tenant-a"] },
+      ),
+    ).rejects.toThrow("OUTBOX_PUBLISH_TENANT_SCOPE_MISMATCH");
   });
 });
