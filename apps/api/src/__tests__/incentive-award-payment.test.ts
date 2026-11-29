@@ -248,6 +248,31 @@ interface HistoricalPayment {
 }
 
 describe("incentive award payments: partial → reconciled", () => {
+  it("fails closed in the Memory adapter when a direct store caller omits legalEntityId", async () => {
+    const batch = await createBatch("PAY-ENTITY-REQUIRED", [
+      { personId: MEMBER, amount: "100" },
+    ]);
+    await promote(batch.id);
+
+    await expect(
+      platformStore.recordIncentiveAwardPayments({
+        tenantId: TENANT,
+        batchId: batch.id,
+        actorPersonId: OWNER,
+        payments: [{
+          lineId: batch.lines[0]!.id,
+          paymentRef: "MISSING-LEGAL-ENTITY",
+          status: "PAID",
+          amount: "100",
+          currency: "CNY",
+        }],
+      }),
+    ).rejects.toThrow(/AWARD_PAYMENT_LEGAL_ENTITY_REQUIRED/);
+
+    const reconciliation = await reconcile(batch.id);
+    expect(reconciliation.payments).toHaveLength(0);
+  });
+
   it("reconciles line by line and only acknowledges when every line is paid", async () => {
     const batch = await createBatch("PAY-001", [
       { personId: MEMBER, amount: "500" },
@@ -1464,11 +1489,38 @@ function pgPayment(overrides: Record<string, unknown> = {}) {
     status: "PAID" as const,
     amount: "100",
     currency: "CNY",
+    legalEntityId: "ANARI_CN",
     ...overrides,
   };
 }
 
 describe("migration 119: PG transaction boundary (fake pool)", () => {
+  it("fails closed in the PostgreSQL adapter when a direct store caller omits legalEntityId", async () => {
+    const db = new FakePgDatabase();
+    seedPgBatch(db);
+    const store = pgStore(db);
+
+    await expect(
+      store.recordIncentiveAwardPayments({
+        tenantId: PG_TENANT,
+        batchId: PG_BATCH,
+        actorPersonId: PG_PERSON,
+        payments: [{
+          lineId: PG_LINE,
+          paymentRef: "PG-MISSING-LEGAL-ENTITY",
+          status: "PAID",
+          amount: "100",
+          currency: "CNY",
+        }],
+      }),
+    ).rejects.toThrow(/AWARD_PAYMENT_LEGAL_ENTITY_REQUIRED/);
+
+    expect(db.payments).toHaveLength(0);
+    expect(db.journals).toHaveLength(0);
+    expect(db.audits).toHaveLength(0);
+    expect(db.queryLog).toContain("rollback");
+  });
+
   it("uses one client for BEGIN, payment, GL and audit, then COMMIT", async () => {
     const db = new FakePgDatabase();
     seedPgBatch(db);
@@ -1499,7 +1551,7 @@ describe("migration 119: PG transaction boundary (fake pool)", () => {
       currency: "CNY",
       paymentRef: "PG-PAY-1",
       status: "PAID",
-      legalEntityId: "DEFAULT",
+      legalEntityId: "ANARI_CN",
       creditAccount: "CASH",
     });
 
