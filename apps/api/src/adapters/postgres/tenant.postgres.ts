@@ -882,10 +882,10 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
       input: {
         tenantId: string;
         payoutScope: SettlementPayoutScope;
-        currency?: string;
+        currency: string;
         legalEntityRefs?: string[];
         resolveScope?: () => Promise<{
-          currency?: string;
+          currency: string;
           legalEntityRefs?: string[];
         }>;
       },
@@ -913,10 +913,8 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
         const actualScope = input.resolveScope
           ? await input.resolveScope()
           : input;
-        if (
-          actualScope.currency &&
-          !decision.currencies.includes(actualScope.currency.trim().toUpperCase())
-        ) {
+        const actualCurrency = actualScope.currency.trim().toUpperCase();
+        if (!actualCurrency || !decision.currencies.includes(actualCurrency)) {
           await client.query("COMMIT");
           return { authorized: false };
         }
