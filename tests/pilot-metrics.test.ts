@@ -807,6 +807,7 @@ describe("AUD-022 pilot metrics", () => {
       postingStatus: "POSTED",
       orderId: "SO-001",
       documentType: "REVERSAL",
+      payload: {},
     };
     for (const invalid of [
       baseReversal,
