@@ -5480,16 +5480,21 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     let releaseExecution!: () => void;
     const entered = new Promise<void>((resolve) => { executionEntered = resolve; });
     const executionGate = new Promise<void>((resolve) => { releaseExecution = resolve; });
+    let scopeResolved = false;
     const execution = platformStore.withSettlementGoAuthorization(
       {
         tenantId: DEMO_TENANT_ID,
         payoutScope: "INCENTIVE_AWARD",
-        resolveScope: async () => ({
-          currency: "CNY",
-          legalEntityRefs: ["ANARI_PG_TEST_ENTITY"],
-        }),
+        resolveScope: async () => {
+          scopeResolved = true;
+          return {
+            currency: "CNY",
+            legalEntityRefs: ["ANARI_PG_TEST_ENTITY"],
+          };
+        },
       },
       async () => {
+        expect(scopeResolved).toBe(true);
         executionEntered();
         await executionGate;
         return "payment-committed";
