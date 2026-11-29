@@ -117,18 +117,29 @@ export async function requireSettlementGo(
   // may be interpreted as implicit GO authorization.
   const tenant = await platformStore.getTenant(tenantOf(request));
   const settings = tenant.settings ?? {};
-  const flag = settings.settlementGo;
-  if (flag !== true) throw new SettlementGoRequiredError();
+  if (settings.settlementGo !== true) throw new SettlementGoRequiredError();
+  if (settings.settlementGoDemo === true) return;
+
+  // The mutable tenant setting is only a cache of the decision. The persisted
+  // request is the authority: direct settings writes cannot fabricate GO.
   const decisionId = settings.settlementGoRequestId;
   const validUntil = settings.settlementGoExpiresAt;
-  if (typeof decisionId === "string" && decisionId.length > 0) {
-    const expiryMs = typeof validUntil === "string" ? Date.parse(validUntil) : Number.NaN;
-    if (!Number.isFinite(expiryMs) || expiryMs <= Date.now()) {
-      throw new SettlementGoRequiredError();
-    }
-  } else if (settings.settlementGoDemo !== true) {
-    // Only an explicit demo seed may carry an unbounded legacy GO flag.
-    // All real tenant grants must reference a decision and a future expiry.
+  const expiryMs = typeof validUntil === "string" ? Date.parse(validUntil) : Number.NaN;
+  if (
+    typeof decisionId !== "string" ||
+    !decisionId ||
+    !Number.isFinite(expiryMs) ||
+    expiryMs <= Date.now() ||
+    typeof platformStore.getSettlementGoRequest !== "function"
+  ) {
+    throw new SettlementGoRequiredError();
+  }
+  const decision = await platformStore.getSettlementGoRequest(tenantOf(request), decisionId);
+  if (
+    decision.status !== "ACTIVE" ||
+    decision.payload.validUntil !== validUntil ||
+    Date.parse(decision.payload.validUntil ?? "") <= Date.now()
+  ) {
     throw new SettlementGoRequiredError();
   }
 }
@@ -137,6 +148,10 @@ export async function requireSettlementGo(
 /** 守卫只依赖 getTenant——模块路由可传窄化的端口组合（不必是完整 PlatformStore）。 */
 export interface TenantModulesSource {
   getTenant(tenantId: string): Promise<{ settings?: Record<string, unknown> }>;
+  getSettlementGoRequest?(
+    tenantId: string,
+    requestId: string,
+  ): Promise<{ status: string; payload: { validUntil?: string } }>;
 }
 
 export async function tenantModulesOf(

@@ -289,12 +289,31 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
             throw new ConflictError("SETTLEMENT_GO_ALREADY_ACTIVE_OR_INVALID_EXPIRY");
           }
         }
-        await client.query(
-          `UPDATE settlement_go_requests
-              SET status='EXPIRED', version=version+1
-            WHERE tenant_id=$1 AND status='PENDING' AND request_expires_at <= now()`,
+        const { rows: expiredPendingRows } = await client.query(
+          `SELECT id, request_expires_at
+             FROM settlement_go_requests
+            WHERE tenant_id=$1 AND status='PENDING' AND request_expires_at <= now()
+            FOR UPDATE`,
           [input.tenantId],
         );
+        for (const expired of expiredPendingRows) {
+          await client.query(
+            `UPDATE settlement_go_requests SET status='EXPIRED', version=version+1
+              WHERE tenant_id=$1 AND id=$2`,
+            [input.tenantId, expired.id],
+          );
+          await client.query(
+            `INSERT INTO settlement_go_events
+              (id, tenant_id, request_id, event_type, actor_id, reason, event_data)
+             VALUES ($1,$2,$3,'EXPIRED','system','approval window expired',$4::jsonb)`,
+            [
+              randomUUID(),
+              input.tenantId,
+              expired.id,
+              { requestExpiresAt: expired.request_expires_at },
+            ],
+          );
+        }
         const { rows: activeRows } = await client.query(
           "SELECT id FROM settlement_go_requests WHERE tenant_id=$1 AND status='ACTIVE' LIMIT 1",
           [input.tenantId],
@@ -475,7 +494,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
             input.approverPersonId,
             input.payloadHash,
             input.reason,
-            input.actorRoles,
+            JSON.stringify(input.actorRoles),
           ],
         );
         const eventType = input.decision === "REJECT" ? "REJECTED" : "APPROVAL_RECORDED";

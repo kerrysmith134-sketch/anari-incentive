@@ -169,6 +169,23 @@ describe("tenant admin is not a platform operator", () => {
     );
     expect(moduleEscalation.status).toBe(403);
 
+    for (const protectedKey of [
+      "settlementGoDemo",
+      "settlementGoRequestId",
+      "settlementGoExpiresAt",
+      "settlementGoScope",
+      "settlementGoActivatedAt",
+      "settlementGoRevokedAt",
+    ]) {
+      const response = await call(
+        tenantAdmin,
+        "POST",
+        `/api/v1/platform/tenants/${TENANT}/settings`,
+        { [protectedKey]: protectedKey === "settlementGoDemo" ? true : "forged" },
+      );
+      expect(response.status).toBe(403);
+    }
+
     const unchanged = await platformStore.getTenant(TENANT);
     expect(unchanged.settings?.settlementGo).toBe(false);
     expect(unchanged.settings?.modules).toEqual([]);
