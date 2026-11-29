@@ -9759,3 +9759,55 @@ describe("consented subgroup fairness reporting", () => {
     expect(invalid.status).toBe(400);
   });
 });
+
+
+describe("strategic pool legal entity ownership", () => {
+  it("requires an entity at creation, persists it, and rejects later reassignment", async () => {
+    const missing = await call("POST", "/api/v1/strategic-pool-cases", {
+      cycleId: CYCLE,
+      poolAmount: "100",
+      capAmount: "100",
+      currency: "CNY",
+      requestedBy: OWNER,
+      rationale: "Strategic delivery pool",
+    });
+    expect(missing.status).toBe(400);
+
+    const created = await call("POST", "/api/v1/strategic-pool-cases", {
+      cycleId: CYCLE,
+      poolAmount: "100",
+      capAmount: "100",
+      currency: "CNY",
+      legalEntityRef: "ANARI_CN",
+      requestedBy: OWNER,
+      rationale: "Strategic delivery pool",
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.legalEntityRef).toBe("ANARI_CN");
+
+    const stored = await platformStore.listStrategicPoolCases("tenant-demo");
+    expect(stored.find((item) => item.id === created.body.data.id)?.legalEntityRef).toBe("ANARI_CN");
+    await expect(
+      platformStore.updateStrategicPoolCase({
+        tenantId: "tenant-demo",
+        caseId: created.body.data.id,
+        patch: { legalEntityRef: "ANARI_US" },
+      }),
+    ).rejects.toThrow("STRATEGIC_POOL_LEGAL_ENTITY_IMMUTABLE");
+  });
+
+  it("rejects a blank entity at the Memory adapter boundary", async () => {
+    await expect(
+      platformStore.createStrategicPoolCase({
+        tenantId: "tenant-demo",
+        cycleId: CYCLE,
+        poolAmount: "100",
+        capAmount: "100",
+        currency: "CNY",
+        legalEntityRef: "   ",
+        requestedBy: OWNER,
+        rationale: "Invalid source ownership",
+      }),
+    ).rejects.toThrow("STRATEGIC_POOL_LEGAL_ENTITY_REQUIRED");
+  });
+});
