@@ -117,6 +117,10 @@ import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyRepor
 import type { TenantPort } from "../../store-ports.js";
 import type { MemoryPlatformStoreBase, MemoryPlatformStoreBaseShape } from "./base.memory.js";
 
+function sha256Hex(value: unknown): string {
+  return sha256(value).replace(/^sha256:/, "");
+}
+
 function verifySettlementGoEventChain(events: SettlementGoEvent[]): boolean {
   let previousHash: string | undefined;
   for (let index = 0; index < events.length; index += 1) {
@@ -133,7 +137,7 @@ function verifySettlementGoEventChain(events: SettlementGoEvent[]): boolean {
       previousHash: event.previousHash,
       createdAt: event.createdAt,
     };
-    if (sha256(core) !== event.eventHash) return false;
+    if (sha256Hex(core) !== event.eventHash) return false;
     previousHash = event.eventHash;
   }
   return events.length > 0 && events[0]!.eventType === "REQUESTED";
