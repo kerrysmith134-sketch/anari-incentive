@@ -56,7 +56,7 @@ The request binds:
 - the exact persisted pilot acceptance run and its three hashes;
 - one or more legal entity references;
 - the ISO 4217 currency scope;
-- one or more payout scopes (`INCENTIVE_AWARD`, `SETTLEMENT_BATCH`, `PAYROLL`, `STRATEGIC_POOL`, `BOUNTY`);
+- one or more payout scopes (`INCENTIVE_AWARD`, `SETTLEMENT_BATCH`, `PAYROLL`, `STRATEGIC_POOL`, `BOUNTY`, `EQUITY_EXERCISE`);
 - an effective start and expiry.
 
 The ordered approval routes are:
