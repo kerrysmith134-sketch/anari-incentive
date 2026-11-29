@@ -126,6 +126,7 @@ Do not enable live payout actions until all of these conditions are met:
 - [ ] Finance, management, and legal approval are made by three distinct authenticated people.
 - [ ] All requested currencies, legal entities and payout scopes are explicitly approved.
 - [ ] Rejection, expiry, stale-snapshot invalidation, revocation, and wrong-scope denial are tested in a production-like environment.
+- [ ] Equity grants used for live exercise settlement carry an authoritative legal-entity reference and that reference is within the approved GO scope.
 - [ ] Each guarded route is tested end-to-end; bank execution remains separately controlled and independently reconciled.
 
 A green CI run, a demo tenant, a feature-module flag, or an ordinary tenant setting is never evidence of production GO.
