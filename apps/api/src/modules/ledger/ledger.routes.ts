@@ -28,6 +28,7 @@ import {
   requireActor,
   requireActorRequired,
   requireSettlementGo,
+  withSettlementGoExecution,
   SettlementGoRequiredError,
 } from "../../http-helpers.js";
 
@@ -375,23 +376,30 @@ export function registerLedgerRoutes(deps: {
       }
       // EXPORT and ACKNOWLEDGE cross the boundary from draft workflow into
       // formal disbursement; authorize against the actual batch currency.
-      if (command === "EXPORT" || command === "ACKNOWLEDGE") {
-        const currentBatch = await platformStore.getIncentiveAwardBatch(
-          tenantOf(request),
-          idOf(request),
-        );
-        await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD", {
-          currency: currentBatch.currency,
-        });
-      }
-      const batch = await platformStore.commandIncentiveAwardBatch({
+      const commandInput = {
         tenantId: tenantOf(request),
         batchId: idOf(request),
         command,
         actorPersonId: ownPersonId(request) ?? "system",
         paymentRef:
           typeof body.paymentRef === "string" ? body.paymentRef : undefined,
-      });
+      };
+      let batch;
+      if (command === "EXPORT" || command === "ACKNOWLEDGE") {
+        const currentBatch = await platformStore.getIncentiveAwardBatch(
+          tenantOf(request),
+          idOf(request),
+        );
+        batch = await withSettlementGoExecution(
+          request,
+          platformStore,
+          "INCENTIVE_AWARD",
+          () => platformStore.commandIncentiveAwardBatch(commandInput),
+          { currency: currentBatch.currency },
+        );
+      } else {
+        batch = await platformStore.commandIncentiveAwardBatch(commandInput);
+      }
       try {
         await storeFor(request).recordAuditEvent({
           actorType: "USER",
@@ -425,16 +433,21 @@ export function registerLedgerRoutes(deps: {
     if (paymentLegalEntities.some((value) => !value.trim())) {
       throw new SettlementGoRequiredError();
     }
-    await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD", {
-      currency: batch.currency,
-      legalEntityRefs: paymentLegalEntities,
-    });
-    const result = await platformStore.recordIncentiveAwardPayments({
-      tenantId: tenantOf(request),
-      batchId: idOf(request),
-      actorPersonId: ownPersonId(request) ?? "system",
-      payments: body.payments,
-    });
+    const result = await withSettlementGoExecution(
+      request,
+      platformStore,
+      "INCENTIVE_AWARD",
+      () => platformStore.recordIncentiveAwardPayments({
+        tenantId: tenantOf(request),
+        batchId: idOf(request),
+        actorPersonId: ownPersonId(request) ?? "system",
+        payments: body.payments,
+      }),
+      {
+        currency: batch.currency,
+        legalEntityRefs: paymentLegalEntities,
+      },
+    );
     countEvent("award_payments_recorded");
     // 纯幂等重放（没有任何新回执）返回 200，新落库返回 201。
     return reply
