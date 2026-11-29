@@ -635,6 +635,11 @@
       "file": "127_settlement_source_legal_entity_immutable.sql",
       "bytes": 2924,
       "sha256": "92b292bc179de1fcab3339498cca7851331feb6cac9683ff07e2137847a0995e"
+    },
+    {
+      "file": "128_bounty_legal_entity_binding.sql",
+      "bytes": 1639,
+      "sha256": "33f1876a8396707c7de17a6ebdb1836a6517446bf24c7772666e6a4303ce66ba"
     }
   ]
 }
