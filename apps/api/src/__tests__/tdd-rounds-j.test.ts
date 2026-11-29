@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 /*
  * TDD rounds 113–136: fourth wave — localization integrity, account-login
  * session security, contract amendments, e-sign callbacks, prompt gates,
@@ -38,7 +39,7 @@ async function call(
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   appStore = new Store();
   platformStore = new MemoryPlatformStore({
     demoTenant: {
@@ -52,6 +53,7 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
   app = buildApp(appStore, undefined, undefined, platformStore, {
     sessionSecret: SECRET,
   });
