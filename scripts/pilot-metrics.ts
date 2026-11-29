@@ -235,13 +235,19 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     isReversalFact(fact) &&
     Boolean(relatedFactIdOf(fact) && linkedReversalIds.has(relatedFactIdOf(fact)!)),
   );
-  const inconsistentReversalLink = input.facts.find((fact) =>
-    isReversalFact(fact) &&
-    fact.relatedFactId &&
-    fact.reversalOf &&
-    fact.relatedFactId !== fact.reversalOf &&
-    (directlyAttributedIds.has(fact.relatedFactId) || linkedReversalIds.has(fact.relatedFactId)),
-  );
+  const inconsistentReversalLink = input.facts.find((fact) => {
+    if (!isReversalFact(fact)) return false;
+    const linkIds = [
+      fact.relatedFactId,
+      fact.reversalOf,
+      typeof fact.payload?.relatedFactId === "string"
+        ? fact.payload.relatedFactId
+        : undefined,
+    ].filter((value): value is string => Boolean(value));
+    const uniqueLinks = new Set(linkIds);
+    return uniqueLinks.size > 1 &&
+      linkIds.some((id) => directlyAttributedIds.has(id) || linkedReversalIds.has(id));
+  });
   const cycleFacts = [
     ...new Map(
       [...directlyAttributedFacts, ...linkedReversals].map((fact, index) => [

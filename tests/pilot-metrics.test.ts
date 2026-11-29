@@ -563,6 +563,21 @@ describe("AUD-022 pilot metrics", () => {
     );
     expect(mismatch.financial.verdict).toBe("FAIL");
     expect(mismatch.financial.detail).toContain("relatedFactId and reversalOf disagree");
+
+    const wrongPrimaryLink = computePilotMetrics(
+      baseInputs({
+        facts: [
+          original,
+          {
+            ...firstReversal,
+            relatedFactId: "different-fact",
+            reversalOf: original.id,
+          },
+        ],
+      }),
+    );
+    expect(wrongPrimaryLink.financial.verdict).toBe("FAIL");
+    expect(wrongPrimaryLink.financial.detail).toContain("relatedFactId and reversalOf disagree");
   });
 
   it("discloses reversals of non-GROSS_PROFIT facts without changing gross profit", () => {
