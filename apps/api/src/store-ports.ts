@@ -1051,6 +1051,10 @@ export interface IncentivePort {
     units: string;
     requestedBy: string;
   }): Promise<EquityExercise>;
+  getEquityExercise(
+    tenantId: string,
+    exerciseId: string,
+  ): Promise<EquityExercise>;
   listEquityExercises(
     tenantId: string,
     grantId?: string,
