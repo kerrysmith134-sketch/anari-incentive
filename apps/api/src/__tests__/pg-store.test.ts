@@ -5480,10 +5480,16 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     let releaseExecution!: () => void;
     const entered = new Promise<void>((resolve) => { executionEntered = resolve; });
     const executionGate = new Promise<void>((resolve) => { releaseExecution = resolve; });
-    const execution = platformStore.withSettlementGoExecution(
-      DEMO_TENANT_ID,
-      async (decision) => {
-        expect(decision?.id).toBe(requested.id);
+    const execution = platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: DEMO_TENANT_ID,
+        payoutScope: "INCENTIVE_AWARD",
+        resolveScope: async () => ({
+          currency: "CNY",
+          legalEntityRefs: ["ANARI_PG_TEST_ENTITY"],
+        }),
+      },
+      async () => {
         executionEntered();
         await executionGate;
         return "payment-committed";
@@ -5519,7 +5525,7 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     expect(pilotWriteFinished).toBe(false);
     expect(revokeFinished).toBe(false);
     releaseExecution();
-    await expect(execution).resolves.toBe("payment-committed");
+    await expect(execution).resolves.toEqual({ authorized: true, value: "payment-committed" });
     await expect(pilotWrite).resolves.toMatchObject({ cycleId: CYCLE });
     const revoked = await revocation;
     expect(revoked.status).toBe("REVOKED");
