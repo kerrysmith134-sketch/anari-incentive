@@ -39,14 +39,7 @@ describe("OutboxPoller tenant-scoped claims", () => {
       limit: 20,
     });
     expect(schedulerFor).toHaveBeenCalledWith("tenant-b");
-    expect(source.markPublished).toHaveBeenCalledWith(
-      {
-        id: event.id,
-        tenantId: event.tenantId,
-        claimAttempt: event.claimAttempt,
-      },
-      scope,
-    );
+    expect(source.markPublished).toHaveBeenCalledWith(event, scope);
   });
 
   it("keeps the single-tenant path explicitly bound to its tenant", async () => {
