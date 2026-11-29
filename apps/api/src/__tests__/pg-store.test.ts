@@ -5819,4 +5819,69 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
         ?.eventType,
     ).toBe("REVOKED");
   });
+
+  it("persists strategic-pool legal entity and rejects database-level reassignment", async () => {
+    const platform = new PgPlatformStore(platformPool);
+    let caseId: string | undefined;
+    try {
+      const created = await platform.createStrategicPoolCase({
+        tenantId: DEMO_TENANT_ID,
+        cycleId: randomUUID(),
+        poolAmount: "100",
+        capAmount: "100",
+        currency: "CNY",
+        legalEntityRef: "ANARI_CN",
+        requestedBy: OWNER,
+        rationale: "PostgreSQL source-entity binding integration test",
+      });
+      caseId = created.id;
+      expect(created.legalEntityRef).toBe("ANARI_CN");
+
+      const persisted = (await platform.listStrategicPoolCases(DEMO_TENANT_ID))
+        .find((record) => record.id === created.id);
+      expect(persisted?.legalEntityRef).toBe("ANARI_CN");
+
+      await expect(
+        platform.createStrategicPoolCase({
+          tenantId: DEMO_TENANT_ID,
+          cycleId: randomUUID(),
+          poolAmount: "100",
+          capAmount: "100",
+          currency: "CNY",
+          legalEntityRef: "   ",
+          requestedBy: OWNER,
+          rationale: "Blank entity must fail at the adapter boundary",
+        }),
+      ).rejects.toThrow("STRATEGIC_POOL_LEGAL_ENTITY_REQUIRED");
+
+      await expect(
+        platform.updateStrategicPoolCase({
+          tenantId: DEMO_TENANT_ID,
+          caseId: created.id,
+          patch: { legalEntityRef: "ANARI_US" },
+        }),
+      ).rejects.toThrow("STRATEGIC_POOL_LEGAL_ENTITY_IMMUTABLE");
+    } finally {
+      if (caseId) {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+            DEMO_TENANT_ID,
+          ]);
+          await client.query(
+            "DELETE FROM strategic_pool_cases WHERE tenant_id=$1 AND id=$2",
+            [DEMO_TENANT_ID, caseId],
+          );
+          await client.query("COMMIT");
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        } finally {
+          client.release();
+        }
+      }
+    }
+  });
+
 });
