@@ -2546,6 +2546,31 @@ describe("bounty marketplace", () => {
 });
 
 describe("payroll", () => {
+  it("rejects blank legal entity at the Memory adapter boundary", async () => {
+    await expect(
+      platformStore.createEmploymentContract({
+        tenantId: "tenant-demo",
+        personId: OWNER,
+        contractCode: "CT-MEMORY-BLANK-ENTITY",
+        employmentType: "FULL_TIME",
+        startDate: "2025-01-01T00:00:00Z",
+        workLocation: "Shanghai",
+        legalEntity: "   ",
+        currency: "CNY",
+        fixedMonthlySalary: "8000",
+        minimumMonthlyWage: "2690",
+        taxRate: "0.1",
+        socialInsuranceRate: "0.05",
+        deductionCapRate: "0.2",
+        variableShareCapRate: "1",
+        deductionOrder: ["RECOVERY", "REVERSAL", "ADJUSTMENT", "OTHER"],
+        deductionTypeCaps: {},
+        smoothingThresholdRate: "1",
+        consentSignatureRef: "CT-MEMORY-BLANK-ESIGN",
+      }),
+    ).rejects.toThrow("CONTRACT_LEGAL_ENTITY_REQUIRED");
+  });
+
   it("rejects missing or blank legal entity on new employment contracts", async () => {
     for (const legalEntity of [undefined, "   "]) {
       const payload: Record<string, unknown> = {
