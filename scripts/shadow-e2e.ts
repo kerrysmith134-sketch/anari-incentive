@@ -1720,7 +1720,7 @@ export async function runShadowE2E(
           inputSnapshot: {
             synthetic: true,
             cycleId: state.cycleId,
-            fixtures.hashes,
+            fixtureHashes: fixtures.hashes,
           },
           recordedBy: String(employeeOf("E001").personId),
         });
