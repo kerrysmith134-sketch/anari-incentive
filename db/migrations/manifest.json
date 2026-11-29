@@ -610,6 +610,11 @@
       "file": "122_decision_subject_unique.sql",
       "bytes": 3603,
       "sha256": "c480d393c210b10fc0991dd3d1f3128d59c8b121934d06f926f0b786ac1f0fc7"
+    },
+    {
+      "file": "123_auditable_settlement_go.sql",
+      "bytes": 8638,
+      "sha256": "9240c2bdbe1370d1c24f3cae1ec904f8ea9252e595e973f0010948381a018e44"
     }
   ]
 }
