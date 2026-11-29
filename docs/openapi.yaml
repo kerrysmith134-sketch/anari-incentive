@@ -111,7 +111,7 @@ paths:
                 items:
                   type: array
                   minItems: 1
-                  maxItems: 50
+                  maxItems: 60
                   items:
                     type: object
                     required: [id, reviewerPersonId]
@@ -11393,7 +11393,7 @@ paths:
                   minItems: 1
                   items:
                     type: string
-                    enum: [INCENTIVE_AWARD, SETTLEMENT_BATCH, PAYROLL, STRATEGIC_POOL, BOUNTY]
+                    enum: [INCENTIVE_AWARD, SETTLEMENT_BATCH, PAYROLL, STRATEGIC_POOL, BOUNTY, EQUITY_EXERCISE]
                 effectiveFrom:
                   type: string
                   format: date-time
@@ -16366,10 +16366,14 @@ components:
     CreateEquityGrant:
       type: object
       required:
-        [personId, grantCode, grantType, totalUnits, strikePrice, currency, grantDate, vestingStart, vestingMonths]
+        [personId, legalEntityRef, grantCode, grantType, totalUnits, strikePrice, currency, grantDate, vestingStart, vestingMonths]
       properties:
         personId:
           $ref: "#/components/schemas/Uuid"
+        legalEntityRef:
+          type: string
+          minLength: 1
+          maxLength: 128
         grantCode:
           type: string
         grantType:
@@ -18430,7 +18434,7 @@ components:
           uniqueItems: true
           items:
             type: string
-            enum: [INCENTIVE_AWARD, SETTLEMENT_BATCH, PAYROLL, STRATEGIC_POOL, BOUNTY]
+            enum: [INCENTIVE_AWARD, SETTLEMENT_BATCH, PAYROLL, STRATEGIC_POOL, BOUNTY, EQUITY_EXERCISE]
         effectiveFrom:
           type: string
           format: date-time
