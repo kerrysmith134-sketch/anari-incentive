@@ -3492,6 +3492,30 @@ evidenceOpened: 1,rationale: "Self",
 
   it("freezes payroll and equity payout source legal entities at the database layer", async () => {
     const platform = new PgPlatformStore(platformPool);
+
+    await expect(
+      platform.createEmploymentContract({
+        tenantId: DEMO_TENANT_ID,
+        personId: OWNER,
+        contractCode: `PG-ENTITY-BLANK-${Date.now()}`,
+        employmentType: "FULL_TIME",
+        startDate: "2025-01-01T00:00:00Z",
+        workLocation: "Shanghai",
+        legalEntity: "   ",
+        currency: "CNY",
+        fixedMonthlySalary: "8000",
+        minimumMonthlyWage: "2690",
+        taxRate: "0.1",
+        socialInsuranceRate: "0.05",
+        deductionCapRate: "0.2",
+        variableShareCapRate: "1",
+        deductionOrder: ["RECOVERY", "REVERSAL", "ADJUSTMENT", "OTHER"],
+        deductionTypeCaps: {},
+        smoothingThresholdRate: "1",
+        consentSignatureRef: "PG-ENTITY-BLANK-ESIGN",
+      }),
+    ).rejects.toThrow("CONTRACT_LEGAL_ENTITY_REQUIRED");
+
     const contract = await platform.createEmploymentContract({
       tenantId: DEMO_TENANT_ID,
       personId: OWNER,
