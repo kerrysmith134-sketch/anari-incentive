@@ -53,12 +53,13 @@ export function registerSettlementExportRoutes(deps: {
     requireRoles(request, "finance");
     // D-07：结算导出必须匹配该结算批次的批准币种范围。
     const body = parse(recordSettlementExportSchema, request.body);
-    const batch = await storeFor(request).getSettlementBatch(idOf(request));
+    let guardedBatch: Awaited<ReturnType<IncentiveStore["getSettlementBatch"]>> | undefined;
     return withSettlementGoExecution(
       request,
       platformStore,
       "SETTLEMENT_BATCH",
       async () => {
+        const batch = guardedBatch ?? await storeFor(request).getSettlementBatch(idOf(request));
         if (
           !["EXPORTED", "ACKNOWLEDGED", "ADJUSTMENT_REQUIRED"].includes(
             batch.status,
@@ -87,7 +88,10 @@ export function registerSettlementExportRoutes(deps: {
           ),
         );
       },
-      { currency: batch.currency },
+      async () => {
+        guardedBatch = await storeFor(request).getSettlementBatch(idOf(request));
+        return { currency: guardedBatch.currency };
+      },
     );
   });
 
@@ -116,11 +120,6 @@ export function registerSettlementExportRoutes(deps: {
 
   app.post("/api/v1/settlement-exports/:id/acknowledge", async (request) => {
     requireRoles(request, "finance");
-    const exportRecord = await platformStore.getSettlementExport(
-      tenantOf(request),
-      idOf(request),
-    );
-    const batch = await storeFor(request).getSettlementBatch(exportRecord.batchId);
     const body = parse(acknowledgeSettlementExportSchema, request.body);
     return withSettlementGoExecution(
       request,
@@ -136,7 +135,14 @@ export function registerSettlementExportRoutes(deps: {
           }),
           request,
         ),
-      { currency: batch.currency },
+      async () => {
+        const exportRecord = await platformStore.getSettlementExport(
+          tenantOf(request),
+          idOf(request),
+        );
+        const batch = await storeFor(request).getSettlementBatch(exportRecord.batchId);
+        return { currency: batch.currency };
+      },
     );
   });
   };
