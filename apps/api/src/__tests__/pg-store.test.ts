@@ -5406,4 +5406,171 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
         ?.eventType,
     ).toBe("REVOKED");
   });
+
+  it("serializes an in-flight payout against GO revocation and a newer pilot snapshot", async () => {
+    const suffix = randomUUID();
+    const makePerson = (code: string) =>
+      platformStore.createPerson({
+        tenantId: DEMO_TENANT_ID,
+        employeeCode: `D07-RACE-${code}-${suffix.slice(0, 8)}`,
+        displayName: `D-07 Race ${code}`,
+      });
+    const requester = await makePerson("REQUESTER");
+    const finance = await makePerson("FINANCE");
+    const management = await makePerson("MANAGEMENT");
+    const legal = await makePerson("LEGAL");
+    const revoker = await makePerson("REVOKER");
+    const report = {
+      acceptanceContractVersion: "NPV2-009-D07-v1",
+      pass: true,
+      financial: {
+        verdict: "PASS",
+        deltaMicros: "0",
+        byOrder: [
+          { orderId: `PG-D07-RACE-${suffix}`, verdict: "PASS", deltaMicros: "0" },
+        ],
+      },
+      evidenceCoverage: { verdict: "PASS" },
+      supplement: { verdict: "PASS" },
+      review: {
+        verdict: "PASS",
+        pendingDrafts: 0,
+        unmeasurableReviews: 0,
+      },
+      dispute: { verdict: "PASS" },
+    };
+    const recordPilot = (snapshot: string) =>
+      platformStore.recordPilotAcceptanceRun({
+        tenantId: DEMO_TENANT_ID,
+        cycleId: CYCLE,
+        verdict: "PASS",
+        reportHash: sha256({ report, suffix, snapshot }),
+        sourceSnapshotHash: sha256({ suffix, snapshot, facts: ["race-source"] }),
+        evidenceManifestHash: sha256({ suffix, snapshot, evidence: ["race-evidence"] }),
+        report,
+        inputSnapshot: { cycleId: CYCLE, snapshot },
+        recordedBy: requester.id,
+      });
+    const approve = async (decisionId: string) => {
+      for (const [stage, person] of [
+        ["FINANCE", finance],
+        ["MANAGEMENT", management],
+        ["LEGAL", legal],
+      ] as const) {
+        await platformStore.approveSettlementGo({
+          tenantId: DEMO_TENANT_ID,
+          decisionId,
+          stage,
+          approvedBy: person.id,
+        });
+      }
+    };
+    const request = async (pilotAcceptanceRunId: string) =>
+      platformStore.createSettlementGoRequest({
+        tenantId: DEMO_TENANT_ID,
+        pilotAcceptanceRunId,
+        legalEntityRefs: ["ANARI_PG_TEST_ENTITY"],
+        currencies: ["CNY"],
+        payoutScopes: ["PAYROLL"],
+        effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+        requestedBy: requester.id,
+      });
+    const waitBriefly = () =>
+      new Promise<"blocked">((resolve) => setTimeout(() => resolve("blocked"), 60));
+
+    // Race 1: revocation must wait until an already-authorized payout callback
+    // has committed. It must not overtake the operation between check and write.
+    const pilot1 = await recordPilot("before-revocation");
+    const decision1 = await request(pilot1.id);
+    await approve(decision1.id);
+
+    let releasePayout!: () => void;
+    let payoutEntered!: () => void;
+    const payoutGate = new Promise<void>((resolve) => { releasePayout = resolve; });
+    const enteredPayout = new Promise<void>((resolve) => { payoutEntered = resolve; });
+    const payout = platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: DEMO_TENANT_ID,
+        payoutScope: "PAYROLL",
+        currency: "CNY",
+      },
+      async () => {
+        payoutEntered();
+        await payoutGate;
+        return "PAYOUT_COMMITTED";
+      },
+    );
+    await enteredPayout;
+
+    let revocationFinished = false;
+    const revocation = platformStore.revokeSettlementGo({
+      tenantId: DEMO_TENANT_ID,
+      decisionId: decision1.id,
+      revokedBy: revoker.id,
+      reason: "Concurrent revocation integration test",
+    }).then((value) => {
+      revocationFinished = true;
+      return value;
+    });
+    const revokeWait = await Promise.race([
+      revocation.then(() => "revoked" as const),
+      waitBriefly(),
+    ]);
+    releasePayout();
+    const payoutResult = await payout;
+    const revoked = await revocation;
+    expect(revokeWait).toBe("blocked");
+    expect(revocationFinished).toBe(true);
+    expect(payoutResult).toEqual({ authorized: true, value: "PAYOUT_COMMITTED" });
+    expect(revoked.status).toBe("REVOKED");
+
+    // Race 2: a newer PASS report for the same cycle must wait for the payout
+    // holding the cycle's FOR SHARE lock, then invalidate the old GO afterwards.
+    const pilot2 = await recordPilot("before-new-snapshot");
+    const decision2 = await request(pilot2.id);
+    await approve(decision2.id);
+    expect((await platformStore.getActiveSettlementGo(DEMO_TENANT_ID))?.id)
+      .toBe(decision2.id);
+
+    let releaseSecondPayout!: () => void;
+    let secondPayoutEntered!: () => void;
+    const secondGate = new Promise<void>((resolve) => { releaseSecondPayout = resolve; });
+    const enteredSecond = new Promise<void>((resolve) => { secondPayoutEntered = resolve; });
+    const secondPayout = platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: DEMO_TENANT_ID,
+        payoutScope: "PAYROLL",
+        currency: "CNY",
+      },
+      async () => {
+        secondPayoutEntered();
+        await secondGate;
+        return "PAYOUT_BEFORE_NEW_SNAPSHOT";
+      },
+    );
+    await enteredSecond;
+
+    let snapshotFinished = false;
+    const nextSnapshot = recordPilot("newer-snapshot")
+      .then((value) => {
+        snapshotFinished = true;
+        return value;
+      });
+    const snapshotWait = await Promise.race([
+      nextSnapshot.then(() => "recorded" as const),
+      waitBriefly(),
+    ]);
+    releaseSecondPayout();
+    const secondPayoutResult = await secondPayout;
+    const supersedingRun = await nextSnapshot;
+    expect(snapshotWait).toBe("blocked");
+    expect(snapshotFinished).toBe(true);
+    expect(secondPayoutResult).toEqual({
+      authorized: true,
+      value: "PAYOUT_BEFORE_NEW_SNAPSHOT",
+    });
+    expect(supersedingRun.id).not.toBe(pilot2.id);
+    expect(await platformStore.getActiveSettlementGo(DEMO_TENANT_ID)).toBeNull();
+  });
 });
