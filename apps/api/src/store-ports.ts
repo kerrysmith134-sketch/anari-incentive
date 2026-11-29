@@ -2183,6 +2183,15 @@ export interface TenantPort {
     reason: string;
   }): Promise<SettlementGoDecision>;
   getActiveSettlementGo(tenantId: string): Promise<SettlementGoDecision | null>;
+  /**
+   * Hold the active GO decision against revocation for the full duration of a
+   * financially operative action. The callback receives null when no valid GO
+   * exists; callers must fail closed before executing the operation.
+   */
+  withSettlementGoExecution<T>(
+    tenantId: string,
+    operation: (decision: SettlementGoDecision | null) => Promise<T>,
+  ): Promise<T>;
   listSettlementGoDecisions(tenantId: string): Promise<SettlementGoDecision[]>;
   listSettlementGoEvents(tenantId: string, decisionId: string): Promise<SettlementGoEvent[]>;
   createSubscriptionPlan(input: {
