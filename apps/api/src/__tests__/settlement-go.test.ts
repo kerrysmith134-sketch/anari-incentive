@@ -107,6 +107,59 @@ describe("D-07 settlement GO gate", () => {
     expect(allowedPastGate.json().error.code).not.toBe("SETTLEMENT_GO_REQUIRED");
   });
 
+  it("GO-enabled finance can settle an approved equity exercise end-to-end", async () => {
+    const { app, platformStore, tenant } = await setup();
+    const employee = await platformStore.createPerson({
+      tenantId: tenant.id,
+      employeeCode: "EQ-EMP",
+      displayName: "Equity Employee",
+    });
+    const approver = await platformStore.createPerson({
+      tenantId: tenant.id,
+      employeeCode: "EQ-APP",
+      displayName: "Equity Approver",
+    });
+    const grant = await platformStore.createEquityGrant({
+      tenantId: tenant.id,
+      personId: employee.id,
+      grantCode: `EQ-GO-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "1000",
+      strikePrice: "1.25",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00.000Z",
+      vestingStart: "2025-01-01T00:00:00.000Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    const exercise = await platformStore.createEquityExercise({
+      tenantId: tenant.id,
+      grantId: grant.id,
+      units: "100",
+      requestedBy: employee.id,
+    });
+    await platformStore.approveEquityExercise({
+      tenantId: tenant.id,
+      exerciseId: exercise.id,
+      approvedBy: approver.id,
+    });
+    await platformStore.updateTenantSettings({
+      tenantId: tenant.id,
+      settings: {
+        modules: ["PAYROLL", "STRATEGIC_POOL", "EQUITY"],
+        settlementGo: true,
+      },
+    });
+
+    const settled = await app.inject({
+      method: "POST",
+      url: `/api/v1/equity-exercises/${exercise.id}/settle`,
+    });
+    expect(settled.statusCode).toBe(200);
+    expect(settled.json().data.status).toBe("SETTLED");
+    expect(settled.json().data.settledAt).toBeTruthy();
+  });
+
   it("租户显式开启 GO 后，闸门放行（后续业务错误不再是 GO 码）", async () => {
     const { app, platformStore, tenant } = await setup();
     await platformStore.updateTenantSettings({
