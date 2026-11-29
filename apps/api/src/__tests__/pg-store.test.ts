@@ -5382,6 +5382,17 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       ),
     ).rejects.toThrow(/append-only/);
 
+    // Authorization scope columns are immutable even though workflow state
+    // columns remain mutable for approvals and revocation.
+    await expect(
+      goPool.query(
+        "UPDATE settlement_go_decisions SET payout_scopes=$3::text[] WHERE tenant_id=$1 AND id=$2",
+        [DEMO_TENANT_ID, requested.id, ["PAYROLL", "EQUITY_EXERCISE"]],
+      ),
+    ).rejects.toThrow(/authorization binding is immutable/);
+    expect((await platformStore.getActiveSettlementGo(DEMO_TENANT_ID))?.payoutScopes)
+      .toEqual(["PAYROLL", "INCENTIVE_AWARD"]);
+
     const revoked = await platformStore.revokeSettlementGo({
       tenantId: DEMO_TENANT_ID,
       decisionId: requested.id,
