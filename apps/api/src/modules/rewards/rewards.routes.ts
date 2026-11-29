@@ -44,6 +44,7 @@ import {
   requireActor,
   requireActorRequired,
   requireTenantModule,
+  requireSettlementGo,
 } from "../../http-helpers.js";
 
 export function registerRewardsRoutes(deps: {
@@ -317,6 +318,9 @@ export function registerRewardsRoutes(deps: {
     app.post("/api/v1/bounties/:id/accept", async (request) => {
       requireRoles(request, "manager", "finance");
       const body = parse(acceptBountySchema, request.body);
+      // A payment reference records the bounty as financially disbursed; do
+      // not allow that completion record while the tenant remains shadow-only.
+      if (body.paymentRef) await requireSettlementGo(request, platformStore);
       // NPV2-003：验收人必须是会话主体（平台管理员除外）。
       const bountyOwn = ownPersonId(request);
       if (bountyOwn && !isPlatformAdmin(request) && body.reviewerPersonId !== bountyOwn) {

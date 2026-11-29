@@ -17,10 +17,10 @@ function setup() {
       name: "Shadow tenant",
       slug: `shadow-${Date.now()}`,
     });
-    // 薪酬路由先过 PAYROLL 模块门禁——先启用模块才能观察到 GO 闸门本身。
+    // 薪酬/战略池模块先启用，才能观察 GO 闸门本身。
     await platformStore.updateTenantSettings({
       tenantId: tenant.id,
-      settings: { modules: ["PAYROLL"] },
+      settings: { modules: ["PAYROLL", "STRATEGIC_POOL"] },
     });
     const appStore = new Store(tenant.id);
     const app = buildApp(
@@ -125,7 +125,21 @@ describe("D-07 settlement GO gate", () => {
       method: "POST",
       url: `/api/v1/incentive-award-batches/${batchId}/payments`,
       payload: {},
+      const strategicSettlement = await app.inject({
+      method: "POST",
+      url: "/api/v1/strategic-pool-cases/00000000-0000-4000-8000-0000000000ee/settle",
     });
+    expect(strategicSettlement.statusCode).toBe(403);
+    expect(strategicSettlement.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    const bountyPaid = await app.inject({
+      method: "POST",
+      url: "/api/v1/bounties/00000000-0000-4000-8000-0000000000ff/accept",
+      payload: { reviewerPersonId: ADMIN, paymentRef: "BANK-REF" },
+    });
+    expect(bountyPaid.statusCode).toBe(403);
+    expect(bountyPaid.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+  });
     expect(paymentReceipt.statusCode).toBe(403);
     expect(paymentReceipt.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
   });
