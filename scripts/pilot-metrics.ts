@@ -105,7 +105,16 @@ export interface PilotMetricsReport {
     verdict: PilotVerdict;
     detail: string;
     /** 非 GROSS_PROFIT 事实（REVENUE/COST/REFUND/ADJUSTMENT…）只作桥接披露，不与毛利相加。 */
-    bridgeByType: Record<string, { count: number; postedCount: number; draftCount: number; totalMicros: string }>;
+    bridgeByType: Record<
+      string,
+      {
+        count: number;
+        postedCount: number;
+        draftCount: number;
+        qualityRejectedCount: number;
+        totalMicros: string;
+      }
+    >;
     /** 逐订单财务事实与正式计算运行对账明细。 */
     byOrder: Array<{ orderId: string; declaredMicros: string; runMicros: string; deltaMicros: string; verdict: PilotVerdict }>;
     draftExcluded: number;
