@@ -89,6 +89,7 @@ test.describe("2026 policy centre UX", () => {
             {
               personId: "00000000-0000-4000-8000-000000000002",
               amount: "500",
+              legalEntityRef: "ANARI_CN",
             },
           ],
         },

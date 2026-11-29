@@ -533,9 +533,9 @@ export function registerPayrollRoutes(deps: PayrollDeps): FastifyPluginAsync {
                 ? cells[col.workLocation]?.trim()
                 : "") || "深圳",
             legalEntity:
-              col.legalEntity >= 0
-                ? cells[col.legalEntity]?.trim() || undefined
-                : undefined,
+              (col.legalEntity >= 0
+                ? cells[col.legalEntity]?.trim()
+                : "") || "",
             currency,
             fixedMonthlySalary: rawFixed,
             minimumMonthlyWage:

@@ -718,6 +718,17 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       return exercise;
     }
 
+    async getEquityExercise(
+      tenantId: string,
+      exerciseId: string,
+    ): Promise<EquityExercise> {
+      const exercise = this.equityExercises.get(exerciseId);
+      if (!exercise || exercise.tenantId !== tenantId) {
+        notFound("EquityExercise", exerciseId);
+      }
+      return exercise;
+    }
+
     async listEquityExercises(
       tenantId: string,
       grantId?: string,

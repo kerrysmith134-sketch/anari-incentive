@@ -497,6 +497,7 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
         {
           personId: person("E003"),
           amount: "100.00",
+          legalEntityRef: "ANARI_CN",
           sourceRecordId: `PG-ROLLBACK:${suffix}:1`,
           sourceLineRef: `PG-ROLLBACK:${suffix}`,
         },

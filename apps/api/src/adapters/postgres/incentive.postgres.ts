@@ -789,6 +789,19 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       });
     }
 
+    async getEquityExercise(
+      tenantId: string,
+      exerciseId: string,
+    ): Promise<EquityExercise> {
+      const { rows } = await this.tenantQuery(
+        tenantId,
+        "SELECT * FROM equity_exercises WHERE tenant_id=$1 AND id=$2",
+        [tenantId, exerciseId],
+      );
+      if (!rows[0]) notFound("EquityExercise", exerciseId);
+      return this.mapEquityExercise(rows[0]);
+    }
+
     async listEquityExercises(
       tenantId: string,
       grantId?: string,
@@ -1452,7 +1465,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
                 line.personId,
                 formatDecimal(parseDecimal(line.amount)),
                 input.currency.toUpperCase(),
-                legalEntityRef,
+                line.legalEntityRef.trim(),
                 line.sourceRecordId ?? null,
                 line.sourceLineRef ?? null,
                 line.note ?? null,

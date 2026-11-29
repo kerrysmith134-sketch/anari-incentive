@@ -356,7 +356,11 @@ describe("D-07 auditable settlement GO", () => {
       period: "2026-11",
       currency: "CNY",
       createdBy: people.requester.id,
-      lines: [{ personId: people.requester.id, amount: "100.00" }],
+      lines: [{
+        personId: people.requester.id,
+        amount: "100.00",
+        legalEntityRef: "ANARI_CN",
+      }],
     });
     const award = await app.inject({
       method: "POST",

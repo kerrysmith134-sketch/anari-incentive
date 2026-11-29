@@ -5821,12 +5821,14 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
   });
 
   it("persists strategic-pool legal entity and rejects database-level reassignment", async () => {
+    const pool = new Pool({ connectionString: databaseUrl });
+    const platformPool = createPlatformPool(databaseUrl);
     const platform = new PgPlatformStore(platformPool);
     let caseId: string | undefined;
     try {
       const created = await platform.createStrategicPoolCase({
         tenantId: DEMO_TENANT_ID,
-        cycleId: randomUUID(),
+        cycleId: CYCLE,
         poolAmount: "100",
         capAmount: "100",
         currency: "CNY",
@@ -5844,7 +5846,7 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       await expect(
         platform.createStrategicPoolCase({
           tenantId: DEMO_TENANT_ID,
-          cycleId: randomUUID(),
+          cycleId: CYCLE,
           poolAmount: "100",
           capAmount: "100",
           currency: "CNY",
@@ -5881,6 +5883,7 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
           client.release();
         }
       }
+      await Promise.all([pool.end(), platformPool.end()]);
     }
   });
 
