@@ -148,6 +148,29 @@ Both Memory and PostgreSQL revalidate the complete REQUESTED event commitment an
 - Generic tenant settings reject writes to protected `settlementGo` and `modules` keys. Even a direct legacy `settings.settlementGo = true` value is ignored by the runtime gate.
 - Feature-module flags and settlement GO are independent controls.
 
+## Execution-time locking and PostgreSQL transactions
+
+Every formal payout/export/acknowledgement route must call the lock-scoped `withSettlementGoExecution` wrapper with a `resolveScope` callback. Static scope snapshots read before the lock are not accepted.
+
+The TenantPort contract is `withSettlementGoAuthorization`:
+
+1. PostgreSQL opens a tenant-context transaction on the dedicated settlement execution pool.
+2. It locks the active approved decision with `FOR SHARE`, then locks its pilot evaluation-cycle row with `FOR SHARE`.
+3. Only after both locks are held does it run `resolveScope` to read the current source object's currency and, where available, legal-entity references. Currency must be nonblank and present in the approved GO currency list; missing/unknown currency denies authorization.
+4. It executes the complete business operation while those locks remain held, then commits and releases the lock connection.
+5. Revocation locks the decision row with `FOR UPDATE`; a new pilot acceptance snapshot locks the cycle row with `FOR UPDATE`. Both wait until an already-authorized operation finishes. A newer pilot snapshot cannot race the active execution.
+
+The lock-only pool is deliberately separate from the normal platform/business pools. This allows a guarded callback to use ordinary TenantPort transactions without deadlocking by trying to acquire a second connection from the pool currently holding its authorization lock. Its size is controlled by `SETTLEMENT_EXECUTION_POOL_MAX` (default 4, valid range 1–32); production sizing must account for the number of API replicas and the database connection budget. Shutdown drains the app before closing the business, platform and execution pools.
+
+Memory uses the same tenant-keyed mutex for pilot snapshot writes, GO request/approval/rejection/revocation and guarded execution. The semantic lock contract is therefore exercised by both adapters.
+
+PostgreSQL query rules:
+
+- `tenantQuery` delegates to `transactionFor`; each tenant-scoped statement runs after `BEGIN` and transaction-local `set_config('app.tenant_id', ..., true)`.
+- `platformQuery` delegates to `transaction`; explicit platform elevation is transaction-local via `set_config('app.platform_admin', 'on', true)`. `createPlatformPool` itself never enables a connection-wide administrator flag.
+- `transaction` and `transactionFor` commit on success, attempt rollback on failure, and discard the client if rollback itself fails while preserving the original operation error.
+- The remaining direct pool queries in TenantPort are limited to global `tenants` and `subscription_plans` catalog operations; tenant-owned RLS tables must use `tenantQuery` / `transactionFor`.
+
 ## Production release conditions
 
 Do not enable live payout actions until all of these conditions are met:
