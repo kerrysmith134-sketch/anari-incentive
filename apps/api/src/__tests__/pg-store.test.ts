@@ -5279,9 +5279,9 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       tenantId: DEMO_TENANT_ID,
       cycleId: CYCLE,
       verdict: "PASS",
-      reportHash: sha256({ report, suffix }),
-      sourceSnapshotHash: sha256({ facts: ["pg-source"], suffix }),
-      evidenceManifestHash: sha256({ evidence: ["pg-evidence"], suffix }),
+      reportHash: sha256({ report, suffix }).replace(/^sha256:/, ""),
+      sourceSnapshotHash: sha256({ facts: ["pg-source"], suffix }).replace(/^sha256:/, ""),
+      evidenceManifestHash: sha256({ evidence: ["pg-evidence"], suffix }).replace(/^sha256:/, ""),
       report,
       inputSnapshot: {
         cycleId: CYCLE,
