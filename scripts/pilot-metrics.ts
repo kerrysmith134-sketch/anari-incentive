@@ -270,6 +270,7 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   );
   const reversalSourceCounts = new Map<string, number>();
   for (const reversal of linkedReversals) {
+    if (postingStatusOf(reversal) !== "POSTED") continue;
     const sourceId = relatedFactIdOf(reversal);
     if (sourceId) {
       reversalSourceCounts.set(sourceId, (reversalSourceCounts.get(sourceId) ?? 0) + 1);
@@ -279,22 +280,26 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     ([, count]) => count > 1,
   );
   const creditNoteSources = new Set(
-    linkedCreditNotes.flatMap((fact) => {
-      const sourceId = relatedFactIdOf(fact);
-      return sourceId ? [sourceId] : [];
-    }),
+    linkedCreditNotes
+      .filter((fact) => postingStatusOf(fact) === "POSTED")
+      .flatMap((fact) => {
+        const sourceId = relatedFactIdOf(fact);
+        return sourceId ? [sourceId] : [];
+      }),
   );
   const reversalCreditNoteCollision = linkedReversals.find((fact) =>
+    postingStatusOf(fact) === "POSTED" &&
     creditNoteSources.has(relatedFactIdOf(fact) ?? ""),
   );
   // Full reversals and credit notes are both adjustments, but a chain of
   // adjustments is not flattened heuristically in the pilot verifier.
   const nestedAdjustment = input.facts.find((fact) =>
     isAdjustmentFact(fact) &&
+    postingStatusOf(fact) === "POSTED" &&
     Boolean(relatedFactIdOf(fact) && linkedAdjustmentIds.has(relatedFactIdOf(fact)!)),
   );
   const inconsistentAdjustmentLink = input.facts.find((fact) => {
-    if (!isAdjustmentFact(fact)) return false;
+    if (!isAdjustmentFact(fact) || postingStatusOf(fact) === "DRAFT") return false;
     const linkIds = [
       fact.relatedFactId,
       fact.reversalOf,

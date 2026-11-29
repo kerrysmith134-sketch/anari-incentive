@@ -761,6 +761,61 @@ describe("AUD-022 pilot metrics", () => {
     }
   });
 
+  it("does not let DRAFT adjustments create duplicate or mixed-adjustment conflicts", () => {
+    const original = {
+      id: "fact-gp-draft-adjustment-source",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const reversal = {
+      id: "fact-gp-posted-adjustment-reversal",
+      amount: "-100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVERSAL",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      relatedFactId: original.id,
+      reversalOf: original.id,
+      documentType: "REVERSAL",
+      payload: { relatedFactId: original.id },
+    };
+    const draftCredit = {
+      id: "fact-gp-draft-adjustment-credit",
+      amount: "-1000",
+      currency: "CNY",
+      qualityStatus: "UNVERIFIED",
+      factType: "GROSS_PROFIT",
+      postingStatus: "DRAFT",
+      orderId: "SO-001",
+      instrumentType: "CREDIT_NOTE",
+      relatedFactId: original.id,
+      payload: { relatedFactId: original.id },
+    };
+    const report = computePilotMetrics(
+      baseInputs({
+        facts: [original, reversal, draftCredit],
+        benchmarkRuns: [{
+          id: "run-posted-reversal",
+          mode: "FORMAL",
+          status: "LOCKED",
+          orderId: "SO-001",
+          orderGrossProfit: "0",
+          currency: "CNY",
+          createdAt: "2026-10-31T23:59:00.000Z",
+        }],
+      }),
+    );
+    expect(report.financial.verdict).toBe("PASS");
+    expect(report.financial.declaredMicros).toBe("0");
+    expect(report.financial.draftExcluded).toBe(1);
+  });
+
   it("fails closed when a source has both a full REVERSAL and a CREDIT_NOTE", () => {
     const original = {
       id: "fact-gp-mixed-adjustment-source",
