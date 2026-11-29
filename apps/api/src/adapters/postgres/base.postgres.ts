@@ -18,7 +18,14 @@ import type {
   TenantPort
 } from "../../store-ports.js";
 import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
+
+const tenantTransactionContext = new AsyncLocalStorage<{
+  pool: Pool;
+  tenantId: string;
+  client: PoolClient;
+}>();
 import {
   divRound,
   formatDecimal,
@@ -485,13 +492,27 @@ export class PgPlatformStoreBase {
     tenantId: string,
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
+    // Reuse an active transaction when the same platform adapter performs a
+    // nested operation for the same tenant. This is required by D-07: the
+    // payout write must use the very connection holding the GO row lock.
+    const active = tenantTransactionContext.getStore();
+    if (active?.pool === this.pool) {
+      if (active.tenantId !== tenantId) {
+        throw new Error("PG_TRANSACTION_TENANT_CONTEXT_MISMATCH");
+      }
+      return fn(active.client);
+    }
+
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
       await client.query("SELECT set_config('app.tenant_id', $1, true)", [
         tenantId,
       ]);
-      const result = await fn(client);
+      const result = await tenantTransactionContext.run(
+        { pool: this.pool, tenantId, client },
+        () => fn(client),
+      );
       await client.query("COMMIT");
       return result;
     } catch (error) {
