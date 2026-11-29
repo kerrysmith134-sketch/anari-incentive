@@ -5411,6 +5411,16 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     // The signed REQUESTED payload is the authorization: no later database
     // update may widen or move its legal-entity, currency, payout or time scope.
     const immutableScopeUpdates = [
+      "UPDATE settlement_go_decisions SET id=gen_random_uuid() WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET tenant_id=gen_random_uuid() WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET pilot_acceptance_run_id=gen_random_uuid() WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET cycle_id=gen_random_uuid() WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET report_hash=repeat('0',64) WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET source_snapshot_hash=repeat('0',64) WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET evidence_manifest_hash=repeat('0',64) WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET requested_by=gen_random_uuid() WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET requested_at=requested_at - interval '1 day' WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET created_at=created_at - interval '1 day' WHERE tenant_id=$1 AND id=$2",
       "UPDATE settlement_go_decisions SET legal_entity_refs=ARRAY['TAMPERED_ENTITY']::text[] WHERE tenant_id=$1 AND id=$2",
       "UPDATE settlement_go_decisions SET currencies=ARRAY['USD']::text[] WHERE tenant_id=$1 AND id=$2",
       "UPDATE settlement_go_decisions SET payout_scopes=ARRAY['BOUNTY']::text[] WHERE tenant_id=$1 AND id=$2",
