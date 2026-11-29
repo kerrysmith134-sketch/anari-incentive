@@ -3313,6 +3313,66 @@ evidenceOpened: 1,rationale: "Self",
     ).toEqual([exercise.id]);
   });
 
+  it("persists and enforces immutable legal-entity ownership on award lines", async () => {
+    const platform = new PgPlatformStore(platformPool);
+    const batchNo = `PG-AWARD-ENTITY-${Date.now()}`;
+
+    await expect(platform.createIncentiveAwardBatch({
+      tenantId: DEMO_TENANT_ID,
+      batchNo: `${batchNo}-BLANK`,
+      awardType: "MONTHLY_STAR",
+      period: "2026-11",
+      currency: "CNY",
+      createdBy: ADJUDICATOR,
+      lines: [{
+        personId: MEMBER,
+        amount: "100",
+        legalEntityRef: "   ",
+      }],
+    })).rejects.toThrow("AWARD_LINE_LEGAL_ENTITY_REQUIRED");
+
+    const batch = await platform.createIncentiveAwardBatch({
+      tenantId: DEMO_TENANT_ID,
+      batchNo,
+      awardType: "MONTHLY_STAR",
+      period: "2026-11",
+      currency: "CNY",
+      createdBy: ADJUDICATOR,
+      lines: [{
+        personId: MEMBER,
+        amount: "100",
+        legalEntityRef: "ANARI_PG_AWARD_ENTITY",
+      }],
+    });
+    const line = batch.lines[0]!;
+    expect(line.legalEntityRef).toBe("ANARI_PG_AWARD_ENTITY");
+
+    // Database guard rejects new unbound lines even when SQL bypasses the API adapter.
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `INSERT INTO incentive_award_lines
+             (id, tenant_id, batch_id, person_id, amount, currency, legal_entity_ref)
+           VALUES
+             ('00000000-0000-4000-8000-0000000000d9', $1, $2, $3, '1', 'CNY', NULL)`,
+          [DEMO_TENANT_ID, batch.id, MEMBER],
+        ),
+      ),
+    ).rejects.toThrow(/AWARD_LINE_LEGAL_ENTITY_REQUIRED/);
+
+    // A valid source binding is immutable under direct SQL as well.
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE incentive_award_lines
+              SET legal_entity_ref = 'ANARI_OTHER_ENTITY'
+            WHERE tenant_id = $1 AND batch_id = $2 AND id = $3`,
+          [DEMO_TENANT_ID, batch.id, line.id],
+        ),
+      ),
+    ).rejects.toThrow(/AWARD_LINE_LEGAL_ENTITY_IMMUTABLE/);
+  });
+
   it("runs the bounty lifecycle", async () => {
     const platform = new PgPlatformStore(platformPool);
     await expect(platform.createBounty({
