@@ -141,6 +141,39 @@ describe("tenant admin is not a platform operator", () => {
     expect(allUsers.status).toBe(403);
   });
 
+  it("cannot use generic tenant settings to self-grant settlement GO or bypass module controls", async () => {
+    await platformStore.updateTenantSettings({
+      tenantId: TENANT,
+      settings: { settlementGo: false, modules: [] },
+    });
+    const tenantAdmin = buildApp(
+      new Store(TENANT),
+      undefined,
+      authFor(["admin"], OWNER),
+      platformStore,
+    );
+
+    const goEscalation = await call(
+      tenantAdmin,
+      "POST",
+      `/api/v1/platform/tenants/${TENANT}/settings`,
+      { settlementGo: true },
+    );
+    expect(goEscalation.status).toBe(403);
+
+    const moduleEscalation = await call(
+      tenantAdmin,
+      "POST",
+      `/api/v1/platform/tenants/${TENANT}/settings`,
+      { modules: ["PAYROLL", "STRATEGIC_POOL"] },
+    );
+    expect(moduleEscalation.status).toBe(403);
+
+    const unchanged = await platformStore.getTenant(TENANT);
+    expect(unchanged.settings?.settlementGo).toBe(false);
+    expect(unchanged.settings?.modules).toEqual([]);
+  });
+
   it("cannot reset a password for a user outside its tenant", async () => {
     const victim = await platformStore.createTenant({
       name: "Victim Co",

@@ -24,6 +24,7 @@ import {
 } from "@anari/contracts";
 import { syncFeishuDirectory } from "../../feishu-sync.js";
 import { sha256 } from "@anari/policy-dsl";
+import { ForbiddenError } from "@anari/auth";
 import { requireTenantMember } from "../../http-helpers.js";
 import {
   data,
@@ -79,6 +80,18 @@ export function registerPlatformAdminRoutes(deps: {
     const tenantId = idOf(request);
     requireTenantAdmin(request, tenantId);
     const body = parse(updateTenantSettingsSchema, request.body);
+    // These capability switches have dedicated, auditable control paths.
+    // Generic tenant settings are intentionally not allowed to self-grant
+    // payroll/strategic-pool modules or formal settlement GO.
+    const protectedSettings = ["settlementGo", "modules"] as const;
+    const attemptedProtectedSettings = protectedSettings.filter((key) =>
+      Object.prototype.hasOwnProperty.call(body, key),
+    );
+    if (attemptedProtectedSettings.length > 0) {
+      throw new ForbiddenError(
+        `protected tenant settings must use dedicated control routes: ${attemptedProtectedSettings.join(", ")}`,
+      );
+    }
     const tenant = await platformStore.getTenant(tenantId);
     const before = (
       tenant.settings as { fieldAccessPolicies?: unknown }
