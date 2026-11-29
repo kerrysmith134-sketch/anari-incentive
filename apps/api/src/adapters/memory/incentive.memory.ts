@@ -470,6 +470,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
     async createEquityGrant(input: {
       tenantId: string;
       personId: string;
+      legalEntityRef: string;
       grantCode: string;
       grantType: EquityGrant["grantType"];
       totalUnits: string;
@@ -480,6 +481,10 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       cliffMonths: number;
       vestingMonths: number;
     }): Promise<EquityGrant> {
+      const legalEntityRef = input.legalEntityRef.trim();
+      if (!legalEntityRef) {
+        throw new ConflictError("EQUITY_GRANT_LEGAL_ENTITY_REQUIRED");
+      }
       if (!this.tenants.has(input.tenantId)) {
         notFound("Tenant", input.tenantId);
       }
@@ -512,6 +517,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         id: randomUUID(),
         tenantId: input.tenantId,
         personId: input.personId,
+        legalEntityRef,
         grantCode: input.grantCode,
         grantType: input.grantType,
         totalUnits: formatDecimal(parseDecimal(input.totalUnits)),
