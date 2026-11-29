@@ -229,6 +229,10 @@ export function registerRewardsRoutes(deps: {
 
   equity.post("/api/v1/equity-exercises/:id/settle", async (request) => {
     requireRoles(request, "finance");
+    // Equity exercise changes employee ownership and incurs the strike-price
+    // settlement obligation; it is a formal settlement action, not a mere
+    // ledger status transition. Apply D-07 before changing the exercise state.
+    await requireSettlementGo(request, platformStore);
     return data(
       await platformStore.settleEquityExercise({
         tenantId: tenantOf(request),
