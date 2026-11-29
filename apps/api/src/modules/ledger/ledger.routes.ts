@@ -408,7 +408,9 @@ export function registerLedgerRoutes(deps: {
               tenantOf(request),
               idOf(request),
             );
-            return { currency: currentBatch.currency };
+            // Award batch lines do not persist authoritative legal-entity ownership.
+            // Never treat an omitted source entity as permission to export/ack.
+            return { currency: currentBatch.currency, legalEntityRefs: [] };
           },
         );
       }
@@ -425,10 +427,6 @@ export function registerLedgerRoutes(deps: {
   app.post("/api/v1/incentive-award-batches/:id/payments", async (request, reply) => {
     requireRoles(request, "finance");
     const body = parse(recordIncentiveAwardPaymentsSchema, request.body);
-    const paymentLegalEntities = body.payments.map((payment) => payment.legalEntityId ?? "");
-    if (paymentLegalEntities.some((value) => !value.trim())) {
-      throw new SettlementGoRequiredError();
-    }
     return withSettlementGoExecution(
       request,
       platformStore,
@@ -451,10 +449,10 @@ export function registerLedgerRoutes(deps: {
           tenantOf(request),
           idOf(request),
         );
-        return {
-          currency: batch.currency,
-          legalEntityRefs: paymentLegalEntities,
-        };
+        // The request's payment.legalEntityId is payer-supplied data, not
+        // proof of the award line's legal entity. Award lines currently lack
+        // a persisted legal_entity_ref, so payment is deliberately NO-GO.
+        return { currency: batch.currency, legalEntityRefs: [] };
       },
     );
   });
@@ -535,7 +533,8 @@ export function registerLedgerRoutes(deps: {
           tenantOf(request),
           idOf(request),
         );
-        return { currency: guardedBatch.currency };
+        // Award batch lines do not persist authoritative legal-entity ownership.
+        return { currency: guardedBatch.currency, legalEntityRefs: [] };
       },
     );
   });
