@@ -548,6 +548,171 @@ describe("AUD-022 pilot metrics", () => {
     expect(missingFact.financial.detail).toContain("SO-002");
   });
 
+  it("nets partial CREDIT_NOTE adjustments against their linked in-cycle gross-profit source", () => {
+    const original = {
+      id: "fact-gp-credit-source",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const creditOne = {
+      id: "fact-gp-credit-1",
+      amount: "-10000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      instrumentType: "CREDIT_NOTE",
+      reversalOf: original.id,
+      payload: { reversalOf: original.id },
+    };
+    const creditTwo = {
+      id: "fact-gp-credit-2",
+      amount: "-5000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      instrumentType: "CREDIT_NOTE",
+      relatedFactId: original.id,
+      payload: { relatedFactId: original.id },
+    };
+    const report = computePilotMetrics(
+      baseInputs({
+        facts: [original, creditOne, creditTwo],
+        benchmarkRuns: [{
+          id: "run-credit-notes",
+          mode: "FORMAL",
+          status: "LOCKED",
+          orderId: "SO-001",
+          orderGrossProfit: "85000",
+          currency: "CNY",
+          createdAt: "2026-10-31T23:59:00.000Z",
+        }],
+      }),
+    );
+    expect(report.financial.declaredMicros).toBe("85000000000");
+    expect(report.financial.byOrder[0]?.declaredMicros).toBe("85000000000");
+    expect(report.financial.deltaMicros).toBe("0");
+    expect(report.financial.verdict).toBe("PASS");
+  });
+
+  it("fails closed when a CREDIT_NOTE is positive, unlinked, over-applied or targets a different order", () => {
+    const original = {
+      id: "fact-gp-credit-guard-source",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const baseCredit = {
+      id: "fact-gp-credit-guard",
+      amount: "-10000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      instrumentType: "CREDIT_NOTE",
+      relatedFactId: original.id,
+      reversalOf: original.id,
+      payload: { relatedFactId: original.id },
+    };
+    for (const invalid of [
+      { ...baseCredit, amount: "10000" },
+      { ...baseCredit, orderId: "SO-OTHER" },
+      { ...baseCredit, amount: "-100001" },
+      { ...baseCredit, relatedFactId: "missing-source", reversalOf: undefined, payload: { relatedFactId: "missing-source" } },
+    ]) {
+      const report = computePilotMetrics(baseInputs({ facts: [original, invalid] }));
+      expect(report.financial.verdict).toBe("FAIL");
+    }
+  });
+
+  it("fails closed when a source has both a full REVERSAL and a CREDIT_NOTE", () => {
+    const original = {
+      id: "fact-gp-mixed-adjustment-source",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const reversal = {
+      id: "fact-gp-mixed-reversal",
+      amount: "-100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVERSAL",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      relatedFactId: original.id,
+      reversalOf: original.id,
+      documentType: "REVERSAL",
+      payload: { relatedFactId: original.id },
+    };
+    const creditNote = {
+      id: "fact-gp-mixed-credit",
+      amount: "-1000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      instrumentType: "CREDIT_NOTE",
+      relatedFactId: original.id,
+      reversalOf: original.id,
+      payload: { relatedFactId: original.id },
+    };
+    const report = computePilotMetrics(
+      baseInputs({ facts: [original, reversal, creditNote] }),
+    );
+    expect(report.financial.verdict).toBe("FAIL");
+    expect(report.financial.detail).toContain("both a full REVERSAL and a CREDIT_NOTE");
+  });
+
+  it("keeps non-gross-profit CREDIT_NOTE adjustments out of gross-profit totals", () => {
+    const grossProfit = baseInputs().facts[0]!;
+    const revenue = {
+      id: "fact-revenue-credit-source",
+      amount: "500000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVENUE",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const creditNote = {
+      id: "fact-revenue-credit",
+      amount: "-50000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVENUE",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      instrumentType: "CREDIT_NOTE",
+      reversalOf: revenue.id,
+    };
+    const report = computePilotMetrics(
+      baseInputs({ facts: [grossProfit, revenue, creditNote] }),
+    );
+    expect(report.financial.verdict).toBe("PASS");
+    expect(report.financial.declaredMicros).toBe("100000000000");
+    expect(report.financial.bridgeByType.REVENUE?.totalMicros).toBe("450000000000");
+  });
+
   it("nets a posted reversal of an in-cycle GROSS_PROFIT fact before comparing the formal run", () => {
     const original = {
       id: "fact-gp-1",

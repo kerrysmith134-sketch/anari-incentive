@@ -30,6 +30,8 @@ export interface PilotFactInput {
   relatedFactId?: string;
   reversalOf?: string;
   documentType?: string;
+  /** Accounting instrument classification; CREDIT_NOTE is a partial adjustment, not a full reversal. */
+  instrumentType?: string;
 }
 
 export interface PilotRunInput {
@@ -239,12 +241,25 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   const isReversalFact = (fact: PilotFactInput) =>
     factTypeOf(fact) === "REVERSAL" ||
     String(fact.documentType ?? "").toUpperCase() === "REVERSAL";
+  const isCreditNoteFact = (fact: PilotFactInput) =>
+    String(fact.instrumentType ?? "").toUpperCase() === "CREDIT_NOTE" ||
+    String(fact.documentType ?? "").toUpperCase() === "CREDIT_NOTE";
+  const isAdjustmentFact = (fact: PilotFactInput) =>
+    isReversalFact(fact) || isCreditNoteFact(fact);
   const linkedReversals = input.facts.filter((fact) => {
     const originalId = relatedFactIdOf(fact);
-    return isReversalFact(fact) && Boolean(originalId && directlyAttributedIds.has(originalId));
+    return isReversalFact(fact) && !isCreditNoteFact(fact) &&
+      Boolean(originalId && directlyAttributedIds.has(originalId));
   });
-  const linkedReversalIds = new Set(
-    linkedReversals.flatMap((fact) => fact.id ? [fact.id] : []),
+  const linkedCreditNotes = input.facts.filter((fact) => {
+    const originalId = relatedFactIdOf(fact);
+    return isCreditNoteFact(fact) &&
+      Boolean(originalId && directlyAttributedIds.has(originalId));
+  });
+  const linkedAdjustmentIds = new Set(
+    [...linkedReversals, ...linkedCreditNotes].flatMap((fact) =>
+      fact.id ? [fact.id] : [],
+    ),
   );
   const reversalSourceCounts = new Map<string, number>();
   for (const reversal of linkedReversals) {
@@ -256,15 +271,23 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   const duplicateReversalSource = [...reversalSourceCounts.entries()].find(
     ([, count]) => count > 1,
   );
-  // The current subledger permits reversal-of-reversal. Until the pilot
-  // verifier can validate arbitrary signed chains, do not silently ignore a
-  // second-level reversal and accidentally reconcile an obsolete net amount.
-  const nestedReversal = input.facts.find((fact) =>
-    isReversalFact(fact) &&
-    Boolean(relatedFactIdOf(fact) && linkedReversalIds.has(relatedFactIdOf(fact)!)),
+  const creditNoteSources = new Set(
+    linkedCreditNotes.flatMap((fact) => {
+      const sourceId = relatedFactIdOf(fact);
+      return sourceId ? [sourceId] : [];
+    }),
   );
-  const inconsistentReversalLink = input.facts.find((fact) => {
-    if (!isReversalFact(fact)) return false;
+  const reversalCreditNoteCollision = linkedReversals.find((fact) =>
+    creditNoteSources.has(relatedFactIdOf(fact) ?? ""),
+  );
+  // Full reversals and credit notes are both adjustments, but a chain of
+  // adjustments is not flattened heuristically in the pilot verifier.
+  const nestedAdjustment = input.facts.find((fact) =>
+    isAdjustmentFact(fact) &&
+    Boolean(relatedFactIdOf(fact) && linkedAdjustmentIds.has(relatedFactIdOf(fact)!)),
+  );
+  const inconsistentAdjustmentLink = input.facts.find((fact) => {
+    if (!isAdjustmentFact(fact)) return false;
     const linkIds = [
       fact.relatedFactId,
       fact.reversalOf,
@@ -274,11 +297,20 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     ].filter((value): value is string => Boolean(value));
     const uniqueLinks = new Set(linkIds);
     return uniqueLinks.size > 1 &&
-      linkIds.some((id) => directlyAttributedIds.has(id) || linkedReversalIds.has(id));
+      linkIds.some((id) => directlyAttributedIds.has(id) || linkedAdjustmentIds.has(id));
   });
+  const directOrderIds = new Set(
+    directlyAttributedFacts.map((fact) => fact.orderId?.trim()).filter(Boolean),
+  );
+  const unresolvedCreditNote = input.facts.find((fact) =>
+    isCreditNoteFact(fact) &&
+    fact.orderId?.trim() &&
+    directOrderIds.has(fact.orderId.trim()) &&
+    !linkedCreditNotes.some((linked) => linked.id && linked.id === fact.id),
+  );
   const cycleFacts = [
     ...new Map(
-      [...directlyAttributedFacts, ...linkedReversals].map((fact, index) => [
+      [...directlyAttributedFacts, ...linkedReversals, ...linkedCreditNotes].map((fact, index) => [
         fact.id ?? ("anonymous-" + index),
         fact,
       ]),
@@ -291,15 +323,27 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   if (directlyAttributedFacts.length === 0) {
     factError = "no financial facts explicitly attributed to this cycle";
   }
-  if (nestedReversal) {
-    factError = [factError, "nested financial reversal chain detected; controlled finance review is required"]
+  if (nestedAdjustment) {
+    factError = [factError, "nested financial adjustment chain detected; controlled finance review is required"]
       .filter(Boolean)
       .join("; ");
   }
-  if (inconsistentReversalLink) {
-    factError = [factError, "financial reversal relatedFactId and reversalOf disagree"]
+  if (inconsistentAdjustmentLink) {
+    factError = [factError, "financial adjustment relatedFactId and reversalOf disagree"]
       .filter(Boolean)
       .join("; ");
+  }
+  if (unresolvedCreditNote) {
+    factError = [
+      factError,
+      "CREDIT_NOTE for an in-cycle order has no resolvable source-fact link",
+    ].filter(Boolean).join("; ");
+  }
+  if (reversalCreditNoteCollision) {
+    factError = [
+      factError,
+      "a source fact has both a full REVERSAL and a CREDIT_NOTE adjustment",
+    ].filter(Boolean).join("; ");
   }
   if (duplicateReversalSource) {
     factError = [
@@ -311,13 +355,15 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   // A reversal explicitly attributed to this cycle must point to an existing
   // source fact. Otherwise the net amount cannot be proven and the gate fails.
   for (const fact of directlyAttributedFacts) {
-    const isReversal =
-      factTypeOf(fact) === "REVERSAL" ||
-      String(fact.documentType ?? "").toUpperCase() === "REVERSAL";
-    if (isReversal && !directlyAttributedById.has(relatedFactIdOf(fact) ?? "")) {
-      factError = [factError, "cycle-attributed REVERSAL " + (fact.id ?? "unknown") + " has no in-cycle related fact"]
-        .filter(Boolean)
-        .join("; ");
+    if (
+      isAdjustmentFact(fact) &&
+      postingStatusOf(fact) !== "DRAFT" &&
+      !directlyAttributedById.has(relatedFactIdOf(fact) ?? "")
+    ) {
+      factError = [
+        factError,
+        "cycle-attributed adjustment " + (fact.id ?? "unknown") + " has no in-cycle related fact",
+      ].filter(Boolean).join("; ");
     }
   }
   const invalidStatuses = cycleFacts.filter(
@@ -351,9 +397,78 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     factError = `mixed financial-fact currencies: ${[...factCurrencies].join("/")}`;
   }
 
-  // Validate every recognised linked reversal, including bridge fact types.
-  // A malformed revenue/cost reversal must not be silently presented as a
-  // trustworthy bridge disclosure just because it is outside gross profit.
+  // Validate every linked POSTED adjustment. REVERSAL is a one-time full
+  // inverse; CREDIT_NOTE is a negative partial adjustment and can be repeated
+  // against the same source provided cumulative credits do not exceed it.
+  const creditNotesBySource = new Map<string, bigint>();
+  for (const creditNote of linkedCreditNotes) {
+    if (postingStatusOf(creditNote) !== "POSTED") continue;
+    const originalId = relatedFactIdOf(creditNote);
+    const original = originalId ? directlyAttributedById.get(originalId) : undefined;
+    if (!original) continue;
+    if (
+      postingStatusOf(original) !== "POSTED" ||
+      original.qualityStatus !== "VALID" ||
+      creditNote.qualityStatus !== "VALID" ||
+      factTypeOf(creditNote) !== factTypeOf(original) ||
+      !original.orderId?.trim() ||
+      !creditNote.orderId?.trim() ||
+      original.orderId.trim() !== creditNote.orderId.trim() ||
+      !original.currency?.trim() ||
+      !creditNote.currency?.trim() ||
+      original.currency.trim().toUpperCase() !== creditNote.currency.trim().toUpperCase()
+    ) {
+      factError = [
+        factError,
+        "posted CREDIT_NOTE " + (creditNote.id ?? "unknown") + " does not reference a POSTED VALID source of the same type, order and currency",
+      ].filter(Boolean).join("; ");
+      continue;
+    }
+    try {
+      const sourceAmount = amountToMicros(original.amount);
+      const creditAmount = amountToMicros(creditNote.amount);
+      if (
+        sourceAmount === 0n ||
+        creditAmount === 0n ||
+        (sourceAmount > 0n ? creditAmount >= 0n : creditAmount <= 0n) ||
+        (creditAmount < 0n ? -creditAmount : creditAmount) >
+          (sourceAmount < 0n ? -sourceAmount : sourceAmount)
+      ) {
+        factError = [
+          factError,
+          "CREDIT_NOTE " + (creditNote.id ?? "unknown") + " must be a negative adjustment within the source fact amount",
+        ].filter(Boolean).join("; ");
+        continue;
+      }
+      creditNotesBySource.set(
+        originalId!,
+        (creditNotesBySource.get(originalId!) ?? 0n) + creditAmount,
+      );
+    } catch (error) {
+      factError = [factError, (error as Error).message].filter(Boolean).join("; ");
+    }
+  }
+  for (const [sourceId, netCredit] of creditNotesBySource) {
+    const source = directlyAttributedById.get(sourceId);
+    if (!source) continue;
+    try {
+      const sourceAmount = amountToMicros(source.amount);
+      const totalCredit = netCredit < 0n ? -netCredit : netCredit;
+      const sourceMagnitude = sourceAmount < 0n ? -sourceAmount : sourceAmount;
+      if (totalCredit > sourceMagnitude) {
+        factError = [
+          factError,
+          "cumulative CREDIT_NOTE adjustments exceed source fact " + sourceId,
+        ].filter(Boolean).join("; ");
+      }
+    } catch (error) {
+      factError = [factError, (error as Error).message].filter(Boolean).join("; ");
+    }
+  }
+
+  // Non-REVERSAL adjustments may not be silently ignored if a source fact was
+  // already fully reversed. A credit note and full reversal for one source
+  // are both prohibited by the collision guard above.
   for (const reversal of linkedReversals) {
     if (postingStatusOf(reversal) !== "POSTED") continue;
     const originalId = relatedFactIdOf(reversal);
@@ -362,6 +477,7 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     if (
       postingStatusOf(original) !== "POSTED" ||
       original.qualityStatus !== "VALID" ||
+      !reversal.qualityStatus ||
       reversal.qualityStatus !== "VALID" ||
       !original.orderId?.trim() ||
       !reversal.orderId?.trim() ||
@@ -403,6 +519,30 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   for (const fact of cycleFacts) {
     const type = factTypeOf(fact);
     const postingStatus = postingStatusOf(fact);
+    if (isCreditNoteFact(fact)) {
+      if (postingStatus === "DRAFT") {
+        draftExcluded += 1;
+        continue;
+      }
+      // All POSTED credit notes are validated above. Gross-profit credits use
+      // their original type and a negative amount, so include them in the
+      // per-order net GP. Other credit notes remain bridge disclosures.
+      if (type === "GROSS_PROFIT") {
+        if (postingStatus === "POSTED" && fact.qualityStatus === "VALID" && fact.orderId?.trim()) {
+          try {
+            const orderId = fact.orderId.trim();
+            postedGrossProfitByOrder.set(
+              orderId,
+              (postedGrossProfitByOrder.get(orderId) ?? 0n) + amountToMicros(fact.amount),
+            );
+          } catch (error) {
+            factError = (error as Error).message;
+          }
+        }
+        continue;
+      }
+    }
+
     if (type === "GROSS_PROFIT") {
       if (postingStatus === "DRAFT") {
         draftExcluded += 1;

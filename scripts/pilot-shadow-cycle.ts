@@ -252,6 +252,7 @@ async function runReport(): Promise<void> {
       relatedFactId: fact.relatedFactId,
       reversalOf: fact.reversalOf,
       documentType: fact.documentType,
+      instrumentType: fact.instrumentType,
     })),
     benchmarkRuns,
     claims: (await store.listClaims()).map((claim) => ({
