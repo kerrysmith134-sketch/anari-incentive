@@ -16526,7 +16526,7 @@ components:
     CreateEmploymentContract:
       type: object
       required:
-        [personId, contractCode, employmentType, startDate, workLocation, currency, fixedMonthlySalary, minimumMonthlyWage, consentSignatureRef]
+        [personId, contractCode, employmentType, startDate, workLocation, legalEntity, currency, fixedMonthlySalary, minimumMonthlyWage, consentSignatureRef]
       properties:
         personId:
           $ref: "#/components/schemas/Uuid"
@@ -16545,6 +16545,8 @@ components:
           type: string
         legalEntity:
           type: string
+          minLength: 1
+          maxLength: 128
         currency:
           type: string
           minLength: 3
