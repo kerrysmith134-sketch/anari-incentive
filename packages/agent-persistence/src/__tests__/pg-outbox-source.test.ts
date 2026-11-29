@@ -10,6 +10,9 @@ function poolHarness(rows: Array<Record<string, unknown>> = []) {
       if (sql.includes("SELECT id, tenant_id, event_type")) {
         return { rows, rowCount: rows.length };
       }
+      if (sql.includes("RETURNING attempt_count")) {
+        return { rows: [{ attempt_count: 2 }], rowCount: 1 };
+      }
       if (sql.includes("UPDATE outbox_events")) {
         return { rows: [], rowCount: 1 };
       }
@@ -42,6 +45,7 @@ describe("PgOutboxSource signed tenant boundaries", () => {
     });
 
     expect(events.map((event) => event.tenantId)).toEqual(["tenant-b"]);
+    expect(events.map((event) => event.claimAttempt)).toEqual([2]);
     const select = calls.find((call) => call.sql.includes("SELECT id, tenant_id, event_type"));
     expect(select?.sql).toContain("tenant_id = ANY($2::uuid[])");
     expect(select?.values).toEqual([10, ["tenant-a", "tenant-b"]]);
@@ -86,7 +90,7 @@ describe("PgOutboxSource signed tenant boundaries", () => {
       tenantIds: ["tenant-a", "tenant-b"],
     };
 
-    await source.markPublished({ id: "event-1", tenantId: "tenant-b" }, claim);
+    await source.markPublished({ id: "event-1", tenantId: "tenant-b", claimAttempt: 2 }, claim);
 
     const acknowledgement = calls.find((call) =>
       call.sql.includes("SET published_at"),
@@ -95,8 +99,9 @@ describe("PgOutboxSource signed tenant boundaries", () => {
     expect(acknowledgement?.sql).toContain("tenant_id = $2");
     expect(acknowledgement?.sql).toContain("claimed_by = $3");
     expect(acknowledgement?.sql).toContain("claimed_until > now()");
+    expect(acknowledgement?.sql).toContain("attempt_count = $4");
     expect(acknowledgement?.sql).toContain("published_at IS NULL");
-    expect(acknowledgement?.values).toEqual(["event-1", "tenant-b", "worker-1"]);
+    expect(acknowledgement?.values).toEqual(["event-1", "tenant-b", "worker-1", 2]);
   });
 
   it("rejects acknowledgements outside the signed tenant allowlist before DB access", async () => {
@@ -104,7 +109,7 @@ describe("PgOutboxSource signed tenant boundaries", () => {
     const source = new PgOutboxSource(pool, "tenant-default");
 
     await expect(source.markPublished(
-      { id: "event-1", tenantId: "tenant-outside" },
+      { id: "event-1", tenantId: "tenant-outside", claimAttempt: 2 },
       { workerId: "worker-1", leaseMs: 30_000, tenantIds: ["tenant-a", "tenant-b"] },
     )).rejects.toThrow("OUTBOX_PUBLISH_TENANT_SCOPE_MISMATCH");
     expect(pool.connect).not.toHaveBeenCalled();
@@ -119,16 +124,30 @@ describe("PgOutboxSource signed tenant boundaries", () => {
     const source = new PgOutboxSource(pool, "tenant-default");
 
     await expect(source.markPublished(
-      { id: "event-1", tenantId: "tenant-a" },
+      { id: "event-1", tenantId: "tenant-a", claimAttempt: 1 },
       { workerId: "stale-worker", leaseMs: 30_000, tenantId: "tenant-a" },
-    )).rejects.toThrow("OUTBOX_PUBLISH_LEASE_MISMATCH");
+    )).rejects.toThrow("OUTBOX_PUBLISH_LEASE_FENCE_MISMATCH");
+  });
+
+  it("rejects stale fencing tokens even when the same worker reclaims the event", async () => {
+    const { pool, client } = poolHarness();
+    vi.mocked(client.query).mockImplementation(async (sql: string) => {
+      if (sql.includes("SET published_at")) return { rows: [], rowCount: 0 } as never;
+      return { rows: [], rowCount: 0 } as never;
+    });
+    const source = new PgOutboxSource(pool, "tenant-default");
+
+    await expect(source.markPublished(
+      { id: "event-1", tenantId: "tenant-a", claimAttempt: 4 },
+      { workerId: "same-worker", leaseMs: 30_000, tenantId: "tenant-a" },
+    )).rejects.toThrow("OUTBOX_PUBLISH_LEASE_FENCE_MISMATCH");
   });
 
   it("requires explicit claim context for privileged publish acknowledgements", async () => {
     const { pool } = poolHarness();
     const source = new PgOutboxSource(pool, "tenant-default");
     await expect(
-      source.markPublished({ id: "event-1", tenantId: "tenant-default" }),
+      source.markPublished({ id: "event-1", tenantId: "tenant-default", claimAttempt: 1 }),
     ).rejects.toThrow("OUTBOX_PUBLISH_SCOPE_REQUIRED");
     expect(pool.connect).not.toHaveBeenCalled();
   });
