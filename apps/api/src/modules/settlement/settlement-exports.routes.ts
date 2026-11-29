@@ -109,6 +109,7 @@ export function registerSettlementExportRoutes(deps: {
 
   app.post("/api/v1/settlement-exports/:id/acknowledge", async (request) => {
     requireRoles(request, "finance");
+    await requireSettlementGo(request, platformStore);
     const body = parse(acknowledgeSettlementExportSchema, request.body);
     return data(
       await platformStore.acknowledgeSettlementExport({

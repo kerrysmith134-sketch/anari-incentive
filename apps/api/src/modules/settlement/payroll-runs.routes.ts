@@ -289,6 +289,7 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/tax-filing", async (request, reply) => {
     requireRoles(request, "finance");
+    await requireSettlementGo(request, platformStore);
     assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;

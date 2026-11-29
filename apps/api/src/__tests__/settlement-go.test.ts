@@ -121,6 +121,22 @@ describe("D-07 settlement GO gate", () => {
     expect(acknowledge.statusCode).toBe(403);
     expect(acknowledge.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
 
+    const settlementBatchAck = await app.inject({
+      method: "POST",
+      url: "/api/v1/settlement-batches/00000000-0000-4000-8000-0000000000ab/commands",
+      payload: { command: "ACKNOWLEDGE", externalReference: "BANK-ACK" },
+    });
+    expect(settlementBatchAck.statusCode).toBe(403);
+    expect(settlementBatchAck.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    const settlementExportAck = await app.inject({
+      method: "POST",
+      url: "/api/v1/settlement-exports/00000000-0000-4000-8000-0000000000ac/acknowledge",
+      payload: { externalReference: "BANK-ACK" },
+    });
+    expect(settlementExportAck.statusCode).toBe(403);
+    expect(settlementExportAck.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
     const paymentReceipt = await app.inject({
       method: "POST",
       url: `/api/v1/incentive-award-batches/${batchId}/payments`,
@@ -151,6 +167,7 @@ describe("D-07 settlement GO gate", () => {
     for (const [method, suffix, payload] of [
       ["GET", "export", undefined],
       ["GET", "bank-file", undefined],
+      ["GET", "tax-filing", undefined],
       ["POST", "reverse", { reason: "test reversal", reversedBy: ADMIN }],
     ] as const) {
       const response = await app.inject({
