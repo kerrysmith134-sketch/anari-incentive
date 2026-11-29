@@ -173,9 +173,9 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
         throw new NotFoundError(`SettlementBatch ${idOf(request)} not found`);
       }
       const body = parse(settlementCommandSchema, request.body);
-      if (body.command === "EXPORT") {
+      if (body.command === "EXPORT" || body.command === "ACKNOWLEDGE") {
         await requireSettlementGo(request, platformStore);
-        assertExportAllowed(request);
+        if (body.command === "EXPORT") assertExportAllowed(request);
       }
       const store = storeFor(request);
       if (body.command === "APPROVE" || body.command === "LOCK") {

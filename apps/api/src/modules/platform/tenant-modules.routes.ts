@@ -5,7 +5,7 @@
  * PUT /api/v1/platform/tenants/:id/modules —— 平台管理员显式开启/关闭扩展域
  * （薪酬含个税/股权/计费/战略池）；缺省 = P0-only；变更写审计事件。
  */
-import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import type { PlatformStore } from "../../platform-store.js";
 import type { IncentiveStore } from "../../store-interface.js";
 import { NotFoundError } from "../../store.js";
@@ -13,20 +13,18 @@ import { TENANT_MODULE_KEYS, updateTenantModulesSchema } from "@anari/contracts"
 import {
   data,
   idOf,
-  isPlatformAdmin,
   parse,
-  requireRoles,
+  requirePlatformAdmin,
   requireTenantMember,
   tenantModulesOf,
   tenantOf,
 } from "../../http-helpers.js";
-import { ForbiddenError } from "@anari/auth";
 
 export function registerTenantModuleRoutes(deps: {
   platformStore: PlatformStore;
-  storeFor: (request: FastifyRequest) => IncentiveStore;
+  storeForTenant: (tenantId: string) => IncentiveStore;
 }): FastifyPluginAsync {
-  const { platformStore, storeFor } = deps;
+  const { platformStore, storeForTenant } = deps;
   return async (app: FastifyInstance) => {
     app.get("/api/v1/tenant-modules", async (request) => {
       await requireTenantMember(request, tenantOf(request));
@@ -43,15 +41,12 @@ export function registerTenantModuleRoutes(deps: {
     });
 
     app.put("/api/v1/platform/tenants/:id/modules", async (request, reply) => {
-      requireRoles(request, "admin");
-      // AUD-017 安全收口：管理员只能改自己租户（平台管理员可跨租户）。
-      if (!isPlatformAdmin(request) && idOf(request) !== tenantOf(request)) {
-        throw new ForbiddenError(
-          "cannot change module flags for another tenant",
-        );
-      }
+      // Extension modules affect subscription entitlements and expose high-impact
+      // domains. Only a platform operator may grant or revoke them for a tenant.
+      requirePlatformAdmin(request);
       const body = parse(updateTenantModulesSchema, request.body);
       const tenantId = idOf(request);
+      const auditStore = storeForTenant(tenantId);
       const before = await platformStore.getTenant(tenantId);
       const beforeModules = Array.isArray(
         (before.settings as { modules?: unknown } | undefined)?.modules,
@@ -64,7 +59,7 @@ export function registerTenantModuleRoutes(deps: {
         settings: { modules: deduped },
       });
       // AUD-017：开关变更必须留审计（前后状态可追溯）。
-      await storeFor(request).recordAuditEvent({
+      await auditStore.recordAuditEvent({
         actorType: "USER",
         actorId: request.authContext?.userId,
         action: "TENANT_MODULE_FLAGS_UPDATED",

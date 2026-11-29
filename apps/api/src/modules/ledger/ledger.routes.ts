@@ -4,7 +4,7 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
 import { parseCsv } from "@anari/connectors";
 import { columnIndexFor } from "../../http-helpers.js";
-import type { DirectoryPort, IncentivePort } from "../../store-ports.js";
+import type { DirectoryPort, IncentivePort, TenantPort } from "../../store-ports.js";
 import type { IncentiveStore } from "../../store-interface.js";
 import { ConflictError } from "../../store.js";
 import {
@@ -27,6 +27,7 @@ import {
   requireString,
   requireActor,
   requireActorRequired,
+  requireSettlementGo,
 } from "../../http-helpers.js";
 
 /** 与 app.ts 中的 BadRequestError 同语义（协议层 400）。 */
@@ -42,7 +43,7 @@ class BadRequestError extends Error {
 
 
 export function registerLedgerRoutes(deps: {
-  platformStore: DirectoryPort & IncentivePort;
+  platformStore: DirectoryPort & IncentivePort & TenantPort;
   storeFor: (request: FastifyRequest) => IncentiveStore;
   countEvent: (event: string) => void;
   ensureApproval: (
@@ -371,6 +372,11 @@ export function registerLedgerRoutes(deps: {
       ) {
         throw new BadRequestError("INVALID_COMMAND", `不支持的命令 ${command}`);
       }
+      // EXPORT and ACKNOWLEDGE cross the boundary from draft workflow into
+      // formal disbursement; both require an explicit tenant settlement GO.
+      if (command === "EXPORT" || command === "ACKNOWLEDGE") {
+        await requireSettlementGo(request, platformStore);
+      }
       const batch = await platformStore.commandIncentiveAwardBatch({
         tenantId: tenantOf(request),
         batchId: idOf(request),
@@ -403,6 +409,7 @@ export function registerLedgerRoutes(deps: {
   // ------------------------------------------------------------------
   app.post("/api/v1/incentive-award-batches/:id/payments", async (request, reply) => {
     requireRoles(request, "finance");
+    await requireSettlementGo(request, platformStore);
     const body = parse(recordIncentiveAwardPaymentsSchema, request.body);
     const result = await platformStore.recordIncentiveAwardPayments({
       tenantId: tenantOf(request),
@@ -433,6 +440,7 @@ export function registerLedgerRoutes(deps: {
 
   app.get("/api/v1/incentive-award-batches/:id/export", async (request, reply) => {
     requireRoles(request, "finance");
+    await requireSettlementGo(request, platformStore);
     const batch = await platformStore.getIncentiveAwardBatch(
       tenantOf(request),
       idOf(request),

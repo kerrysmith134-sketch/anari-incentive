@@ -83,12 +83,10 @@ export async function requireSettlementGo(
   request: FastifyRequest,
   platformStore: TenantModulesSource,
 ): Promise<void> {
-  let tenant: { settings?: Record<string, unknown> };
-  try {
-    tenant = await platformStore.getTenant(tenantOf(request));
-  } catch {
-    return;
-  }
+  // Missing tenant records remain 404 (preserving tenant isolation); all
+  // lookup failures abort. Neither a missing row nor infrastructure failure
+  // may be interpreted as implicit GO authorization.
+  const tenant = await platformStore.getTenant(tenantOf(request));
   const flag = (tenant.settings as { settlementGo?: unknown } | undefined)
     ?.settlementGo;
   if (flag !== true) throw new SettlementGoRequiredError();

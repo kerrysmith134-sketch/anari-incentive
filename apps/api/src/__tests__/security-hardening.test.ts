@@ -51,7 +51,7 @@ function freshPlatformStore() {
 
 async function call(
   target: FastifyInstance,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT",
   url: string,
   payload?: Record<string, unknown> | string,
 ) {
@@ -139,6 +139,97 @@ describe("tenant admin is not a platform operator", () => {
 
     const allUsers = await call(tenantAdmin, "GET", "/api/v1/platform/users");
     expect(allUsers.status).toBe(403);
+  });
+
+  it("cannot use generic tenant settings to self-grant settlement GO or bypass module controls", async () => {
+    await platformStore.updateTenantSettings({
+      tenantId: TENANT,
+      settings: { settlementGo: false, modules: [] },
+    });
+    const tenantAdmin = buildApp(
+      new Store(TENANT),
+      undefined,
+      authFor(["admin"], OWNER),
+      platformStore,
+    );
+
+    const goEscalation = await call(
+      tenantAdmin,
+      "POST",
+      `/api/v1/platform/tenants/${TENANT}/settings`,
+      { settlementGo: true },
+    );
+    expect(goEscalation.status).toBe(403);
+
+    const moduleEscalation = await call(
+      tenantAdmin,
+      "POST",
+      `/api/v1/platform/tenants/${TENANT}/settings`,
+      { modules: ["PAYROLL", "STRATEGIC_POOL"] },
+    );
+    expect(moduleEscalation.status).toBe(403);
+
+    const unchanged = await platformStore.getTenant(TENANT);
+    expect(unchanged.settings?.settlementGo).toBe(false);
+    expect(unchanged.settings?.modules).toEqual([]);
+  });
+
+  it("cannot self-grant extension modules through the dedicated module endpoint", async () => {
+    await platformStore.updateTenantSettings({
+      tenantId: TENANT,
+      settings: { modules: [] },
+    });
+    const tenantAdmin = buildApp(
+      new Store(TENANT),
+      undefined,
+      authFor(["admin"], OWNER),
+      platformStore,
+    );
+
+    const escalation = await call(
+      tenantAdmin,
+      "PUT",
+      `/api/v1/platform/tenants/${TENANT}/modules`,
+      { modules: ["PAYROLL", "EQUITY", "STRATEGIC_POOL"] },
+    );
+    expect(escalation.status).toBe(403);
+    expect((await platformStore.getTenant(TENANT)).settings?.modules).toEqual([]);
+  });
+
+  it("allows only platform admins to change modules and writes the audit to the target tenant", async () => {
+    const target = await platformStore.createTenant({
+      name: "Module Entitlement Target",
+      slug: `module-entitlement-${Date.now()}`,
+    });
+    const operatorStore = new Store(TENANT);
+    const targetStore = new Store(target.id);
+    const platformAdmin = buildApp(
+      (tenantId) => tenantId === TENANT ? operatorStore : targetStore,
+      undefined,
+      authFor(["platform_admin"], OWNER),
+      platformStore,
+    );
+
+    const updated = await call(
+      platformAdmin,
+      "PUT",
+      `/api/v1/platform/tenants/${target.id}/modules`,
+      { modules: ["PAYROLL", "EQUITY", "STRATEGIC_POOL"] },
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.modules).toEqual(["PAYROLL", "EQUITY", "STRATEGIC_POOL"]);
+    expect((await platformStore.getTenant(target.id)).settings?.modules).toEqual([
+      "PAYROLL",
+      "EQUITY",
+      "STRATEGIC_POOL",
+    ]);
+    const targetAudit = await targetStore.listAuditEvents();
+    expect(targetAudit.some((event) =>
+      event.action === "TENANT_MODULE_FLAGS_UPDATED" && event.objectId === target.id,
+    )).toBe(true);
+    expect((await operatorStore.listAuditEvents()).some((event) =>
+      event.action === "TENANT_MODULE_FLAGS_UPDATED" && event.objectId === target.id,
+    )).toBe(false);
   });
 
   it("cannot reset a password for a user outside its tenant", async () => {
