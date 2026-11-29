@@ -45,7 +45,10 @@ function tenantHeaders(tenantId = TENANT) {
   return { ...H, "x-tenant-id": tenantId, "x-user-id": "tdd3", "x-person-id": ADMIN };
 }
 
-async function makeConnection(\n  app: Awaited<ReturnType<typeof buildApp>>,\n  tenantId = TENANT,\n) {
+async function makeConnection(
+  app: Awaited<ReturnType<typeof buildApp>>,
+  tenantId = TENANT,
+) {
   const res = await app.inject({
     method: "POST",
     url: "/api/v1/integration-connections",
