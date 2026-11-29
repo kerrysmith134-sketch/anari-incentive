@@ -2184,14 +2184,24 @@ export interface TenantPort {
   }): Promise<SettlementGoDecision>;
   getActiveSettlementGo(tenantId: string): Promise<SettlementGoDecision | null>;
   /**
-   * Hold the active GO decision against revocation for the full duration of a
-   * financially operative action. The callback receives null when no valid GO
-   * exists; callers must fail closed before executing the operation.
+   * Canonical D-07 execution contract. Hold a shared lock on the approved
+   * decision and pilot cycle through the complete financially operative action.
+   * resolveScope, when supplied, runs only after the lock is held so currency
+   * and legal-entity ownership are read from the current source object.
    */
-  withSettlementGoExecution<T>(
-    tenantId: string,
-    operation: (decision: SettlementGoDecision | null) => Promise<T>,
-  ): Promise<T>;
+  withSettlementGoAuthorization<T>(
+    input: {
+      tenantId: string;
+      payoutScope: SettlementPayoutScope;
+      currency?: string;
+      legalEntityRefs?: string[];
+      resolveScope?: () => Promise<{
+        currency?: string;
+        legalEntityRefs?: string[];
+      }>;
+    },
+    operation: () => Promise<T>,
+  ): Promise<{ authorized: false } | { authorized: true; value: T }>;
   listSettlementGoDecisions(tenantId: string): Promise<SettlementGoDecision[]>;
   listSettlementGoEvents(tenantId: string, decisionId: string): Promise<SettlementGoEvent[]>;
   createSubscriptionPlan(input: {
