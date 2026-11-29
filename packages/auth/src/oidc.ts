@@ -20,6 +20,8 @@ export interface OidcOptions {
    * 无 person 声明时才可代办 body actor；其它无 person 令牌一律 fail-closed。
    */
   servicePrincipalClientIds?: string[];
+  /** Signed JWT array claim listing additional tenants a service principal may access. Defaults to tenant_ids. */
+  tenantScopeClaim?: string;
 }
 
 /**
@@ -65,6 +67,31 @@ export class OidcJwtAuthenticator implements Authenticator {
         (typeof personId !== "string" || personId.length === 0) &&
         azp !== undefined &&
         allowed.includes(azp);
+      let allowedTenantIds: string[] | undefined;
+      const rawTenantScope = payload[this.options.tenantScopeClaim ?? "tenant_ids"];
+      // The cross-tenant scope is meaningful only for an allowlisted machine
+      // identity. Human tokens and unapproved clients never inherit this claim.
+      if (servicePrincipal && rawTenantScope !== undefined) {
+        if (
+          !Array.isArray(rawTenantScope) ||
+          rawTenantScope.length > 500 ||
+          rawTenantScope.some(
+            (value) => typeof value !== "string" || value.trim().length === 0,
+          )
+        ) {
+          throw new AuthError(
+            "TENANT_SCOPE_INVALID",
+            "service principal tenant scope must be an array of non-empty tenant IDs",
+          );
+        }
+        allowedTenantIds = [
+          ...new Set(
+            rawTenantScope
+              .map((value) => (value as string).trim())
+              .filter((value) => value !== tenantId),
+          ),
+        ];
+      }
       return {
         tenantId,
         userId: String(payload.sub ?? ""),
@@ -73,6 +100,7 @@ export class OidcJwtAuthenticator implements Authenticator {
           ? { personId }
           : {}),
         ...(servicePrincipal ? { servicePrincipal: true } : {}),
+        ...(allowedTenantIds ? { allowedTenantIds } : {}),
       };
     } catch (error) {
       if (error instanceof AuthError) throw error;
