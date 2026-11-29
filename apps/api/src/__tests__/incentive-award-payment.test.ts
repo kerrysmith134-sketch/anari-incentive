@@ -1590,7 +1590,7 @@ const PG_PERSON = "00000000-0000-4000-8000-000000000001";
 
 function seedPgBatch(
   db: FakePgDatabase,
-  options: { status?: string; amount?: string } = {},
+  options: { status?: string; amount?: string; legalEntityRef?: string } = {},
 ): void {
   const nowIso = new Date().toISOString();
   const amount = options.amount ?? "100";
@@ -1624,6 +1624,7 @@ function seedPgBatch(
     person_id: PG_PERSON,
     amount,
     currency: "CNY",
+    legal_entity_ref: options.legalEntityRef ?? "ANARI_CN",
     source_record_id: null,
     source_line_ref: null,
     note: null,
@@ -1648,30 +1649,32 @@ function pgPayment(overrides: Record<string, unknown> = {}) {
 }
 
 describe("migration 119: PG transaction boundary (fake pool)", () => {
-  it("fails closed in the PostgreSQL adapter when a direct store caller omits legalEntityId", async () => {
+  it("derives the payment and GL entity from the persisted PostgreSQL award line", async () => {
     const db = new FakePgDatabase();
-    seedPgBatch(db);
+    seedPgBatch(db, { legalEntityRef: "ANARI_TZ" });
     const store = pgStore(db);
 
-    await expect(
-      store.recordIncentiveAwardPayments({
-        tenantId: PG_TENANT,
-        batchId: PG_BATCH,
-        actorPersonId: PG_PERSON,
-        payments: [{
-          lineId: PG_LINE,
-          paymentRef: "PG-MISSING-LEGAL-ENTITY",
-          status: "PAID",
-          amount: "100",
-          currency: "CNY",
-        }],
-      }),
-    ).rejects.toThrow(/AWARD_PAYMENT_LEGAL_ENTITY_REQUIRED/);
+    const result = await store.recordIncentiveAwardPayments({
+      tenantId: PG_TENANT,
+      batchId: PG_BATCH,
+      actorPersonId: PG_PERSON,
+      payments: [{
+        lineId: PG_LINE,
+        paymentRef: "PG-SOURCE-ENTITY",
+        status: "PAID",
+        amount: "100",
+        currency: "CNY",
+      }],
+    });
 
-    expect(db.payments).toHaveLength(0);
-    expect(db.journals).toHaveLength(0);
-    expect(db.audits).toHaveLength(0);
-    expect(db.queryLog).toContain("rollback");
+    expect(result.createdPaymentIds).toHaveLength(1);
+    expect(db.payments).toHaveLength(1);
+    expect(db.payments[0]!.legal_entity_id).toBe("ANARI_TZ");
+    expect(db.journals).toHaveLength(1);
+    expect(db.journals[0]!.legal_entity_id).toBe("ANARI_TZ");
+    expect(db.audits).toHaveLength(1);
+    expect(db.queryLog.at(-1)).toBe("commit");
+    expect(db.queryLog).not.toContain("rollback");
   });
 
   it("uses one client for BEGIN, payment, GL and audit, then COMMIT", async () => {
@@ -1864,7 +1867,7 @@ describe("migration 119: PG transaction boundary (fake pool)", () => {
 
   it("includes ledger dimensions in the PG idempotency payload", async () => {
     const db = new FakePgDatabase();
-    seedPgBatch(db, { amount: "100" });
+    seedPgBatch(db, { amount: "100", legalEntityRef: "LE-PG-1" });
     const store = pgStore(db);
     const base = {
       tenantId: PG_TENANT,
@@ -1906,7 +1909,7 @@ describe("migration 119: PG transaction boundary (fake pool)", () => {
           }),
         ],
       }),
-    ).rejects.toThrow(/AWARD_PAYMENT_IDEMPOTENCY_CONFLICT/);
+    ).rejects.toThrow(/AWARD_PAYMENT_LEGAL_ENTITY_MISMATCH/);
     expect(db.payments).toHaveLength(1);
   });
 });
