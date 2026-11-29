@@ -650,6 +650,11 @@
       "file": "130_award_line_batch_scope_immutable.sql",
       "bytes": 1928,
       "sha256": "0131f8796ac6e95b79985bfcd51111926d3e34807aa07455e87b69d7b8f57802"
+    },
+    {
+      "file": "131_strategic_pool_legal_entity_binding.sql",
+      "bytes": 1742,
+      "sha256": "3fa96ee2a925c8c3543d964d527cbe71eba63f745051b512c14fd227a6053de4"
     }
   ]
 }
