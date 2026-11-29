@@ -630,6 +630,11 @@
       "file": "126_settlement_go_decision_immutable_scope.sql",
       "bytes": 8756,
       "sha256": "ad52b9d71fbf5eeac9a14a8e9a980c7f6ba90636e58cf32919716a6e9f763066"
+    },
+    {
+      "file": "127_settlement_source_legal_entity_immutable.sql",
+      "bytes": 2924,
+      "sha256": "92b292bc179de1fcab3339498cca7851331feb6cac9683ff07e2137847a0995e"
     }
   ]
 }
