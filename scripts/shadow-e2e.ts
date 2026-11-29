@@ -1757,6 +1757,44 @@ export async function runShadowE2E(
           approvedBy: d07Legal.id,
         });
         const activeD07 = await platformStore.getActiveSettlementGo(tenantId);
+        const d07Stored = (await platformStore.listSettlementGoDecisions(tenantId))
+          .find((decision) => decision.id === d07Request.id);
+        const d07Events = await platformStore.listSettlementGoEvents(tenantId, d07Request.id);
+        const d07RequestedPayload = d07Events[0]?.payload ?? {};
+        const d07EventHashChecks = d07Events.map((event, index) => {
+          const core = {
+            tenantId: event.tenantId,
+            decisionId: event.decisionId,
+            sequence: event.sequence,
+            eventType: event.eventType,
+            actorPersonId: event.actorPersonId,
+            actorRole: event.actorRole,
+            payload: event.payload,
+            previousHash: event.previousHash,
+            createdAt: event.createdAt,
+          };
+          return {
+            sequence: event.sequence,
+            hashValid: sha256Hex(core) === event.eventHash,
+            previousHashValid: event.previousHash === (index === 0 ? undefined : d07Events[index - 1]?.eventHash),
+          };
+        });
+        rec.equal("policy.d07.eventCount", 4, d07Events.length);
+        rec.equal("policy.d07.eventTypes", ["REQUESTED", "FINANCE_APPROVED", "MANAGEMENT_APPROVED", "LEGAL_APPROVED"], d07Events.map((event) => event.eventType));
+        rec.equal("policy.d07.eventHashes", d07Events.map(() => true), d07EventHashChecks.map((item) => item.hashValid));
+        rec.equal("policy.d07.previousHashes", d07Events.map((_, index) => index === 0), d07EventHashChecks.map((item) => item.previousHashValid));
+        rec.equal("policy.d07.version", 4, d07Stored?.version);
+        rec.equal("policy.d07.status", "APPROVED", d07Stored?.status);
+        rec.equal("policy.d07.requestedPayload.pilotRunId", d07Stored?.pilotAcceptanceRunId, d07RequestedPayload.pilotAcceptanceRunId);
+        rec.equal("policy.d07.requestedPayload.cycleId", d07Stored?.cycleId, d07RequestedPayload.cycleId);
+        rec.equal("policy.d07.requestedPayload.reportHash", d07Stored?.reportHash, d07RequestedPayload.reportHash);
+        rec.equal("policy.d07.requestedPayload.sourceHash", d07Stored?.sourceSnapshotHash, d07RequestedPayload.sourceSnapshotHash);
+        rec.equal("policy.d07.requestedPayload.evidenceHash", d07Stored?.evidenceManifestHash, d07RequestedPayload.evidenceManifestHash);
+        rec.equal("policy.d07.requestedPayload.entities", d07Stored?.legalEntityRefs, d07RequestedPayload.legalEntityRefs);
+        rec.equal("policy.d07.requestedPayload.currencies", d07Stored?.currencies, d07RequestedPayload.currencies);
+        rec.equal("policy.d07.requestedPayload.scopes", d07Stored?.payoutScopes, d07RequestedPayload.payoutScopes);
+        rec.equal("policy.d07.requestedPayload.effectiveFrom", d07Stored?.effectiveFrom, d07RequestedPayload.effectiveFrom);
+        rec.equal("policy.d07.requestedPayload.expiresAt", d07Stored?.expiresAt, d07RequestedPayload.expiresAt);
         rec.equal("policy.d07.syntheticPilotPersisted", d07Pilot.verdict, "PASS");
         rec.equal("policy.d07.approvalChainActive", activeD07?.id, d07Request.id);
         rec.equal("policy.d07.approverCount", new Set([
