@@ -821,9 +821,26 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
           ) continue;
           const requestPayload = events[0]!.payload;
           if (
+            events[0]!.actorRole !== "TENANT_ADMIN" ||
+            events[1]!.actorRole !== "FINANCE" ||
+            events[2]!.actorRole !== "MANAGEMENT" ||
+            events[3]!.actorRole !== "LEGAL" ||
+            events[1]!.payload.stage !== "FINANCE" ||
+            events[1]!.payload.status !== "FINANCE_APPROVED" ||
+            events[2]!.payload.stage !== "MANAGEMENT" ||
+            events[2]!.payload.status !== "MANAGEMENT_APPROVED" ||
+            events[3]!.payload.stage !== "LEGAL" ||
+            events[3]!.payload.status !== "APPROVED" ||
+            requestPayload.pilotAcceptanceRunId !== decision.pilotAcceptanceRunId ||
+            requestPayload.cycleId !== decision.cycleId ||
             requestPayload.reportHash !== decision.reportHash ||
             requestPayload.sourceSnapshotHash !== decision.sourceSnapshotHash ||
-            requestPayload.evidenceManifestHash !== decision.evidenceManifestHash
+            requestPayload.evidenceManifestHash !== decision.evidenceManifestHash ||
+            JSON.stringify(requestPayload.legalEntityRefs) !== JSON.stringify(decision.legalEntityRefs) ||
+            JSON.stringify(requestPayload.currencies) !== JSON.stringify(decision.currencies) ||
+            JSON.stringify(requestPayload.payoutScopes) !== JSON.stringify(decision.payoutScopes) ||
+            requestPayload.effectiveFrom !== decision.effectiveFrom ||
+            requestPayload.expiresAt !== decision.expiresAt
           ) continue;
           return decision;
         }
