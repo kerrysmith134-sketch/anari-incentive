@@ -535,6 +535,7 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       evidenceClaimIds.set(node.id, claimId);
     }
   }
+  const evidenceById = new Map(input.evidence.map((node) => [node.id, node]));
   const roleByPerson = (personId: string, wpId: string): string => {
     const wp = wpById.get(wpId);
     const member = wp?.members.find((entry) => entry.personId === personId);
@@ -544,7 +545,7 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   let coveredTotal = 0;
   for (const claim of inCycle) {
     const covered =
-      claim.evidenceRefs.length > 0 ||
+      claim.evidenceRefs.some((evidenceId) => evidenceById.has(evidenceId)) ||
       [...evidenceClaimIds.values()].some((claimId) => claimId === claim.id);
     const role = roleByPerson(claim.claimantPersonId, claim.workPackageId);
     coveredByRole[role] = coveredByRole[role] ?? { covered: 0, total: 0 };
@@ -580,7 +581,6 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
 
   // 3) 补证时长：申报提交 → 该 WP 首份证据登记。
   const supplementSamples: number[] = [];
-  const evidenceById = new Map(input.evidence.map((node) => [node.id, node]));
   for (const claim of inCycle) {
     if (!claim.submittedAt) continue;
     const submittedMs = Date.parse(claim.submittedAt);

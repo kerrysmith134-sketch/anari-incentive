@@ -224,6 +224,23 @@ describe("AUD-022 pilot metrics", () => {
     expect(report2.evidenceCoverage.byRole.CONTRIBUTOR?.rate).toBe(0.25);
   });
 
+  it("does not count dangling evidenceRefs as evidence coverage", () => {
+    const report = computePilotMetrics(
+      baseInputs({
+        claims: baseInputs().claims.map((claim) => ({
+          ...claim,
+          evidenceRefs: ["00000000-0000-4000-8000-000000000099"],
+        })),
+        evidence: [],
+      }),
+    );
+    expect(report.evidenceCoverage.overall.covered).toBe(0);
+    expect(report.evidenceCoverage.overall.total).toBe(2);
+    expect(report.evidenceCoverage.overall.rate).toBe(0);
+    expect(report.evidenceCoverage.overall.verdict).toBe("FAIL");
+    expect(report.pass).toBe(false);
+  });
+
   it("争议率 ≥10% → FAIL；窗口外申报不计入分母", () => {
     const base = baseInputs();
     const disputed = {
