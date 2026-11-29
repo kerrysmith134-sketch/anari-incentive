@@ -198,8 +198,12 @@ function awardPaymentDimensions(
       `AWARD_PAYMENT_ACCOUNTING_PERIOD_INVALID: ${explicitPeriod}`,
     );
   }
+  const legalEntityId = input.legalEntityId?.trim();
+  if (!legalEntityId) {
+    throw new ConflictError("AWARD_PAYMENT_LEGAL_ENTITY_REQUIRED");
+  }
   return {
-    legalEntityId: input.legalEntityId?.trim() || "DEFAULT",
+    legalEntityId,
     accountingPeriod:
       explicitPeriod ||
       (fallbackPaidAt
