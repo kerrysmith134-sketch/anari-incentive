@@ -143,6 +143,33 @@ function verifySettlementGoEventChain(events: SettlementGoEvent[]): boolean {
   return events.length > 0 && events[0]!.eventType === "REQUESTED";
 }
 
+const settlementGoMemoryLocks = new WeakMap<object, Map<string, Promise<void>>>();
+
+async function withSettlementGoMemoryLock<T>(
+  owner: object,
+  tenantId: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  let tenantLocks = settlementGoMemoryLocks.get(owner);
+  if (!tenantLocks) {
+    tenantLocks = new Map<string, Promise<void>>();
+    settlementGoMemoryLocks.set(owner, tenantLocks);
+  }
+  const previous = tenantLocks.get(tenantId) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  tenantLocks.set(tenantId, current);
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (tenantLocks.get(tenantId) === current) tenantLocks.delete(tenantId);
+  }
+}
+
 function assertSettlementGoPilotReport(report: Record<string, unknown>): void {
   if (report.acceptanceContractVersion !== "NPV2-009-D07-v1" || report.pass !== true) {
     throw new ConflictError("SETTLEMENT_GO_PILOT_ACCEPTANCE_CONTRACT_REQUIRED");
@@ -260,6 +287,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       inputSnapshot: Record<string, unknown>;
       recordedBy: string;
     }): Promise<PilotAcceptanceRun> {
+      return withSettlementGoMemoryLock(this, input.tenantId, async () => {
       await this.getTenant(input.tenantId);
       const actor = this.persons.get(input.recordedBy);
       if (!actor || actor.tenantId !== input.tenantId) notFound("Person", input.recordedBy);
@@ -294,6 +322,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       };
       this.pilotAcceptanceRuns.set(run.id, run);
       return run;
+      });
     }
 
     async getPilotAcceptanceRun(tenantId: string, runId: string): Promise<PilotAcceptanceRun> {
@@ -486,6 +515,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       revokedBy: string;
       reason: string;
     }): Promise<SettlementGoDecision> {
+      return withSettlementGoMemoryLock(this, input.tenantId, async () => {
       const decision = this.settlementGoDecisions.get(input.decisionId);
       if (!decision || decision.tenantId !== input.tenantId) notFound("SettlementGoDecision", input.decisionId);
       const actor = this.persons.get(input.revokedBy);
@@ -505,6 +535,38 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         version: decision.version,
       });
       return decision;
+      });
+    }
+
+    async withSettlementGoAuthorization<T>(
+      input: {
+        tenantId: string;
+        payoutScope: SettlementPayoutScope;
+        currency?: string;
+        legalEntityRefs?: string[];
+      },
+      operation: () => Promise<T>,
+    ): Promise<{ authorized: false } | { authorized: true; value: T }> {
+      return withSettlementGoMemoryLock(this, input.tenantId, async () => {
+        const decision = await this.getActiveSettlementGo(input.tenantId);
+        if (!decision || !decision.payoutScopes.includes(input.payoutScope)) {
+          return { authorized: false };
+        }
+        if (
+          input.currency &&
+          !decision.currencies.includes(input.currency.trim().toUpperCase())
+        ) return { authorized: false };
+        if (
+          input.legalEntityRefs &&
+          (
+            input.legalEntityRefs.length === 0 ||
+            input.legalEntityRefs.some(
+              (value) => !decision.legalEntityRefs.includes(value.trim()),
+            )
+          )
+        ) return { authorized: false };
+        return { authorized: true, value: await operation() };
+      });
     }
 
     async getActiveSettlementGo(tenantId: string): Promise<SettlementGoDecision | null> {
