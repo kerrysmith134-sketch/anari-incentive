@@ -432,6 +432,66 @@ describe("D-07 auditable settlement GO", () => {
     expect(wrongEntity.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
   });
 
+  it("a PAYROLL-only GO cannot authorize equity exercise settlement", async () => {
+    const { app, platformStore, tenant, people, setActor } = await setup();
+    await platformStore.updateTenantSettings({
+      tenantId: tenant.id,
+      settings: { modules: ["PAYROLL", "STRATEGIC_POOL", "EQUITY"] },
+    });
+    const grant = await platformStore.createEquityGrant({
+      tenantId: tenant.id,
+      personId: people.requester.id,
+      legalEntityRef: "ANARI_CN",
+      grantCode: `EQ-WRONG-SCOPE-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "100",
+      strikePrice: "1.00",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00.000Z",
+      vestingStart: "2025-01-01T00:00:00.000Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    const exercise = await platformStore.createEquityExercise({
+      tenantId: tenant.id,
+      grantId: grant.id,
+      units: "10",
+      requestedBy: people.requester.id,
+    });
+    await platformStore.approveEquityExercise({
+      tenantId: tenant.id,
+      exerciseId: exercise.id,
+      approvedBy: people.finance.id,
+    });
+
+    const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
+    const request = await requestGo(app, tenant.id, pilot.id, ["PAYROLL"]);
+    expect(request.statusCode).toBe(201);
+    const decisionId = request.json().data.id as string;
+    for (const [stage, person, role] of [
+      ["finance", people.finance, "finance"],
+      ["management", people.management, "manager"],
+      ["legal", people.legal, "legal"],
+    ] as const) {
+      setActor(person.id, [role]);
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/v1/platform/tenants/${tenant.id}/settlement-go/${decisionId}/approve/${stage}`,
+        payload: {},
+      });
+      expect(response.statusCode).toBe(200);
+    }
+
+    setActor(people.finance.id, ["finance"]);
+    const blocked = await app.inject({
+      method: "POST",
+      url: `/api/v1/equity-exercises/${exercise.id}/settle`,
+    });
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+    expect((await platformStore.getEquityExercise(tenant.id, exercise.id)).status).toBe("APPROVED");
+  });
+
   it("a stage rejection is terminal and produces an auditable event", async () => {
     const { app, platformStore, tenant, people, setActor } = await setup();
     const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
