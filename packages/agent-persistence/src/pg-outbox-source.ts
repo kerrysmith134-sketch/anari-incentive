@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import type { OutboxEvent, OutboxSource } from "@anari/agent-runtime";
+import type { OutboxClaimContext, OutboxEvent, OutboxSource } from "@anari/agent-runtime";
 
 export class PgOutboxSource implements OutboxSource {
   constructor(
@@ -74,24 +74,22 @@ export class PgOutboxSource implements OutboxSource {
    * NPV2-023：原子领取——跨租户 FOR UPDATE SKIP LOCKED（平台事务本地
    * 提升），租约到期前其他 poller 不会重复消费；attempt_count 同步推进。
    */
-  async claimBatchAtomic(input: {
-    workerId: string;
-    leaseMs: number;
-    limit: number;
-    /** 单租户 worker 传入本租户：claim 只取本租户事件（防跨租户消费）。 */
-    tenantId?: string;
-  }): Promise<OutboxEvent[]> {
+  async claimBatchAtomic(
+    input: OutboxClaimContext & { limit: number },
+  ): Promise<OutboxEvent[]> {
+    const scope = this.tenantScopePredicate(input, 2);
+    if (scope.empty) return [];
     return this.platformTx(async (client) => {
       const { rows } = await client.query(
         `SELECT id, tenant_id, event_type, payload, occurred_at
            FROM outbox_events
           WHERE published_at IS NULL
             AND (claimed_until IS NULL OR claimed_until < now())
-            AND ($2::uuid IS NULL OR tenant_id = $2::uuid)
+            AND ${scope.sql}
           ORDER BY occurred_at, id
           LIMIT $1
           FOR UPDATE SKIP LOCKED`,
-        [input.limit, input.tenantId ?? null],
+        [input.limit, scope.value],
       );
       const claimed: OutboxEvent[] = [];
       for (const row of rows) {
@@ -118,17 +116,48 @@ export class PgOutboxSource implements OutboxSource {
     });
   }
 
-  /** 崩溃恢复：过期租约复位，事件可被重新领取（不丢失）。 */
-  async recoverExpiredClaims(): Promise<number> {
+  /** 崩溃恢复：只复位本次 worker 获授权租户的过期租约。 */
+  async recoverExpiredClaims(scopeInput: OutboxClaimContext): Promise<number> {
+    const scope = this.tenantScopePredicate(scopeInput, 1);
+    if (scope.empty) return 0;
     return this.platformTx(async (client) => {
       const { rowCount } = await client.query(
         `UPDATE outbox_events
-          SET claimed_by = NULL, claimed_until = NULL
-        WHERE published_at IS NULL
-          AND claimed_until IS NOT NULL AND claimed_until < now()`,
+            SET claimed_by = NULL, claimed_until = NULL
+          WHERE published_at IS NULL
+            AND claimed_until IS NOT NULL AND claimed_until < now()
+            AND ${scope.sql}`,
+        [scope.value],
       );
       return rowCount ?? 0;
     });
+  }
+
+  /**
+   * Build a mandatory tenant predicate for platformTx operations. platformTx
+   * intentionally bypasses RLS, so every read/write must carry an explicit
+   * signed tenant scope; an empty multi-tenant scope produces no work.
+   */
+  private tenantScopePredicate(
+    scope: OutboxClaimContext,
+    parameterIndex: number,
+  ): { sql: string; value: string | string[]; empty: boolean } {
+    if ("tenantId" in scope && typeof scope.tenantId === "string") {
+      return {
+        sql: `tenant_id = $\u007bparameterIndex\u007d::uuid`,
+        value: scope.tenantId,
+        empty: false,
+      };
+    }
+    const tenantIds = "tenantIds" in scope ? scope.tenantIds : undefined;
+    if (!tenantIds || tenantIds.length === 0) {
+      return { sql: "FALSE", value: [], empty: true };
+    }
+    return {
+      sql: `tenant_id = ANY($\u007bparameterIndex\u007d::uuid[])`,
+      value: [...new Set(tenantIds)],
+      empty: false,
+    };
   }
 
   private async rollbackQuiet(client: PoolClient): Promise<void> {
@@ -138,12 +167,12 @@ export class PgOutboxSource implements OutboxSource {
       /* ignore */
     }
   }
-  /** NPV2-023：全局队列——按 id 发布（platformTx 提升跨租户可见）。 */
-  async markPublished(id: string): Promise<void> {
+  /** 发布回执必须再次按事件 ID + 租户 ID 定位，避免全局 ID 更新边界松散。 */
+  async markPublished(event: Pick<OutboxEvent, "id" | "tenantId">): Promise<void> {
     return this.platformTx(async (client) => {
       await client.query(
-        "UPDATE outbox_events SET published_at = now() WHERE id=$1",
-        [id],
+        "UPDATE outbox_events SET published_at = now() WHERE id=$1 AND tenant_id=$2",
+        [event.id, event.tenantId],
       );
     });
   }
