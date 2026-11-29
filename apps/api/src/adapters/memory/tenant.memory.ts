@@ -596,9 +596,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       input: {
         tenantId: string;
         payoutScope: SettlementPayoutScope;
-        currency: string;
-        legalEntityRefs?: string[];
-        resolveScope?: () => Promise<{
+        resolveScope: () => Promise<{
           currency: string;
           legalEntityRefs?: string[];
         }>;
@@ -610,10 +608,10 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         if (!decision || !decision.payoutScopes.includes(input.payoutScope)) {
           return { authorized: false };
         }
-        const actualScope = input.resolveScope
-          ? await input.resolveScope()
-          : input;
-        const actualCurrency = actualScope.currency.trim().toUpperCase();
+        const actualScope = await input.resolveScope();
+        const actualCurrency = typeof actualScope.currency === "string"
+          ? actualScope.currency.trim().toUpperCase()
+          : "";
         if (!actualCurrency || !decision.currencies.includes(actualCurrency)) {
           return { authorized: false };
         }
