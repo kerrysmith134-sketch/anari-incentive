@@ -10,6 +10,10 @@ import { requireSettlementGo } from "../http-helpers.js";
 
 const CYCLE_ID = "00000000-0000-4000-8000-000000000020";
 
+function sha256Hex(value: unknown): string {
+  return sha256(value).replace(/^sha256:/, "");
+}
+
 const acceptedReport = {
   acceptanceContractVersion: "NPV2-009-D07-v1",
   pass: true,
