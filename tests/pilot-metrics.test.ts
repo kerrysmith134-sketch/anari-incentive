@@ -561,6 +561,66 @@ describe("AUD-022 pilot metrics", () => {
     expect(recalculated.financial.byOrder[0]?.verdict).toBe("PASS");
   });
 
+  it("rejects a reversal whose original gross-profit fact is still DRAFT", () => {
+    const original = {
+      id: "fact-gp-draft-source",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "DRAFT",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const reversal = {
+      id: "fact-gp-posted-reversal",
+      amount: "-100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVERSAL",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      relatedFactId: original.id,
+      reversalOf: original.id,
+      payload: { relatedFactId: original.id },
+    };
+    const report = computePilotMetrics(baseInputs({ facts: [original, reversal] }));
+    expect(report.financial.verdict).toBe("FAIL");
+    expect(report.financial.detail).toContain("invalid status, quality, order or currency linkage");
+  });
+
+  it("rejects two posted reversal facts against the same gross-profit source", () => {
+    const original = {
+      id: "fact-gp-duplicate-source",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const reversal = {
+      id: "fact-gp-duplicate-reversal-1",
+      amount: "-100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVERSAL",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      relatedFactId: original.id,
+      reversalOf: original.id,
+      payload: { relatedFactId: original.id },
+    };
+    const report = computePilotMetrics(
+      baseInputs({
+        facts: [original, reversal, { ...reversal, id: "fact-gp-duplicate-reversal-2" }],
+      }),
+    );
+    expect(report.financial.verdict).toBe("FAIL");
+    expect(report.financial.detail).toContain("multiple reversal facts reference the same source fact");
+  });
+
   it("fails closed on reversal-of-reversal chains and conflicting linkage fields", () => {
     const original = {
       id: "fact-gp-chain-original",

@@ -244,6 +244,16 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   const linkedReversalIds = new Set(
     linkedReversals.flatMap((fact) => fact.id ? [fact.id] : []),
   );
+  const reversalSourceCounts = new Map<string, number>();
+  for (const reversal of linkedReversals) {
+    const sourceId = relatedFactIdOf(reversal);
+    if (sourceId) {
+      reversalSourceCounts.set(sourceId, (reversalSourceCounts.get(sourceId) ?? 0) + 1);
+    }
+  }
+  const duplicateReversalSource = [...reversalSourceCounts.entries()].find(
+    ([, count]) => count > 1,
+  );
   // The current subledger permits reversal-of-reversal. Until the pilot
   // verifier can validate arbitrary signed chains, do not silently ignore a
   // second-level reversal and accidentally reconcile an obsolete net amount.
@@ -288,6 +298,12 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     factError = [factError, "financial reversal relatedFactId and reversalOf disagree"]
       .filter(Boolean)
       .join("; ");
+  }
+  if (duplicateReversalSource) {
+    factError = [
+      factError,
+      "multiple reversal facts reference the same source fact " + duplicateReversalSource[0],
+    ].filter(Boolean).join("; ");
   }
 
   // A reversal explicitly attributed to this cycle must point to an existing
@@ -394,6 +410,8 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
         if (
           postingStatus !== "POSTED" ||
           fact.qualityStatus !== "VALID" ||
+          postingStatusOf(original) !== "POSTED" ||
+          original.qualityStatus !== "VALID" ||
           !fact.orderId?.trim() ||
           !original.orderId?.trim() ||
           fact.orderId.trim() !== original.orderId.trim() ||
