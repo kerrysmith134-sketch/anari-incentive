@@ -1,0 +1,122 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Pool, PoolClient } from "pg";
+import { PgOutboxSource } from "../pg-outbox-source.js";
+
+function poolHarness(rows: Array<Record<string, unknown>> = []) {
+  const calls: Array<{ sql: string; values?: unknown[] }> = [];
+  const client = {
+    query: vi.fn(async (sql: string, values?: unknown[]) => {
+      calls.push({ sql, values });
+      if (sql.includes("SELECT id, tenant_id, event_type")) {
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.includes("UPDATE outbox_events")) {
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }),
+    release: vi.fn(),
+  };
+  const pool = {
+    connect: vi.fn(async () => client),
+  } as unknown as Pool;
+  return { pool, client, calls };
+}
+
+describe("PgOutboxSource signed tenant boundaries", () => {
+  it("filters multi-tenant atomic claims by the explicit tenant allowlist", async () => {
+    const { pool, calls } = poolHarness([{
+      id: "event-1",
+      tenant_id: "tenant-b",
+      event_type: "ContributionClaimSubmitted",
+      payload: { claimId: "claim-1" },
+      occurred_at: "2026-11-29T10:00:00.000Z",
+    }]);
+    const source = new PgOutboxSource(pool, "tenant-default");
+
+    const events = await source.claimBatchAtomic({
+      workerId: "worker-1",
+      leaseMs: 30_000,
+      limit: 10,
+      tenantIds: ["tenant-a", "tenant-b"],
+    });
+
+    expect(events.map((event) => event.tenantId)).toEqual(["tenant-b"]);
+    const select = calls.find((call) => call.sql.includes("SELECT id, tenant_id, event_type"));
+    expect(select?.sql).toContain("tenant_id = ANY($2::uuid[])");
+    expect(select?.values).toEqual([10, ["tenant-a", "tenant-b"]]);
+    const claimUpdate = calls.find((call) =>
+      call.sql.includes("SET claimed_by = $2"),
+    );
+    expect(claimUpdate?.sql).toContain("WHERE id = $1 AND tenant_id = $4");
+    expect(claimUpdate?.values?.[3]).toBe("tenant-b");
+  });
+
+  it("scopes expired lease recovery to the same tenant allowlist", async () => {
+    const { pool, calls } = poolHarness();
+    const source = new PgOutboxSource(pool, "tenant-default");
+
+    await source.recoverExpiredClaims({
+      workerId: "worker-1",
+      leaseMs: 30_000,
+      tenantIds: ["tenant-a", "tenant-b"],
+    });
+
+    const recovery = calls.find((call) =>
+      call.sql.includes("SET claimed_by = NULL"),
+    );
+    expect(recovery?.sql).toContain("tenant_id = ANY($1::uuid[])");
+    expect(recovery?.values).toEqual([["tenant-a", "tenant-b"]]);
+  });
+
+  it("scopes publish acknowledgement by both event ID and tenant ID", async () => {
+    const { pool, calls } = poolHarness();
+    const source = new PgOutboxSource(pool, "tenant-default");
+
+    await source.markPublished({ id: "event-1", tenantId: "tenant-b" });
+
+    const acknowledgement = calls.find((call) =>
+      call.sql.includes("SET published_at"),
+    );
+    expect(acknowledgement?.sql).toContain(
+      "WHERE id=$1 AND tenant_id=$2",
+    );
+    expect(acknowledgement?.values).toEqual(["event-1", "tenant-b"]);
+  });
+
+  it("fails closed for an empty multi-tenant scope without opening a DB transaction", async () => {
+    const { pool, client } = poolHarness();
+    const source = new PgOutboxSource(pool, "tenant-default");
+
+    await expect(source.claimBatchAtomic({
+      workerId: "worker-empty",
+      leaseMs: 30_000,
+      limit: 10,
+      tenantIds: [],
+    })).resolves.toEqual([]);
+    await expect(source.recoverExpiredClaims({
+      workerId: "worker-empty",
+      leaseMs: 30_000,
+      tenantIds: [],
+    })).resolves.toBe(0);
+
+    expect(pool.connect).not.toHaveBeenCalled();
+    expect(client.query).not.toHaveBeenCalled();
+  });
+
+  it("fails if an event acknowledgement cannot match its tenant", async () => {
+    const { pool } = poolHarness();
+    const source = new PgOutboxSource(pool, "tenant-default");
+    const client = await pool.connect();
+    vi.mocked(client.query).mockImplementation(async (sql: string, values?: unknown[]) => {
+      if (sql.includes("UPDATE outbox_events SET published_at")) {
+        return { rows: [], rowCount: 0 } as never;
+      }
+      return { rows: [], rowCount: 0 } as never;
+    });
+
+    await expect(
+      source.markPublished({ id: "event-1", tenantId: "tenant-wrong" }),
+    ).rejects.toThrow("OUTBOX_PUBLISH_TENANT_MISMATCH");
+  });
+});
