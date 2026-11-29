@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-27T17:44:04.309Z",
+  "generatedAt": "2026-11-29T11:30:00.000Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -615,6 +615,11 @@
       "file": "123_notification_read_receipts.sql",
       "bytes": 1078,
       "sha256": "9ffb2e2a3fe784fdf338733342812a40f9f36116a65ff6b518600463aa51c5f9"
+    },
+    {
+      "file": "124_settlement_go_decision_workflow.sql",
+      "bytes": 5947,
+      "sha256": "d440bfbe637c457889419a6dd3a0a84221e8a88b3ccac257c521b292e687bcc6"
     }
   ]
 }
