@@ -102,6 +102,19 @@ The following source objects still do not persist a sufficiently authoritative l
 
 For these paths the current guard enforces payout category and currency, but cannot independently prove which legal entity owns the underlying obligation. They remain production NO-GO for multi-entity deployment until their schema and write paths bind a legal-entity reference to the source obligation and the guard passes that exact reference. Do not infer the legal entity from the tenant's list of allowed entities.
 
+## Immutable authorization payload
+
+The original `REQUESTED` event is the cryptographic commitment to the complete authorization, not only to the pilot hashes. Runtime authorization compares the decision row against the event payload for:
+
+- Pilot acceptance run and cycle IDs.
+- Report, source-snapshot and evidence-manifest hashes.
+- Legal-entity references, currencies and payout scopes.
+- Effective-from and expiry timestamps.
+
+Migration 124 adds a database trigger that rejects changes to these scope fields, request identity and request timestamps after insertion. The same trigger rejects deletes, pre-approved inserts, version skips, and state transitions outside the ordered approval/rejection/revocation state machine. The in-memory store mirrors the full event-payload verification so unit tests do not weaken the PostgreSQL contract.
+
+The PostgreSQL upgrade smoke test checks that the migration 124 trigger and function exist and that the three D-07 audit tables remain FORCE RLS after upgrade. Direct mutation attempts for every scope field, invalid state rollback, row deletion and pre-approved insert are covered by PostgreSQL integration tests.
+
 ## Storage and security
 
 - `pilot_acceptance_runs` is append-only.
