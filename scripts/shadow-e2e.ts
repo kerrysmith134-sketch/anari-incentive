@@ -220,7 +220,7 @@ export async function bootstrapShadowPgTenant(
   // never seed settlementGo=true directly in tenant settings.
   const requester = await platformStore.createPerson({
     tenantId: tenant.id,
-    employeeCode: `GO-REQUESTER-${suffix}`,
+    employeeCode: "GO-REQUESTER",
     displayName: "Shadow E2E GO requester",
   });
   const grantPayload = {

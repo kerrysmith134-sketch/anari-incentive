@@ -32,7 +32,7 @@ BEGIN
 
   -- Explicit, fixed demo seed exception only. An ordinary tenant cannot create
   -- this exception through the settings API or by choosing a matching slug.
-  IF p_tenant_id = '00000000-0000-0000-0000-000000000001'::uuid
+  IF p_tenant_id = '00000000-0000-4000-8000-000000000001'::uuid
      AND tenant_slug = 'anari-energy-demo'
      AND tenant_settings->>'settlementGoDemo' = 'true'
      AND tenant_settings->>'settlementGo' = 'true' THEN

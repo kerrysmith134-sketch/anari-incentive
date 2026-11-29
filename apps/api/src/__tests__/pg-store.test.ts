@@ -263,7 +263,7 @@ describePg("PgStore vertical slice", () => {
         tenantId: tenant.id,
         requestId: request.id,
         revokedByActorId: legal.id,
-        reason: "PostgreSQL TOCTOU gate regression: revoke after financial write starts.",
+        reason: "Pilot evidence changed after the PostgreSQL TOCTOU gate regression; close the grant pending a new review.",
       }).then((value) => {
         revokeFinished = true;
         return value;
@@ -318,17 +318,25 @@ describePg("PgStore vertical slice", () => {
     );
     expect(hidden.rows[0]?.count).toBe(0);
 
-    const revoked = await platform.revokeSettlementGoRequest({
-      tenantId: tenant.id,
-      requestId: request.id,
-      revokedByActorId: requester.id,
-      reason: "Pilot evidence changed; close the grant pending a new review.",
-    });
-    expect(revoked.status).toBe("REVOKED");
-    expect(revoked.events.at(-1)?.eventType).toBe("REVOKED");
     const disabled = await platform.getTenant(tenant.id);
     expect(disabled.settings?.settlementGo).toBe(false);
     expect(disabled.settings?.settlementGoRevocationReason).toContain("Pilot evidence changed");
+    const persistedRevocation = await platform.getSettlementGoRequest(tenant.id, request.id);
+    expect(persistedRevocation.status).toBe("REVOKED");
+    expect(persistedRevocation.events.at(-1)?.eventType).toBe("REVOKED");
+    expect(persistedRevocation.revocationReason).toContain("Pilot evidence changed");
+
+    // Revoke is a terminal transition, not an idempotent rewrite: a second
+    // request must fail and cannot append a duplicate event or change its reason.
+    await expect(platform.revokeSettlementGoRequest({
+      tenantId: tenant.id,
+      requestId: request.id,
+      revokedByActorId: requester.id,
+      reason: "Attempt to replace the original revocation reason.",
+    })).rejects.toMatchObject({ code: "CONFLICT" });
+    const afterReplay = await platform.getSettlementGoRequest(tenant.id, request.id);
+    expect(afterReplay.events.filter((event) => event.eventType === "REVOKED")).toHaveLength(1);
+    expect(afterReplay.revocationReason).toBe(persistedRevocation.revocationReason);
   });
 
   it("appends a locked ledger reversal and keeps the chain valid", async () => {

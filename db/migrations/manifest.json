@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-29T11:26:00.000Z",
+  "generatedAt": "2026-11-29T12:48:52.122Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -624,7 +624,7 @@
     {
       "file": "125_settlement_go_transaction_gate.sql",
       "bytes": 5566,
-      "sha256": "b4f57c51a9a6e82c1129774e2dae52d7e7a137df62193a67f0e442e625df85ba"
+      "sha256": "69e8c2c8c3e21e2b04f7f97289930bc595ed3d21e0a9551578b8118eda3cd702"
     }
   ]
 }
