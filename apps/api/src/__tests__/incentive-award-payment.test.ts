@@ -317,6 +317,43 @@ interface HistoricalPayment {
 }
 
 describe("incentive award payments: partial → reconciled", () => {
+  it("requires a nonblank legal entity on every newly created award line", async () => {
+    const base = {
+      batchNo: "AWARD-LINE-ENTITY-REQUIRED",
+      awardType: "MONTHLY_STAR",
+      period: "2026-11",
+      currency: "CNY",
+      createdBy: ADMIN,
+      lines: [{ personId: MEMBER, amount: "100" }],
+    };
+    const missing = await call("POST", "/api/v1/incentive-award-batches", base);
+    expect(missing.status).toBe(400);
+
+    const blank = await call("POST", "/api/v1/incentive-award-batches", {
+      ...base,
+      lines: [{ personId: MEMBER, amount: "100", legalEntityRef: "   " }],
+    });
+    expect(blank.status).toBe(400);
+  });
+
+  it("rejects blank entity at the Memory adapter boundary", async () => {
+    await expect(
+      platformStore.createIncentiveAwardBatch({
+        tenantId: TENANT,
+        batchNo: "AWARD-LINE-ENTITY-BLANK",
+        awardType: "MONTHLY_STAR",
+        period: "2026-11",
+        currency: "CNY",
+        createdBy: ADMIN,
+        lines: [{
+          personId: MEMBER,
+          amount: "100",
+          legalEntityRef: "   ",
+        }],
+      }),
+    ).rejects.toThrow(/AWARD_LINE_LEGAL_ENTITY_REQUIRED/);
+  });
+
   it("rejects payment-time entity spoofing and derives the booked entity from the source line", async () => {
     const batch = await createBatch("PAY-ENTITY-SOURCE", [
       { personId: MEMBER, amount: "100" },
