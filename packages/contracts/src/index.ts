@@ -2830,7 +2830,7 @@ export const incentiveAwardPaymentSchema = z.object({
     .regex(/^[A-Za-z]{3}$/, "expected an ISO 4217 code"),
   paidAt: z.string().datetime({ offset: true }).optional(),
   failureCode: z.string().min(1).max(100).optional(),
-  legalEntityId: z.string().min(1).max(64).optional(),
+  legalEntityId: z.string().trim().min(1).max(64).optional(),
   accountingPeriod: z
     .string()
     .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "expected YYYY-MM")
