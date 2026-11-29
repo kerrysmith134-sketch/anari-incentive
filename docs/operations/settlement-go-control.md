@@ -104,10 +104,10 @@ Draft preparation and internal calculation remain available without GO. An opera
 
 The runtime now resolves the entity dimension where the source record actually carries it:
 
-- Incentive award payment receipts require a non-empty `legalEntityId` on every payment and every ID must be in the approved GO scope. Both Memory and PostgreSQL adapters now reject missing/blank values even when called directly; they no longer synthesize `DEFAULT`. This is a presence/scope check, not yet proof that the submitted entity belongs to the award obligation.
+- Incentive award payment adapters reject missing/blank `legalEntityId` values even when called directly; they no longer synthesize `DEFAULT`. However, the HTTP D-07 gate does not trust the payment request's `legalEntityId` as source ownership. Because award lines do not yet persist an authoritative `legal_entity_ref`, payment, export and acknowledgement are denied even when a caller submits an entity that appears in the GO allowlist.
 - Payroll exports, bank/tax files, payroll payment and reversal resolve each payroll line's employment contract and require every contract's `legalEntity` to be present and approved.
 - Equity exercise settlement resolves the source `EquityGrant.legalEntityRef` inside the execution lock; newly created grants require an explicit nonblank entity reference at both the API contract and Memory/PostgreSQL adapter boundaries, while historical grants with a NULL entity remain NO-GO. The adapter maps the persisted `legal_entity_ref` column back into the domain record. No entity is inferred from tenant settings.
-- All guarded payout paths resolve the actual source currency inside the execution lock. The `EQUITY_EXERCISE` payout scope is accepted by the domain type, request contract and OpenAPI schema; the maximum scope count is six.
+- All guarded payout paths resolve the actual source currency and a non-empty legal-entity list inside the execution lock. The public TenantPort contract now requires `legalEntityRefs: string[]`; both Memory and PostgreSQL adapters reject missing, empty, blank or unapproved entity lists. The `EQUITY_EXERCISE` payout scope is accepted by the domain type, request contract and OpenAPI schema; the maximum scope count is six.
 
 The following source objects still do not persist a sufficiently authoritative legal-entity reference at the payout object level:
 
@@ -156,7 +156,7 @@ The TenantPort contract is `withSettlementGoAuthorization`:
 
 1. PostgreSQL opens a tenant-context transaction on the dedicated settlement execution pool.
 2. It locks the active approved decision with `FOR SHARE`, then locks its pilot evaluation-cycle row with `FOR SHARE`.
-3. Only after both locks are held does it run `resolveScope` to read the current source object's currency and, where available, legal-entity references. Currency must be nonblank and present in the approved GO currency list; missing/unknown currency denies authorization.
+3. Only after both locks are held does it run the required `resolveScope` to read the current source object's currency and legal-entity references. Currency must be nonblank and present in the approved GO currency list. The legal-entity list must be present and non-empty; every value must be nonblank and included in the approved GO entity list. Missing source ownership, an empty list, a blank value or any unapproved entity denies authorization before the operation callback runs.
 4. It executes the complete business operation while those locks remain held, then commits and releases the lock connection.
 5. Revocation locks the decision row with `FOR UPDATE`; a new pilot acceptance snapshot locks the cycle row with `FOR UPDATE`. Both wait until an already-authorized operation finishes. A newer pilot snapshot cannot race the active execution.
 
