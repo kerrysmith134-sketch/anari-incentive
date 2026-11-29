@@ -945,6 +945,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       lines: Array<{
         personId: string;
         amount: string;
+        legalEntityRef: string;
         sourceRecordId?: string;
         sourceLineRef?: string;
         note?: string;
@@ -991,6 +992,10 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
           throw new ConflictError(`duplicate award line ${key}`);
         }
         seenLines.add(key);
+        const legalEntityRef = line.legalEntityRef?.trim();
+        if (!legalEntityRef || legalEntityRef.length > 128) {
+          throw new ConflictError("AWARD_LINE_LEGAL_ENTITY_REQUIRED");
+        }
         const amount = parseDecimal(line.amount);
         if (amount <= 0n) {
           throw new ConflictError("incentive award line amount must be positive");
@@ -1002,6 +1007,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
           personId: line.personId,
           amount: formatDecimal(amount),
           currency: input.currency.toUpperCase(),
+          legalEntityRef,
           sourceRecordId: line.sourceRecordId,
           sourceLineRef: line.sourceLineRef,
           note: line.note,
