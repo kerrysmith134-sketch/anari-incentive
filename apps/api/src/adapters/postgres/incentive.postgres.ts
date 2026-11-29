@@ -551,6 +551,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             randomUUID(),
             input.tenantId,
             input.personId,
+            input.legalEntityRef?.trim() || null,
             input.grantCode,
             input.grantType,
             input.totalUnits,
