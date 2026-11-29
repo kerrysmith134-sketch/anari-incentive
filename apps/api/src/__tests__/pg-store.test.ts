@@ -745,9 +745,12 @@ describePg("PgStore vertical slice", () => {
         independentRationale: "先独立判断：证据覆盖充分",
         evidenceOpened: 1,
         rationale: "Reviewed",
+        reviewStartedAt: "2026-10-10T09:10:00.000Z",
         // D-03：0 分为 ASSESSED 结论（本用例验证乘数下限）。
         dimensionStates: { QUALITY: "ASSESSED" },
       });
+      const persisted = await store.getEvaluationDecision(result.decision!.id);
+      expect(persisted.reviewStartedAt).toBe("2026-10-10T09:10:00.000Z");
       return result.decision!.id;
     }
     const ownerDecision = await decision(OWNER, 5);

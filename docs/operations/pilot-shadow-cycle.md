@@ -73,13 +73,13 @@ DATABASE_URL=postgres://... npm run pilot:report -- --cycle <cycleId> [--json]
 | 财务差异 | 本周期明确标注 `payload.cycleId` 的 POSTED 且 `qualityStatus=VALID` 的 `GROSS_PROFIT` 事实按 `orderId` 汇总，与每个订单最新的 FORMAL APPROVED/LOCKED 运行快照 `inputSnapshot.order.grossProfit` 逐单对账；任何 POSTED 的 STALE/CONFLICTED/UNVERIFIED/INVALID/MISSING 事实均阻断；订单集合必须完全一致。POSTED 且 VALID 的 `REVENUE`/`COST`/`REFUND` 仅作桥接披露；DRAFT 排除；1e6 微单位整数运算 | 每单差异 = 0 |
 | 证据覆盖 | 周期窗口内申报中「至少一个 evidenceRefs 可解析到 qualityStatus=VALID 的持久化证据节点，或有明确 claimId 关联的 VALID 证据节点」的比例；总体及样本 ≥3 的角色分层分别核验 | 总体及可测角色均 ≥ 70% |
 | 员工补证 | 仅使用 `evidenceRefs` 可解析，或通过证据载荷 `claimId` 明确关联且 `qualityStatus=VALID` 的证据；提交前已存在计 0 分钟，提交后补齐则按首份有效证据 `createdAt - submittedAt` 计时 | ≤ 30 min，必须有样本 |
-| 经理复核 | 优先 `reviewStartedAt` → 独立决定 `createdAt`；缺少前者时回退为决定前最近草案 `createdAt`；取中位数 | ≤ 2 h，必须有样本 |
+| 经理复核 | 周期内所有评价草稿都必须离开 `DRAFT/SUBMITTED`；`APPROVED/SUPERSEDED` 决定优先按同一复核人的服务端 JEV HUMAN judgment `createdAt` → 决定 `createdAt` 计时（历史缺少 JEV 时间戳时回退为匹配草稿 `createdAt`）；`REJECTED` 草稿按 `createdAt` → `updatedAt` 计时；草稿/决定无法配对或时间无效均 FAIL | 中位 ≤ 2 h；任何未完成或不可测记录均 FAIL |
 | 争议率 | 截至报告生成时，所有指向本周期申报的 `ATTRIBUTION` 类型 `AppealCase`，通过 `targetId → AttributionDecision.id → claimId` 关联并按申报去重；兼容历史 `APPEALED` 状态 | < 10%，必须有申报样本 |
 
 试点 CLI 只把 `payload.cycleId` 精确等于目标周期的财务事实送入指标计算；
 不会用“期间重叠”兜底纳入同月其它订单。缺少周期归属的事实不会参与本次报告。
 申报按 `createdAt` 落在周期窗口 `[startsAt, endsAt]` 内计数（申报本身不带
-cycleId）。争议率统计报告生成时已存在、且目标归属决定关联到本周期申报的 ATTRIBUTION AppealCase；申诉可以在周期结束后提交，仍然计入其所针对申报的争议率。申诉记录以 targetId 关联归属决定，再回连申报，不依赖 claim.status 自动变更。一个申报有多个申诉案件时，分子只计一次，并另行披露案件数量。总体五项中任一指标为 N/A，说明该业务环节尚未被本轮试点证明，不能据此判定 GO；角色分层的小样本 N/A 不同，此项仅披露，整体覆盖率及可测角色分层必须达标。
+cycleId）。争议率统计报告生成时已存在、且目标归属决定关联到本周期申报的 ATTRIBUTION AppealCase；申诉可以在周期结束后提交，仍然计入其所针对申报的争议率。申诉记录以 targetId 关联归属决定，再回连申报，不依赖 claim.status 自动变更。一个申报有多个申诉案件时，分子只计一次，并另行披露案件数量。经理复核统计会同时覆盖批准、被后续版本替代、拒绝及待处理的评价草稿；`DRAFT/SUBMITTED` 残留、已批准草稿缺少决定记录、决定无法匹配草稿或时间戳无效会直接 FAIL，避免只统计已完成样本而掩盖积压。总体五项中任一指标为 N/A，说明该业务环节尚未被本轮试点证明，不能据此判定 GO；角色分层的小样本 N/A 不同，此项仅披露，整体覆盖率及可测角色分层必须达标。
 
 试点财务门禁明确针对**毛利**：只有 `qualityStatus=VALID` 且 `recognitionStatus=POSTED` 的事实参与逐单汇总；任一 POSTED 的质量状态不是 VALID 都会阻断，不会因为它未被计入金额而被静默忽略。
 `GROSS_PROFIT` 与计算运行逐订单核对。完整 `REVERSAL` 必须通过 `relatedFactId/reversalOf` 指向本周期原事实并严格取反；`instrumentType=CREDIT_NOTE` 的贷项更正以负数表达，可部分冲减原事实，按负向金额纳入原事实对应订单的净额，允许多笔但累计不得超过原事实金额；DRAFT 贷项只披露为排除项，不影响 POSTED 净额。两类调整均要求原事实与调整事实为 POSTED/VALID、订单和币种一致；缺失/冲突关联、嵌套调整、原事实同时存在完整冲销与贷项更正、贷项为正数或超额冲减均 FAIL。非毛利贷项和冲销仅作桥接披露，不参与毛利求和。`REVENUE`
