@@ -233,6 +233,61 @@ describePg("PgStore vertical slice", () => {
     expect(enabled.settings?.settlementGoRequestId).toBe(request.id);
     expect(enabled.settings?.settlementGoExpiresAt).toBe(payload.validUntil);
 
+    // A financial status write succeeds with the live GO grant and holds a
+    // tenant-row SHARE lock until its transaction commits.
+    const awardBatch = await withTenantContext(tenant.id, (client) =>
+      client.query(
+        `INSERT INTO incentive_award_batches
+          (tenant_id, batch_no, award_type, period, currency, created_by)
+         VALUES ($1,$2,'MONTHLY_STAR','2026-11','CNY',$3)
+         RETURNING id`,
+        [tenant.id, `GO-GATE-${randomUUID().slice(0, 8)}`, requester.id],
+      ),
+    );
+    const awardBatchId = awardBatch.rows[0]!.id as string;
+    const gateClient = await platformPool.connect();
+    let gateTransactionOpen = false;
+    try {
+      await gateClient.query("BEGIN");
+      gateTransactionOpen = true;
+      await gateClient.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+      await gateClient.query(
+        "UPDATE incentive_award_batches SET status='EXPORTED' WHERE tenant_id=$1 AND id=$2",
+        [tenant.id, awardBatchId],
+      );
+
+      // Revoke runs on a second connection. It must wait for the financial
+      // transaction's tenant-row lock, making this write linearize before revoke.
+      let revokeFinished = false;
+      const revokePromise = platform.revokeSettlementGoRequest({
+        tenantId: tenant.id,
+        requestId: request.id,
+        revokedByActorId: legal.id,
+        reason: "PostgreSQL TOCTOU gate regression: revoke after financial write starts.",
+      }).then((value) => {
+        revokeFinished = true;
+        return value;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 75));
+      expect(revokeFinished).toBe(false);
+      await gateClient.query("COMMIT");
+      gateTransactionOpen = false;
+      const revoked = await revokePromise;
+      expect(revoked.status).toBe("REVOKED");
+    } finally {
+      if (gateTransactionOpen) await gateClient.query("ROLLBACK");
+      gateClient.release();
+    }
+    expect((await platform.getTenant(tenant.id)).settings?.settlementGo).toBe(false);
+    await expect(
+      withTenantContext(tenant.id, (client) =>
+        client.query(
+          "UPDATE incentive_award_batches SET status='ACKNOWLEDGED' WHERE tenant_id=$1 AND id=$2",
+          [tenant.id, awardBatchId],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "55000" });
+
     await expect(
       withTenantContext(tenant.id, (client) =>
         client.query(
