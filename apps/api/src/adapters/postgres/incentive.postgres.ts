@@ -256,15 +256,20 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       poolAmount: string;
       capAmount: string;
       currency: string;
+      legalEntityRef: string;
       budgetPoolId?: string;
       rationale: string;
       requestedBy: string;
     }): Promise<StrategicPoolCase> {
+      const legalEntityRef = input.legalEntityRef?.trim();
+      if (!legalEntityRef || legalEntityRef.length > 128) {
+        throw new ConflictError("STRATEGIC_POOL_LEGAL_ENTITY_REQUIRED");
+      }
       const { rows } = await this.tenantQuery(input.tenantId,
         `INSERT INTO strategic_pool_cases
            (tenant_id, cycle_id, pool_amount, cap_amount, currency,
-            budget_pool_id, rationale, requested_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+            legal_entity_ref, budget_pool_id, rationale, requested_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
          RETURNING *`,
         [
           input.tenantId,
@@ -272,6 +277,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           input.poolAmount,
           input.capAmount,
           input.currency,
+          legalEntityRef,
           input.budgetPoolId ?? null,
           input.rationale,
           input.requestedBy,
