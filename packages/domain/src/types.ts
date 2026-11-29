@@ -1865,6 +1865,8 @@ export interface EquityGrant {
   id: UUID;
   tenantId: UUID;
   personId: UUID;
+  /** Authoritative legal entity for exercise settlement; absent on legacy grants. */
+  legalEntityRef?: string;
   grantCode: string;
   grantType: EquityGrantType;
   totalUnits: DecimalString;
