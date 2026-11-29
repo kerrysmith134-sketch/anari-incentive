@@ -531,6 +531,12 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
             [input.tenantId, input.requestId],
           );
         } else {
+          // Match the memory adapter: every approval increments the request
+          // version, and the final activation is a second state transition.
+          await client.query(
+            "UPDATE settlement_go_requests SET version=version+1 WHERE tenant_id=$1 AND id=$2",
+            [input.tenantId, input.requestId],
+          );
           const { rows: approved } = await client.query(
             `SELECT approver_role FROM settlement_go_approvals
               WHERE tenant_id=$1 AND request_id=$2 AND decision='APPROVE'`,
