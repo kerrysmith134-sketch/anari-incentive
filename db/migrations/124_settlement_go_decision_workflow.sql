@@ -120,6 +120,12 @@ CREATE FUNCTION protect_settlement_go_request_payload()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  tenant_settings jsonb;
+  approval_count integer;
+  role_count integer;
+  approver_count integer;
+  invalid_approval_count integer;
 BEGIN
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
      OR NEW.id IS DISTINCT FROM OLD.id
@@ -132,16 +138,101 @@ BEGIN
     RAISE EXCEPTION 'settlement GO request evidence is immutable'
       USING ERRCODE = '55000';
   END IF;
+  IF NEW.version <> OLD.version + 1 OR NEW.status = OLD.status THEN
+    RAISE EXCEPTION 'settlement GO state transition must increment version exactly once'
+      USING ERRCODE = '55000';
+  END IF;
   IF OLD.status IN ('REJECTED','REVOKED','EXPIRED') THEN
     RAISE EXCEPTION 'terminal settlement GO request cannot be changed'
       USING ERRCODE = '55000';
   END IF;
-  IF OLD.status = 'ACTIVE' AND NEW.status NOT IN ('REVOKED','EXPIRED') THEN
-    RAISE EXCEPTION 'active settlement GO request can only be revoked'
-      USING ERRCODE = '55000';
-  END IF;
-  IF OLD.status = 'PENDING' AND NEW.status NOT IN ('PENDING','ACTIVE','REJECTED','EXPIRED') THEN
-    RAISE EXCEPTION 'invalid settlement GO request transition'
+
+  IF OLD.status = 'PENDING' AND NEW.status = 'ACTIVE' THEN
+    SELECT COUNT(*),
+           COUNT(DISTINCT approver_role),
+           COUNT(DISTINCT approver_person_id),
+           COUNT(*) FILTER (
+             WHERE decision <> 'APPROVE' OR payload_hash <> NEW.payload_hash
+           )
+      INTO approval_count, role_count, approver_count, invalid_approval_count
+      FROM settlement_go_approvals
+     WHERE tenant_id = NEW.tenant_id AND request_id = NEW.id;
+    IF approval_count <> 3
+       OR role_count <> 3
+       OR approver_count <> 3
+       OR invalid_approval_count <> 0 THEN
+      RAISE EXCEPTION 'SETTLEMENT_GO_THREE_DISTINCT_APPROVALS_REQUIRED'
+        USING ERRCODE = '55000';
+    END IF;
+    SELECT settings INTO tenant_settings
+      FROM tenants WHERE id = NEW.tenant_id;
+    IF tenant_settings->>'settlementGo' IS DISTINCT FROM 'true'
+       OR tenant_settings->>'settlementGoRequestId' IS DISTINCT FROM NEW.id::text
+       OR tenant_settings->>'settlementGoExpiresAt' IS DISTINCT FROM NEW.payload->>'validUntil'
+       OR NEW.payload->>'validUntil' IS NULL
+       OR (NEW.payload->>'validUntil')::timestamptz <= now()
+       OR NEW.activated_at IS NULL
+       OR NOT EXISTS (
+         SELECT 1 FROM settlement_go_events
+          WHERE tenant_id=NEW.tenant_id AND request_id=NEW.id
+            AND event_type='ACTIVATED'
+       ) THEN
+      RAISE EXCEPTION 'SETTLEMENT_GO_ACTIVATION_EVIDENCE_REQUIRED'
+        USING ERRCODE = '55000';
+    END IF;
+  ELSIF OLD.status = 'PENDING' AND NEW.status = 'REJECTED' THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM settlement_go_approvals
+       WHERE tenant_id=NEW.tenant_id AND request_id=NEW.id
+         AND decision='REJECT' AND payload_hash=NEW.payload_hash
+    ) OR NOT EXISTS (
+      SELECT 1 FROM settlement_go_events
+       WHERE tenant_id=NEW.tenant_id AND request_id=NEW.id
+         AND event_type='REJECTED'
+    ) THEN
+      RAISE EXCEPTION 'SETTLEMENT_GO_REJECTION_EVIDENCE_REQUIRED'
+        USING ERRCODE = '55000';
+    END IF;
+  ELSIF OLD.status = 'PENDING' AND NEW.status = 'EXPIRED' THEN
+    IF NEW.request_expires_at > now() OR NOT EXISTS (
+      SELECT 1 FROM settlement_go_events
+       WHERE tenant_id=NEW.tenant_id AND request_id=NEW.id
+         AND event_type='EXPIRED'
+    ) THEN
+      RAISE EXCEPTION 'SETTLEMENT_GO_EXPIRY_EVIDENCE_REQUIRED'
+        USING ERRCODE = '55000';
+    END IF;
+  ELSIF OLD.status = 'ACTIVE' AND NEW.status = 'REVOKED' THEN
+    SELECT settings INTO tenant_settings
+      FROM tenants WHERE id = NEW.tenant_id;
+    IF tenant_settings->>'settlementGo' IS DISTINCT FROM 'false'
+       OR NEW.revoked_at IS NULL
+       OR NEW.revoked_by_actor_id IS NULL
+       OR length(btrim(COALESCE(NEW.revocation_reason,''))) < 10
+       OR NOT EXISTS (
+         SELECT 1 FROM settlement_go_events
+          WHERE tenant_id=NEW.tenant_id AND request_id=NEW.id
+            AND event_type='REVOKED'
+       ) THEN
+      RAISE EXCEPTION 'SETTLEMENT_GO_REVOCATION_EVIDENCE_REQUIRED'
+        USING ERRCODE = '55000';
+    END IF;
+  ELSIF OLD.status = 'ACTIVE' AND NEW.status = 'EXPIRED' THEN
+    SELECT settings INTO tenant_settings
+      FROM tenants WHERE id = NEW.tenant_id;
+    IF NEW.payload->>'validUntil' IS NULL
+       OR (NEW.payload->>'validUntil')::timestamptz > now()
+       OR tenant_settings->>'settlementGo' IS DISTINCT FROM 'false'
+       OR NOT EXISTS (
+         SELECT 1 FROM settlement_go_events
+          WHERE tenant_id=NEW.tenant_id AND request_id=NEW.id
+            AND event_type='EXPIRED'
+       ) THEN
+      RAISE EXCEPTION 'SETTLEMENT_GO_EXPIRY_EVIDENCE_REQUIRED'
+        USING ERRCODE = '55000';
+    END IF;
+  ELSE
+    RAISE EXCEPTION 'invalid settlement GO request transition: % -> %', OLD.status, NEW.status
       USING ERRCODE = '55000';
   END IF;
   RETURN NEW;
@@ -151,3 +242,55 @@ $$;
 CREATE TRIGGER settlement_go_request_payload_immutable
   BEFORE UPDATE ON settlement_go_requests
   FOR EACH ROW EXECUTE FUNCTION protect_settlement_go_request_payload();
+
+CREATE FUNCTION validate_settlement_go_approval()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  request_row settlement_go_requests%ROWTYPE;
+  required_role text;
+BEGIN
+  SELECT * INTO request_row
+    FROM settlement_go_requests
+   WHERE tenant_id=NEW.tenant_id AND id=NEW.request_id
+   FOR UPDATE;
+  IF NOT FOUND OR request_row.status <> 'PENDING'
+     OR request_row.request_expires_at <= now() THEN
+    RAISE EXCEPTION 'SETTLEMENT_GO_REQUEST_NOT_PENDING'
+      USING ERRCODE = '55000';
+  END IF;
+  IF NEW.approver_person_id = request_row.requested_by THEN
+    RAISE EXCEPTION 'SETTLEMENT_GO_REQUESTER_CANNOT_APPROVE'
+      USING ERRCODE = '55000';
+  END IF;
+  IF NEW.payload_hash <> request_row.payload_hash THEN
+    RAISE EXCEPTION 'SETTLEMENT_GO_PAYLOAD_HASH_MISMATCH'
+      USING ERRCODE = '55000';
+  END IF;
+  required_role := CASE NEW.approver_role
+    WHEN 'FINANCE' THEN 'finance'
+    WHEN 'MANAGEMENT' THEN 'manager'
+    WHEN 'LEGAL' THEN 'legal'
+  END;
+  IF NOT (NEW.actor_roles ? required_role) THEN
+    RAISE EXCEPTION 'SETTLEMENT_GO_APPROVER_ROLE_REQUIRED'
+      USING ERRCODE = '55000';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM people
+     WHERE tenant_id=NEW.tenant_id
+       AND id=NEW.approver_person_id
+       AND employment_status='ACTIVE'
+  ) THEN
+    RAISE EXCEPTION 'SETTLEMENT_GO_APPROVER_NOT_ACTIVE'
+      USING ERRCODE = '55000';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER settlement_go_approval_validated
+  BEFORE INSERT ON settlement_go_approvals
+  FOR EACH ROW EXECUTE FUNCTION validate_settlement_go_approval();
+

@@ -278,17 +278,18 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
                  VALUES ($1,$2,$3,'EXPIRED','system','settlement GO validity window expired',$4::jsonb)`,
                 [randomUUID(), input.tenantId, grantRequestId, { validUntil: expiredGrant[0].payload?.validUntil }],
               );
-              await client.query(
-                "UPDATE settlement_go_requests SET status='EXPIRED', version=version+1 WHERE tenant_id=$1 AND id=$2",
-                [input.tenantId, grantRequestId],
-              );
-            }
             await client.query(
               `UPDATE tenants SET settings = COALESCE(settings, '{}'::jsonb) ||
                  jsonb_build_object('settlementGo', false, 'settlementGoExpiredAt', now()::text)
                WHERE id=$1`,
               [input.tenantId],
             );
+            if (expiredGrant[0]) {
+              await client.query(
+                "UPDATE settlement_go_requests SET status='EXPIRED', version=version+1 WHERE tenant_id=$1 AND id=$2",
+                [input.tenantId, grantRequestId],
+              );
+            }
           } else {
             throw new ConflictError("SETTLEMENT_GO_ALREADY_ACTIVE_OR_INVALID_EXPIRY");
           }
