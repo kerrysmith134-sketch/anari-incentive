@@ -758,7 +758,7 @@ export async function runShadowE2E(
       );
 
       return {
-        fixtures.hashes: state.fixtures.hashes,
+        fixtureHashes: state.fixtures.hashes,
         employeeCodes: (people.employees as JsonObject[]).map((e) => e.employeeCode),
         legalEntities: (people.legalEntities as JsonObject[]).map((e) => e.id),
         currencies: [...new Set((people.employees as JsonObject[]).map((e) => e.payoutCurrency))],
@@ -3671,7 +3671,7 @@ export async function runShadowE2E(
       checks,
       evidence: {
         ...(state.final ?? {}),
-        fixtures.hashes: fixtures.hashes,
+        fixtureHashes: fixtures.hashes,
         expectedCounts: expected.expectedCounts,
         failedStepIds: failedSteps.map((entry) => entry.id),
         failedCheckIds: failedChecks.map((check) => check.id),
@@ -3691,7 +3691,7 @@ export async function runShadowE2E(
         ...(loaded
           ? {
               expectedCounts: loaded.expected.expectedCounts,
-              fixtures.hashes: loaded.hashes,
+              fixtureHashes: loaded.hashes,
             }
           : {}),
       },
