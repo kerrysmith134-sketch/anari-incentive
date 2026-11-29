@@ -17762,7 +17762,7 @@ components:
                 format: uuid
               amount:
                 type: string
-                pattern: "^\\\\d{1,14}(\\\\.\\\\d{1,6})?$"
+                pattern: "^\\d{1,14}(\\.\\d{1,6})?$"
               legalEntityRef:
                 type: string
                 minLength: 1
