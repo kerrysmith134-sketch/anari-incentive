@@ -709,7 +709,7 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
     );
     expect(noContext.rows[0]?.n).toBe(0);
 
-    // Shadow tenant context sees exactly the three fixture persons.
+    // Three fixture employees plus the separately created GO request initiator.
     const shadowClient = await rlsPool.connect();
     try {
       await shadowClient.query("BEGIN");
@@ -719,7 +719,7 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
       const shadowPeople = await shadowClient.query<{ n: number }>(
         "SELECT count(*)::int AS n FROM people",
       );
-      expect(shadowPeople.rows[0]?.n).toBe(3);
+      expect(shadowPeople.rows[0]?.n).toBe(4);
       const crossPeers = await shadowClient.query<{ n: number }>(
         "SELECT count(*)::int AS n FROM people WHERE tenant_id = $1",
         [otherTenant.id],

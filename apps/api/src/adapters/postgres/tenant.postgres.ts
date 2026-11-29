@@ -608,11 +608,11 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
                 jsonb_build_object(
                   'settlementGo', false,
                   'settlementGoRevokedAt', now()::text,
-                  'settlementGoRevocationReason', $3::text
+                  'settlementGoRevocationReason', $2::text
                 ),
                 updated_at=now()
             WHERE id=$1`,
-          [input.tenantId, input.requestId, input.reason],
+          [input.tenantId, input.reason],
         );
         await client.query(
           `INSERT INTO settlement_go_events
