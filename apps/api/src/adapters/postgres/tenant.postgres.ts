@@ -758,6 +758,141 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
       });
     }
 
+    /**
+     * Execute a payout while holding a shared lock on its D-07 authorization
+     * row and pilot cycle. revokeSettlementGo() takes FOR UPDATE on the same
+     * decision row; recordPilotAcceptanceRun() takes FOR UPDATE on the cycle.
+     * Therefore an action and a revocation/new pilot snapshot are serialized:
+     * either the action completes first, or it observes NO-GO.
+     */
+    async withSettlementGoAuthorization<T>(
+      input: {
+        tenantId: string;
+        payoutScope: SettlementPayoutScope;
+        currency?: string;
+        legalEntityRefs?: string[];
+      },
+      operation: () => Promise<T>,
+    ): Promise<{ authorized: false } | { authorized: true; value: T }> {
+      return this.transactionFor(input.tenantId, async (client) => {
+        const { rows } = await client.query(
+          `SELECT * FROM settlement_go_decisions
+            WHERE tenant_id=$1 AND status='APPROVED'
+              AND effective_from <= now() AND expires_at > now()
+            ORDER BY legal_approved_at DESC, id DESC
+            FOR SHARE`,
+          [input.tenantId],
+        );
+        for (const row of rows) {
+          const decision = mapSettlementGoDecision(row);
+          // Hold the cycle row too: a newer pilot report invalidates GO and
+          // recordPilotAcceptanceRun takes FOR UPDATE before appending it.
+          const { rows: cycleRows } = await client.query(
+            `SELECT id FROM evaluation_cycles
+              WHERE tenant_id=$1 AND id=$2 FOR SHARE`,
+            [input.tenantId, decision.cycleId],
+          );
+          if (!cycleRows[0]) continue;
+
+          const { rows: runRows } = await client.query(
+            `SELECT * FROM pilot_acceptance_runs
+              WHERE tenant_id=$1 AND id=$2 AND cycle_id=$3`,
+            [input.tenantId, decision.pilotAcceptanceRunId, decision.cycleId],
+          );
+          if (!runRows[0]) continue;
+          const run = mapPilotAcceptanceRun(runRows[0]);
+          if (
+            run.verdict !== "PASS" ||
+            run.report.pass !== true ||
+            run.cycleId !== decision.cycleId ||
+            run.reportHash !== decision.reportHash ||
+            run.sourceSnapshotHash !== decision.sourceSnapshotHash ||
+            run.evidenceManifestHash !== decision.evidenceManifestHash
+          ) continue;
+
+          const { rows: latestRows } = await client.query(
+            `SELECT * FROM pilot_acceptance_runs
+              WHERE tenant_id=$1 AND cycle_id=$2
+              ORDER BY created_at DESC, id DESC LIMIT 1`,
+            [input.tenantId, decision.cycleId],
+          );
+          if (!latestRows[0]) continue;
+          const latest = mapPilotAcceptanceRun(latestRows[0]);
+          if (
+            latest.id !== run.id ||
+            latest.reportHash !== decision.reportHash ||
+            latest.sourceSnapshotHash !== decision.sourceSnapshotHash ||
+            latest.evidenceManifestHash !== decision.evidenceManifestHash
+          ) continue;
+
+          const { rows: eventRows } = await client.query(
+            `SELECT * FROM settlement_go_events
+              WHERE tenant_id=$1 AND decision_id=$2 ORDER BY sequence`,
+            [input.tenantId, decision.id],
+          );
+          const events = eventRows.map(mapSettlementGoEvent);
+          const expectedTypes = ["REQUESTED", "FINANCE_APPROVED", "MANAGEMENT_APPROVED", "LEGAL_APPROVED"];
+          if (
+            !verifySettlementGoEventChain(events) ||
+            events.length !== expectedTypes.length ||
+            events.some((event, index) => event.eventType !== expectedTypes[index]) ||
+            events[0]!.actorPersonId !== decision.requestedBy ||
+            events[1]!.actorPersonId !== decision.financeApprovedBy ||
+            events[2]!.actorPersonId !== decision.managementApprovedBy ||
+            events[3]!.actorPersonId !== decision.legalApprovedBy ||
+            events[0]!.actorRole !== "TENANT_ADMIN" ||
+            events[1]!.actorRole !== "FINANCE" ||
+            events[2]!.actorRole !== "MANAGEMENT" ||
+            events[3]!.actorRole !== "LEGAL" ||
+            events[1]!.payload.stage !== "FINANCE" ||
+            events[1]!.payload.status !== "FINANCE_APPROVED" ||
+            events[2]!.payload.stage !== "MANAGEMENT" ||
+            events[2]!.payload.status !== "MANAGEMENT_APPROVED" ||
+            events[3]!.payload.stage !== "LEGAL" ||
+            events[3]!.payload.status !== "APPROVED" ||
+            new Set(events.map((event) => event.actorPersonId)).size !== 4 ||
+            decision.version !== 4
+          ) continue;
+
+          const requestPayload = events[0]!.payload;
+          if (
+            requestPayload.pilotAcceptanceRunId !== decision.pilotAcceptanceRunId ||
+            requestPayload.cycleId !== decision.cycleId ||
+            requestPayload.reportHash !== decision.reportHash ||
+            requestPayload.sourceSnapshotHash !== decision.sourceSnapshotHash ||
+            requestPayload.evidenceManifestHash !== decision.evidenceManifestHash ||
+            JSON.stringify(requestPayload.legalEntityRefs) !== JSON.stringify(decision.legalEntityRefs) ||
+            JSON.stringify(requestPayload.currencies) !== JSON.stringify(decision.currencies) ||
+            JSON.stringify(requestPayload.payoutScopes) !== JSON.stringify(decision.payoutScopes) ||
+            requestPayload.effectiveFrom !== decision.effectiveFrom ||
+            requestPayload.expiresAt !== decision.expiresAt
+          ) continue;
+
+          if (!decision.payoutScopes.includes(input.payoutScope)) {
+            return { authorized: false };
+          }
+          if (
+            input.currency &&
+            !decision.currencies.includes(input.currency.trim().toUpperCase())
+          ) return { authorized: false };
+          if (
+            input.legalEntityRefs &&
+            (
+              input.legalEntityRefs.length === 0 ||
+              input.legalEntityRefs.some(
+                (value) => !decision.legalEntityRefs.includes(value.trim()),
+              )
+            )
+          ) return { authorized: false };
+
+          // The row locks remain held until this callback's durable operation
+          // returns or throws. Revocation cannot overtake an in-flight payout.
+          return { authorized: true, value: await operation() };
+        }
+        return { authorized: false };
+      });
+    }
+
     async getActiveSettlementGo(tenantId: string): Promise<SettlementGoDecision | null> {
       return this.transactionFor(tenantId, async (client) => {
         const { rows } = await client.query(
