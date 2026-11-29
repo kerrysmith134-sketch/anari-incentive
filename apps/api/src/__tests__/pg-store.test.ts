@@ -5449,12 +5449,35 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       ),
     ).rejects.toThrow(/must be inserted as an unapproved REQUESTED decision/);
 
-    const revoked = await platformStore.revokeSettlementGo({
+    let executionEntered!: () => void;
+    let releaseExecution!: () => void;
+    const entered = new Promise<void>((resolve) => { executionEntered = resolve; });
+    const executionGate = new Promise<void>((resolve) => { releaseExecution = resolve; });
+    const execution = platformStore.withSettlementGoExecution(
+      DEMO_TENANT_ID,
+      async (decision) => {
+        expect(decision?.id).toBe(requested.id);
+        executionEntered();
+        await executionGate;
+        return "payment-committed";
+      },
+    );
+    await entered;
+    let revokeFinished = false;
+    const revocation = platformStore.revokeSettlementGo({
       tenantId: DEMO_TENANT_ID,
       decisionId: requested.id,
       revokedBy: revoker.id,
       reason: "PG integration test revocation",
+    }).then((decision) => {
+      revokeFinished = true;
+      return decision;
     });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(revokeFinished).toBe(false);
+    releaseExecution();
+    await expect(execution).resolves.toBe("payment-committed");
+    const revoked = await revocation;
     expect(revoked.status).toBe("REVOKED");
     expect(await platformStore.getActiveSettlementGo(DEMO_TENANT_ID)).toBeNull();
     expect(
