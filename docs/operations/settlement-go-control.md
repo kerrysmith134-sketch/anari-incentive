@@ -69,7 +69,7 @@ The request binds:
 - the exact persisted pilot acceptance run and its three hashes;
 - one or more legal entity references;
 - the ISO 4217 currency scope;
-- one or more payout scopes (`INCENTIVE_AWARD`, `SETTLEMENT_BATCH`, `PAYROLL`, `STRATEGIC_POOL`, `BOUNTY`);
+- one or more payout scopes (`INCENTIVE_AWARD`, `SETTLEMENT_BATCH`, `PAYROLL`, `STRATEGIC_POOL`, `BOUNTY`, `EQUITY_EXERCISE`);
 - an effective start and expiry.
 
 The ordered approval routes are:
@@ -96,6 +96,7 @@ Decision history and event history are available through:
 | `PAYROLL` | Payroll CSV, bank and tax exports; payroll payment and reversal |
 | `STRATEGIC_POOL` | Strategic pool settlement |
 | `BOUNTY` | Bounty acceptance when a payment reference records disbursement |
+| `EQUITY_EXERCISE` | Approved equity exercise settlement against the grant's explicit legal entity |
 
 Draft preparation and internal calculation remain available without GO. An operator can prepare a settlement draft but cannot turn it into a payout/export/acknowledgement without the appropriate active scope.
 
@@ -105,6 +106,7 @@ The runtime now resolves the entity dimension where the source record actually c
 
 - Incentive award payment receipts require a non-empty `legalEntityId` on every payment and every ID must be in the approved GO scope.
 - Payroll exports, bank/tax files, payroll payment and reversal resolve each payroll line's employment contract and require every contract's `legalEntity` to be present and approved.
+- Equity exercise settlement resolves the source `EquityGrant.legalEntityRef`; newly created grants require an explicit nonblank entity reference, while historical grants with a NULL entity remain NO-GO. No entity is inferred from tenant settings.
 - All guarded payout paths pass the actual batch/run/bounty/pool currency into the GO check.
 
 The following source objects still do not persist a sufficiently authoritative legal-entity reference at the payout object level:
@@ -127,9 +129,13 @@ The original `REQUESTED` event is the cryptographic commitment to the complete a
 
 Each approval event is also checked for its exact actor role, stage, resulting status and monotonic version (Finance v2, Management v3, Legal v4), in addition to event type order, distinct actor identities and the hash chain.
 
-Migration 124 adds a database trigger that rejects changes to these scope fields, request identity and request timestamps after insertion. The same trigger rejects deletes, pre-approved inserts, version skips, and state transitions outside the ordered approval/rejection/revocation state machine. The in-memory store mirrors the full event-payload verification so unit tests do not weaken the PostgreSQL contract.
+The D-07 schema changes are deliberately split into ordered migrations:
 
-The PostgreSQL upgrade smoke test checks that the migration 124 trigger and function exist and that the three D-07 audit tables remain FORCE RLS after upgrade. Direct mutation attempts for every scope field, invalid state rollback, row deletion and pre-approved insert are covered by PostgreSQL integration tests.
+- Migration 124 adds `equity_grants.legal_entity_ref` and extends the approved payout-scope constraint with `EQUITY_EXERCISE`. Historical grant rows remain NULL rather than receiving an inferred entity.
+- Migration 125 adds a database trigger that rejects changes to the pilot snapshot, legal entities, currencies, payout scopes, effective/expiry window, requester identity and request timestamps. Approval and revocation fields remain mutable for the workflow.
+- Migration 126 adds the decision state-machine trigger. It rejects deletes, pre-approved inserts, version skips and transitions outside the ordered approval/rejection/revocation state machine.
+
+Both Memory and PostgreSQL revalidate the complete REQUESTED event commitment and the semantic contract of every approval event. The PostgreSQL upgrade smoke test verifies the 124 legal-entity column/scope constraint, both 125/126 trigger-function pairs, and FORCE RLS on the D-07 audit tables. Direct mutation attempts for every authorization field, invalid state rollback, row deletion and pre-approved insert are covered by PostgreSQL integration tests.
 
 ## Storage and security
 
