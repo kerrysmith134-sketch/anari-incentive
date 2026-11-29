@@ -18,8 +18,10 @@ Each guarded route must satisfy all of the following:
 6. Its append-only event chain verifies from the initial `REQUESTED` event through the four ordered events `FINANCE_APPROVED → MANAGEMENT_APPROVED → LEGAL_APPROVED`.
 7. The requester's identity and the three approvers are distinct.
 8. The approved `payoutScopes` contains the operation being attempted.
+9. The actual operation currency is included in the approved currency scope.
+10. Where the business object carries a legal-entity key, every affected entity is included in the approved legal-entity scope; missing or blank entity keys fail closed.
 
-A missing decision, expired or revoked decision, stale pilot snapshot, incomplete approvals, hash-chain mismatch, or scope mismatch returns `403 SETTLEMENT_GO_REQUIRED`. Database and infrastructure errors propagate; they are never interpreted as authorization.
+A missing decision, expired or revoked decision, stale pilot snapshot, incomplete approvals, hash-chain mismatch, currency mismatch, missing entity key, or scope mismatch returns `403 SETTLEMENT_GO_REQUIRED`. Database and infrastructure errors propagate; they are never interpreted as authorization.
 
 ## Pilot acceptance evidence
 
@@ -83,6 +85,22 @@ Decision history and event history are available through:
 | `BOUNTY` | Bounty acceptance when a payment reference records disbursement |
 
 Draft preparation and internal calculation remain available without GO. An operator can prepare a settlement draft but cannot turn it into a payout/export/acknowledgement without the appropriate active scope.
+
+## Legal-entity binding and remaining schema gaps
+
+The runtime now resolves the entity dimension where the source record actually carries it:
+
+- Incentive award payment receipts require a non-empty `legalEntityId` on every payment and every ID must be in the approved GO scope.
+- Payroll exports, bank/tax files, payroll payment and reversal resolve each payroll line's employment contract and require every contract's `legalEntity` to be present and approved.
+- All guarded payout paths pass the actual batch/run/bounty/pool currency into the GO check.
+
+The following source objects still do not persist a sufficiently authoritative legal-entity reference at the payout object level:
+
+- Bounty disbursement records (`Bounty`).
+- Settlement batch lines/batches (`SettlementLine` / `SettlementBatch`).
+- Strategic pool settlement records (`StrategicPoolCase`).
+
+For these paths the current guard enforces payout category and currency, but cannot independently prove which legal entity owns the underlying obligation. They remain production NO-GO for multi-entity deployment until their schema and write paths bind a legal-entity reference to the source obligation and the guard passes that exact reference. Do not infer the legal entity from the tenant's list of allowed entities.
 
 ## Storage and security
 
