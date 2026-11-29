@@ -51,10 +51,12 @@ export function registerSettlementExportRoutes(deps: {
   return async (app: FastifyInstance) => {
   app.post("/api/v1/settlement-batches/:id/exports", async (request, reply) => {
     requireRoles(request, "finance");
-    // D-07：结算导出属正式结算动作，需租户 GO。
-    await requireSettlementGo(request, platformStore, "SETTLEMENT_BATCH");
+    // D-07：结算导出必须匹配该结算批次的批准币种范围。
     const body = parse(recordSettlementExportSchema, request.body);
     const batch = await storeFor(request).getSettlementBatch(idOf(request));
+    await requireSettlementGo(request, platformStore, "SETTLEMENT_BATCH", {
+      currency: batch.currency,
+    });
     if (
       !["EXPORTED", "ACKNOWLEDGED", "ADJUSTMENT_REQUIRED"].includes(
         batch.status,
