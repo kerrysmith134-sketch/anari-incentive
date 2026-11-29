@@ -7,6 +7,8 @@ export interface OutboxEvent {
   eventType: string;
   payload: Record<string, unknown>;
   occurredAt: string;
+  /** Monotonic attempt_count returned by PostgreSQL for this exact claim. */
+  claimAttempt?: number;
 }
 
 export type OutboxClaimContext = {
@@ -105,12 +107,18 @@ export class OutboxPoller {
           event.id,
         );
         tasks.push(...produced);
+        if (!Number.isSafeInteger(event.claimAttempt) || (event.claimAttempt ?? 0) < 1) {
+          throw new Error(`OUTBOX_CLAIM_FENCE_MISSING:${event.id}`);
+        }
         await this.source.markPublished(
-          { id: event.id, tenantId: event.tenantId },
+          event,
           claim,
         );
       }
       return tasks;
+    }
+    if (this.source.claimBatchAtomic) {
+      throw new Error("OUTBOX_CLAIM_CONTEXT_REQUIRED");
     }
     const events = await this.source.claimBatch(this.batchSize);
     for (const event of events) {
