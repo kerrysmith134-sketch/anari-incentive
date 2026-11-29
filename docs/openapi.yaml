@@ -17809,7 +17809,7 @@ components:
             format: uuid
     CreateStrategicPoolCase:
       type: object
-      required: [cycleId, poolAmount, capAmount, currency, requestedBy, rationale]
+      required: [cycleId, poolAmount, capAmount, currency, legalEntityRef, requestedBy, rationale]
       properties:
         cycleId:
           type: string
@@ -17819,6 +17819,10 @@ components:
           type: string
         currency:
           type: string
+        legalEntityRef:
+          type: string
+          minLength: 1
+          maxLength: 128
         budgetPoolId:
           type: string
         requestedBy:
