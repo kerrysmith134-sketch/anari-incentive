@@ -90,13 +90,13 @@ export async function withSettlementGoExecution<T>(
   platformStore: Pick<PlatformStore, "withSettlementGoAuthorization">,
   payoutScope: SettlementPayoutScope,
   operation: () => Promise<T>,
-  scope?:
+  scope:
     | {
-        currency?: string;
+        currency: string;
         legalEntityRefs?: string[];
       }
     | (() => Promise<{
-        currency?: string;
+        currency: string;
         legalEntityRefs?: string[];
       }>),
 ): Promise<T> {
