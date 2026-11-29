@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 /*
  * API surface for the 2026 institutional policy set (016/017/018/011/008/003 +
  * task-based AI-native organisation). Each endpoint is exercised through the
@@ -93,7 +94,7 @@ const monthlyMetrics = [
   },
 ];
 
-beforeEach(() => {
+beforeEach(async () => {
   platformStore = new MemoryPlatformStore({
     demoTenant: {
       id: "tenant-demo",
@@ -106,6 +107,7 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
   app = buildApp(new Store(), undefined, undefined, platformStore);
 });
 
