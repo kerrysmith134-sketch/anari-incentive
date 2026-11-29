@@ -193,9 +193,9 @@ export class PgOutboxSource implements OutboxSource {
     if (!claim) {
       throw new Error("OUTBOX_PUBLISH_SCOPE_REQUIRED");
     }
-    const allowed =
-      ("tenantId" in claim && claim.tenantId === event.tenantId) ||
-      ("tenantIds" in claim && claim.tenantIds.includes(event.tenantId));
+    const allowed = "tenantId" in claim
+      ? claim.tenantId === event.tenantId
+      : (claim.tenantIds ?? []).includes(event.tenantId);
     if (!allowed) {
       throw new Error(
         `OUTBOX_PUBLISH_TENANT_SCOPE_MISMATCH:${event.id}:${event.tenantId}`,
