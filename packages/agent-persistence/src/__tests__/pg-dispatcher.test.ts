@@ -4,7 +4,7 @@ import { MultiTenantAgentDispatcher } from "../pg-dispatcher.js";
 
 describe("MultiTenantAgentDispatcher signed tenant scope", () => {
   it("intersects the verified tenant allowlist with existing tenant IDs", async () => {
-    const query = vi.fn(async () => ({
+    const query = vi.fn(async (_sql: string, _values?: unknown[]) => ({
       rows: [
         { id: "tenant-a" },
         { id: "tenant-b" },
@@ -36,7 +36,9 @@ describe("MultiTenantAgentDispatcher signed tenant scope", () => {
   });
 
   it("does not query or enumerate tenants for an empty signed scope", async () => {
-    const query = vi.fn();
+    const query = vi.fn(async (_sql: string, _values?: unknown[]) => ({
+      rows: [],
+    }));
     const dispatcher = new MultiTenantAgentDispatcher({
       pool: { query } as unknown as Pool,
       tenantIdsProvider: async () => [],
