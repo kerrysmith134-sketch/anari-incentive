@@ -819,10 +819,20 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
             decision.version !== 4
           ) continue;
           const requestPayload = events[0]!.payload;
+          // The REQUESTED event hash commits to the authorization scope, not
+          // merely to the pilot hashes. Re-read every operative field before
+          // granting access so a modified scope can never inherit old approvals.
           if (
+            requestPayload.pilotAcceptanceRunId !== decision.pilotAcceptanceRunId ||
+            requestPayload.cycleId !== decision.cycleId ||
             requestPayload.reportHash !== decision.reportHash ||
             requestPayload.sourceSnapshotHash !== decision.sourceSnapshotHash ||
-            requestPayload.evidenceManifestHash !== decision.evidenceManifestHash
+            requestPayload.evidenceManifestHash !== decision.evidenceManifestHash ||
+            JSON.stringify(requestPayload.legalEntityRefs) !== JSON.stringify(decision.legalEntityRefs) ||
+            JSON.stringify(requestPayload.currencies) !== JSON.stringify(decision.currencies) ||
+            JSON.stringify(requestPayload.payoutScopes) !== JSON.stringify(decision.payoutScopes) ||
+            requestPayload.effectiveFrom !== decision.effectiveFrom ||
+            requestPayload.expiresAt !== decision.expiresAt
           ) continue;
           return decision;
         }
