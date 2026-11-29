@@ -206,7 +206,13 @@ export function registerPayrollRunRoutes(deps: {
       ),
     );
     assertPayrollExportable(run);
-    const csv = payrollCsv(run);
+    const csv = await withSettlementGoExecution(
+      request,
+      platformStore,
+      "PAYROLL",
+      async () => payrollCsv(run),
+      await payrollGoScope(rawRun),
+    );
     await assertExportDlp(
       request,
       csv,
@@ -277,9 +283,16 @@ export function registerPayrollRunRoutes(deps: {
         `PAYROLL_BANK_FILE_CURRENCY_UNSUPPORTED: ${format} template is only defined for CNY runs, got ${run.currency}`,
       );
     }
-    const csv = payrollBankFileCsv(
-      run,
-      format as "GENERIC" | "ICBC" | "CMB",
+    const csv = await withSettlementGoExecution(
+      request,
+      platformStore,
+      "PAYROLL",
+      async () =>
+        payrollBankFileCsv(
+          run,
+          format as "GENERIC" | "ICBC" | "CMB",
+        ),
+      await payrollGoScope(rawRun),
     );
     await assertExportDlp(
       request,
@@ -332,7 +345,13 @@ export function registerPayrollRunRoutes(deps: {
       idOf(request),
     );
     assertPayrollExportable(run);
-    const csv = payrollTaxFilingCsv(run);
+    const csv = await withSettlementGoExecution(
+      request,
+      platformStore,
+      "PAYROLL",
+      async () => payrollTaxFilingCsv(run),
+      await payrollGoScope(rawRun),
+    );
     await assertExportDlp(
       request,
       csv,
