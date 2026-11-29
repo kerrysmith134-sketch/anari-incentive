@@ -92,7 +92,7 @@ export async function withSettlementGoExecution<T>(
   operation: () => Promise<T>,
   resolveScope: () => Promise<{
     currency: string;
-    legalEntityRefs?: string[];
+    legalEntityRefs: string[];
   }>,
 ): Promise<T> {
   const authorization = await platformStore.withSettlementGoAuthorization(
