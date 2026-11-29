@@ -162,7 +162,7 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/export", async (request, reply) => {
     requireRoles(request, "manager", "finance");
-    await requireSettlementGo(request, platformStore);
+    await requireSettlementGo(request, platformStore, "PAYROLL");
     assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;
@@ -216,7 +216,7 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/bank-file", async (request, reply) => {
     requireRoles(request, "finance");
-    await requireSettlementGo(request, platformStore);
+    await requireSettlementGo(request, platformStore, "PAYROLL");
     assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;
@@ -289,7 +289,7 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/tax-filing", async (request, reply) => {
     requireRoles(request, "finance");
-    await requireSettlementGo(request, platformStore);
+    await requireSettlementGo(request, platformStore, "PAYROLL");
     assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;
@@ -598,7 +598,7 @@ export function registerPayrollRunRoutes(deps: {
   app.post("/api/v1/payroll-runs/:id/pay", async (request) => {
     requireRoles(request, "finance");
     // D-07：向员工实际支付属正式结算动作，需租户 GO。
-    await requireSettlementGo(request, platformStore);
+    await requireSettlementGo(request, platformStore, "PAYROLL");
     const run = await platformStore.payPayrollRun({
       tenantId: tenantOf(request),
       runId: idOf(request),
@@ -609,7 +609,7 @@ export function registerPayrollRunRoutes(deps: {
 
   app.post("/api/v1/payroll-runs/:id/reverse", async (request) => {
     requireRoles(request, "finance", "admin");
-    await requireSettlementGo(request, platformStore);
+    await requireSettlementGo(request, platformStore, "PAYROLL");
     const body = parse(reversePayrollRunSchema, request.body);
     const reversedBy = requireActorRequired(
       request,
