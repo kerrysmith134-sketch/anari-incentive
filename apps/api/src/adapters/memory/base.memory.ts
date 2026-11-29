@@ -96,6 +96,9 @@ import type {
   PlatformPerson,
   PlatformTenant,
   PlatformUser,
+  PilotAcceptanceRun,
+  SettlementGoDecision,
+  SettlementGoEvent,
   SubscriptionPlan,
   TenantInvoice,
   TenantInvoiceLineItem,
@@ -143,6 +146,9 @@ import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyRepor
 export class MemoryPlatformStoreBase {
     protected readonly commandLocks = new Map<string, Promise<void>>();
     protected readonly tenants = new Map<string, PlatformTenant>();
+    protected readonly pilotAcceptanceRuns = new Map<string, PilotAcceptanceRun>();
+    protected readonly settlementGoDecisions = new Map<string, SettlementGoDecision>();
+    protected readonly settlementGoEvents = new Map<string, SettlementGoEvent>();
     protected readonly users = new Map<string, PlatformUser>();
     protected readonly memberships = new Map<string, PlatformMembership>();
     protected readonly persons = new Map<string, PlatformPerson>();
