@@ -2,6 +2,14 @@
 -- The tenant GO flag is activated only in the same transaction that records
 -- the third distinct role approval. Approval and event rows are append-only.
 
+-- Preserve the explicit demo seed exception during upgrades. Real tenants
+-- must receive a decision record and bounded validity before the gate opens.
+UPDATE tenants
+   SET settings = COALESCE(settings, '{}'::jsonb) || '{"settlementGoDemo": true}'::jsonb
+ WHERE id = '00000000-0000-4000-8000-000000000001'
+   AND slug = 'anari-energy-demo'
+   AND settings->>'settlementGo' = 'true';
+
 CREATE TABLE settlement_go_requests (
   tenant_id uuid NOT NULL REFERENCES tenants(id),
   id uuid NOT NULL,
@@ -128,7 +136,7 @@ BEGIN
     RAISE EXCEPTION 'terminal settlement GO request cannot be changed'
       USING ERRCODE = '55000';
   END IF;
-  IF OLD.status = 'ACTIVE' AND NEW.status <> 'REVOKED' THEN
+  IF OLD.status = 'ACTIVE' AND NEW.status NOT IN ('REVOKED','EXPIRED') THEN
     RAISE EXCEPTION 'active settlement GO request can only be revoked'
       USING ERRCODE = '55000';
   END IF;

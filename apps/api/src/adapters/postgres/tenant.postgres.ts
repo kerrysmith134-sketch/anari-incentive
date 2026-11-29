@@ -263,12 +263,45 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
           return this.loadSettlementGoRequest(client, input.tenantId, existingRows[0].id);
         }
         const goExpiresAt = settings.settlementGoExpiresAt;
-        const goActive =
-          settings.settlementGo === true &&
-          (typeof goExpiresAt !== "string" ||
-            !Number.isFinite(Date.parse(goExpiresAt)) ||
-            Date.parse(goExpiresAt) > Date.now());
-        if (goActive) throw new ConflictError("SETTLEMENT_GO_ALREADY_ACTIVE");
+        const grantRequestId = settings.settlementGoRequestId;
+        const expiryMs = typeof goExpiresAt === "string" ? Date.parse(goExpiresAt) : Number.NaN;
+        if (settings.settlementGo === true) {
+          if (typeof grantRequestId === "string" && Number.isFinite(expiryMs) && expiryMs <= Date.now()) {
+            const { rows: expiredGrant } = await client.query(
+              "UPDATE settlement_go_requests SET status='EXPIRED', version=version+1 WHERE tenant_id=$1 AND id=$2 AND status='ACTIVE' RETURNING id, payload",
+              [input.tenantId, grantRequestId],
+            );
+            if (expiredGrant[0]) {
+              await client.query(
+                `INSERT INTO settlement_go_events
+                  (id, tenant_id, request_id, event_type, actor_id, reason, event_data)
+                 VALUES ($1,$2,$3,'EXPIRED','system','settlement GO validity window expired',$4::jsonb)`,
+                [randomUUID(), input.tenantId, grantRequestId, { validUntil: expiredGrant[0].payload?.validUntil }],
+              );
+            }
+            await client.query(
+              `UPDATE tenants SET settings = COALESCE(settings, '{}'::jsonb) ||
+                 jsonb_build_object('settlementGo', false, 'settlementGoExpiredAt', now()::text)
+               WHERE id=$1`,
+              [input.tenantId],
+            );
+          } else {
+            throw new ConflictError("SETTLEMENT_GO_ALREADY_ACTIVE_OR_INVALID_EXPIRY");
+          }
+        }
+        await client.query(
+          `UPDATE settlement_go_requests
+              SET status='EXPIRED', version=version+1
+            WHERE tenant_id=$1 AND status='PENDING' AND request_expires_at <= now()`,
+          [input.tenantId],
+        );
+        const { rows: activeRows } = await client.query(
+          "SELECT id FROM settlement_go_requests WHERE tenant_id=$1 AND status='ACTIVE' LIMIT 1",
+          [input.tenantId],
+        );
+        if (activeRows[0]) {
+          throw new ConflictError(`SETTLEMENT_GO_ACTIVE_REQUEST_REQUIRES_RECONCILIATION: ${activeRows[0].id}`);
+        }
         const { rows: pendingRows } = await client.query(
           "SELECT id FROM settlement_go_requests WHERE tenant_id=$1 AND status='PENDING' LIMIT 1",
           [input.tenantId],

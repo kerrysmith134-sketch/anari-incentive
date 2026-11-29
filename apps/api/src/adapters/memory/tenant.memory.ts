@@ -192,21 +192,62 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
           return this.getSettlementGoRequest(input.tenantId, existing.id);
         }
         const expiresAt = tenant.settings?.settlementGoExpiresAt;
-        const existingGoActive =
-          tenant.settings?.settlementGo === true &&
-          (typeof expiresAt !== "string" ||
-            !Number.isFinite(Date.parse(expiresAt)) ||
-            Date.parse(expiresAt) > Date.now());
-        if (existingGoActive) {
-          throw new ConflictError("SETTLEMENT_GO_ALREADY_ACTIVE");
+        const grantRequestId = tenant.settings?.settlementGoRequestId;
+        const hasActiveGo = tenant.settings?.settlementGo === true;
+        const expiryMs =
+          typeof expiresAt === "string" ? Date.parse(expiresAt) : Number.NaN;
+        if (hasActiveGo && typeof grantRequestId === "string" && Number.isFinite(expiryMs) && expiryMs <= Date.now()) {
+          const previous = this.settlementGoRequests.get(grantRequestId);
+          if (previous?.tenantId === input.tenantId && previous.status === "ACTIVE") {
+            previous.status = "EXPIRED";
+            previous.version += 1;
+            const expired: SettlementGoEvent = {
+              id: randomUUID(),
+              tenantId: input.tenantId,
+              requestId: previous.id,
+              eventType: "EXPIRED",
+              actorId: "system",
+              reason: "settlement GO validity window expired",
+              eventData: { validUntil: previous.payload.validUntil },
+              occurredAt: now(),
+            };
+            this.settlementGoEvents.set(expired.id, expired);
+          }
+          tenant.settings = { ...(tenant.settings ?? {}), settlementGo: false, settlementGoExpiredAt: now() };
+        } else if (hasActiveGo) {
+          throw new ConflictError("SETTLEMENT_GO_ALREADY_ACTIVE_OR_INVALID_EXPIRY");
+        }
+        for (const pending of [...this.settlementGoRequests.values()].filter(
+          (item) =>
+            item.tenantId === input.tenantId &&
+            item.status === "PENDING" &&
+            Date.parse(item.requestExpiresAt) <= Date.now(),
+        )) {
+          pending.status = "EXPIRED";
+          pending.version += 1;
+          const expired: SettlementGoEvent = {
+            id: randomUUID(),
+            tenantId: input.tenantId,
+            requestId: pending.id,
+            eventType: "EXPIRED",
+            actorId: "system",
+            reason: "approval window expired",
+            eventData: { requestExpiresAt: pending.requestExpiresAt },
+            occurredAt: now(),
+          };
+          this.settlementGoEvents.set(expired.id, expired);
+        }
+        const activeRequest = [...this.settlementGoRequests.values()].find(
+          (item) => item.tenantId === input.tenantId && item.status === "ACTIVE",
+        );
+        if (activeRequest) {
+          throw new ConflictError(`SETTLEMENT_GO_ACTIVE_REQUEST_REQUIRES_RECONCILIATION: ${activeRequest.id}`);
         }
         const pending = [...this.settlementGoRequests.values()].find(
           (item) => item.tenantId === input.tenantId && item.status === "PENDING",
         );
         if (pending) {
-          throw new ConflictError(
-            `SETTLEMENT_GO_REQUEST_PENDING: ${pending.id}`,
-          );
+          throw new ConflictError(`SETTLEMENT_GO_REQUEST_PENDING: ${pending.id}`);
         }
         const requester = this.persons.get(input.requestedBy);
         if (

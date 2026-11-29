@@ -51,9 +51,14 @@ export function registerSettlementGoRoutes(deps: {
       const body = parse(createSettlementGoRequestSchema, request.body);
       const nowMs = Date.now();
       const validUntilMs = Date.parse(body.validUntil);
+      const minValidityMs = 14 * 24 * 60 * 60 * 1000;
       const maxValidityMs = 90 * 24 * 60 * 60 * 1000;
-      if (!Number.isFinite(validUntilMs) || validUntilMs <= nowMs || validUntilMs > nowMs + maxValidityMs) {
-        throw new SettlementGoValidationError("validUntil must be within the next 90 days");
+      if (
+        !Number.isFinite(validUntilMs) ||
+        validUntilMs < nowMs + minValidityMs ||
+        validUntilMs > nowMs + maxValidityMs
+      ) {
+        throw new SettlementGoValidationError("validUntil must be between 14 and 90 days from now");
       }
       const validDate = (value: string): boolean => {
         const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -91,7 +96,7 @@ export function registerSettlementGoRoutes(deps: {
         payloadHash: sha256(payload),
         requestedBy: requesterPersonId,
         idempotencyKey: body.idempotencyKey,
-        requestExpiresAt: new Date(nowMs + 14 * 24 * 60 * 60 * 1000).toISOString(),
+        requestExpiresAt: new Date(nowMs + 7 * 24 * 60 * 60 * 1000).toISOString(),
       });
       countEvent("settlement_go_requested");
       return reply.status(201).send(data(created, request));
