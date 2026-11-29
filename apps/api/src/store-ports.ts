@@ -955,6 +955,7 @@ export interface IncentivePort {
     poolAmount: string;
     capAmount: string;
     currency: string;
+    legalEntityRef: string;
     budgetPoolId?: string;
     rationale: string;
     requestedBy: string;
