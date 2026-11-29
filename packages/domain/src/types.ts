@@ -1926,6 +1926,8 @@ export interface Bounty {
   description: string;
   rewardAmount: DecimalString;
   currency: string;
+  /** Authoritative entity that owns the bounty payout obligation. Legacy rows may be unbound. */
+  legalEntityRef?: string;
   status: BountyStatus;
   createdBy: UUID;
   dueAt?: string;
