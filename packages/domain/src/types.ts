@@ -2503,6 +2503,7 @@ export type SettlementGoStatus =
   | "FINANCE_APPROVED"
   | "MANAGEMENT_APPROVED"
   | "APPROVED"
+  | "REJECTED"
   | "REVOKED";
 
 export type SettlementGoApprovalStage = "FINANCE" | "MANAGEMENT" | "LEGAL";
@@ -2543,6 +2544,10 @@ export interface SettlementGoDecision {
   managementApprovedAt?: string;
   legalApprovedBy?: UUID;
   legalApprovedAt?: string;
+  rejectedBy?: UUID;
+  rejectedAt?: string;
+  rejectedStage?: SettlementGoApprovalStage;
+  rejectionReason?: string;
   revokedBy?: UUID;
   revokedAt?: string;
   revokeReason?: string;
@@ -2561,6 +2566,7 @@ export interface SettlementGoEvent {
     | "FINANCE_APPROVED"
     | "MANAGEMENT_APPROVED"
     | "LEGAL_APPROVED"
+    | "REJECTED"
     | "REVOKED";
   actorPersonId: UUID;
   actorRole: string;
