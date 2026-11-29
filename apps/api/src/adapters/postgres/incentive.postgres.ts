@@ -174,7 +174,7 @@ function mapAwardPaymentRow(row: QueryResultRow): IncentiveAwardPayment {
   };
 }
 
-/** 迁移 119：幂等载荷的记账维度（显式值或服务端缺省）。 */
+/** 迁移 119：法人必须由调用方明确提供；会计期间/贷方科目才允许受控缺省。 */
 interface AwardPaymentLedgerDimensions {
   legalEntityId: string;
   accountingPeriod?: string;
