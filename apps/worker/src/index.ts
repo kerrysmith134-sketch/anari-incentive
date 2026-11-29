@@ -16,11 +16,13 @@ import {
 } from "@anari/agent-persistence";
 import {
   ClientCredentialsTokenProvider,
+  OidcJwtAuthenticator,
   StaticTokenProvider,
   type TokenProvider,
 } from "@anari/auth";
 import { HttpAgentContext } from "./http-context.js";
 import { runCycleReadinessSweep } from "./cycle-readiness-scheduler.js";
+import { createSignedTenantIdsProvider } from "./signed-tenant-scope.js";
 import { PgOutboxSource } from "@anari/agent-persistence";
 
 const apiBaseUrl = process.env.API_BASE_URL ?? "http://localhost:3000";
@@ -78,6 +80,42 @@ function createTokenProvider(): TokenProvider | undefined {
 
 const pool = new Pool({ connectionString: databaseUrl });
 const tokenProvider = createTokenProvider();
+const multiTenantMode = process.env.WORKER_MULTI_TENANT === "1";
+let tenantIdsProvider: (() => Promise<string[]>) | undefined;
+if (multiTenantMode) {
+  const issuer = process.env.OIDC_ISSUER;
+  const audience = process.env.OIDC_AUDIENCE;
+  const jwksUrl = process.env.OIDC_JWKS_URL;
+  const servicePrincipalClientIds = (
+    process.env.SERVICE_PRINCIPAL_CLIENT_IDS ?? ""
+  )
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (
+    !tokenProvider ||
+    !issuer ||
+    !audience ||
+    !jwksUrl ||
+    servicePrincipalClientIds.length === 0
+  ) {
+    throw new Error(
+      "WORKER_MULTI_TENANT_REQUIRES_BEARER_TOKEN_AND_OIDC_ISSUER_AUDIENCE_JWKS_SERVICE_PRINCIPAL_ALLOWLIST",
+    );
+  }
+  const scopeAuthenticator = new OidcJwtAuthenticator({
+    issuer,
+    audience,
+    jwksUrl,
+    servicePrincipalClientIds,
+    tenantScopeClaim: process.env.OIDC_TENANT_SCOPE_CLAIM ?? "tenant_ids",
+  });
+  tenantIdsProvider = createSignedTenantIdsProvider(
+    tokenProvider,
+    scopeAuthenticator,
+    tenantId,
+  );
+}
 const context = new HttpAgentContext(apiBaseUrl, tenantId, tokenProvider);
 const runtime = new AgentRuntime(
   context,
@@ -145,9 +183,10 @@ const scheduler = configureScheduler(
 // 任务执行绑定各自租户上下文（runtime/repository 惰性创建）。
 // AUD-013/AUD-024：保存 dispatcher 引用，SIGTERM 时 drain（不留在块作用域）。
 let dispatcher: MultiTenantAgentDispatcher | undefined;
-if (process.env.WORKER_MULTI_TENANT === "1") {
+if (multiTenantMode) {
   dispatcher = new MultiTenantAgentDispatcher({
     pool,
+    tenantIdsProvider: tenantIdsProvider!,
     workerId: `worker-${process.pid}`,
     leaseMs: Number(process.env.LEASE_MS ?? 300_000),
     perTenantBatch: Number(process.env.PER_TENANT_BATCH ?? 1),
@@ -417,12 +456,20 @@ while (running) {
       });
     }
     heartbeat.lastTickOkAt = Date.now();
-    const events = await poller.pollOnce({
+    const outboxScope = {
       workerId: `outbox-${process.pid}`,
       leaseMs: 60_000,
-      // 单租户消费必须限定本租户，禁止跨租户取事件。
-      tenantId: dispatcher ? undefined : tenantId,
-    });
+    };
+    const events = await poller.pollOnce(
+      dispatcher
+        ? {
+            ...outboxScope,
+            // Global platformTx is further restricted to this verified JWT
+            // allowlist; it is never an unscoped all-tenant outbox consumer.
+            tenantIds: await dispatcher.listTenantIds(),
+          }
+        : { ...outboxScope, tenantId },
+    );
     if (Date.now() - lastCycleAdvanceMs >= CYCLE_ADVANCE_INTERVAL_MS) {
       lastCycleAdvanceMs = Date.now();
       const tenants = dispatcher ? await dispatcher.listTenantIds() : [tenantId];
