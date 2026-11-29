@@ -13088,14 +13088,13 @@ paths:
     post:
       tags: [Policy]
       summary: 创建制度激励发放批次
-      description: 将政策计算结果转为可审批、锁定、导出的应付批次
+      description: 将政策计算结果转为可审批、锁定、导出的应付批次；每条奖励行必须绑定法人实体
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: true
+              $ref: "#/components/schemas/CreateIncentiveAwardBatch"
       responses:
         "201":
           description: 成功
@@ -13108,7 +13107,7 @@ paths:
     post:
       tags: [Console]
       summary: 批量导入发放批次
-      description: CSV（工号/人员ID、金额、可选来源标识）一次生成整个发放批次；校验失败整单拒绝
+      description: CSV 必须包含工号/人员ID、金额和法人实体（legal_entity_ref）列；来源标识可选；任一行法人缺失或空白时整单拒绝
       requestBody:
         required: true
         content:
@@ -15530,7 +15529,8 @@ components:
                 minLength: 1
                 maxLength: 64
                 description: >-
-                  PAID 回执的记账法人主体；缺省 DEFAULT。持久化并纳入
+                  可选一致性断言；若提供，必须与批次行已持久化的 legalEntityRef 完全一致。
+                  实际记账法人由服务端从来源批次行派生，不能由请求体指定。持久化并纳入
                   payment_ref 幂等载荷。
               accountingPeriod:
                 type: string
@@ -17721,6 +17721,59 @@ components:
       properties:
         csv:
           type: string
+    CreateIncentiveAwardBatch:
+      type: object
+      required: [batchNo, awardType, period, currency, lines]
+      properties:
+        batchNo:
+          type: string
+          minLength: 1
+          maxLength: 64
+        awardType:
+          type: string
+          enum: [BUSINESS_UNIT_COMMISSION, FUNCTIONAL_QUARTERLY_BONUS, ANNUAL_PROFIT_SHARING, MONTHLY_STAR, TECH_CENTER_AWARD, OVERSEAS_SALES_AWARD, BOUNTY_SETTLEMENT, MANUAL]
+        period:
+          type: string
+        cycleId:
+          type: string
+          format: uuid
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        createdBy:
+          type: string
+          format: uuid
+        sourceRecordIds:
+          type: array
+          maxItems: 1000
+          items:
+            type: string
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items:
+            type: object
+            required: [personId, amount, legalEntityRef]
+            properties:
+              personId:
+                type: string
+                format: uuid
+              amount:
+                type: string
+                pattern: "^\\\\d{1,14}(\\\\.\\\\d{1,6})?$"
+              legalEntityRef:
+                type: string
+                minLength: 1
+                maxLength: 128
+              sourceRecordId:
+                type: string
+              sourceLineRef:
+                type: string
+              note:
+                type: string
+                maxLength: 500
     ImportIncentiveAwardBatch:
       type: object
       required: [csv, batchNo, awardType, period, currency]
