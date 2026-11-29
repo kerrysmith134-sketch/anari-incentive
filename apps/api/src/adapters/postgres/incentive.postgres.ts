@@ -748,8 +748,11 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             `EQ_UNITS_EXCEED_AVAILABLE: ${vesting.availableUnits}`,
           );
         }
-        const totalCost =
-          (units * parseDecimal(grant.strikePrice)) / 1_000_000n;
+        const totalCost = divRound(
+          units * parseDecimal(grant.strikePrice),
+          1_000_000n,
+          "HALF_UP",
+        );
         const { rows } = await client.query(
           `INSERT INTO equity_exercises
             (id, tenant_id, grant_id, person_id, units, strike_price,
