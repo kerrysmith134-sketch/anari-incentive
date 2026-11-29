@@ -24,7 +24,7 @@ import {
   tenantOf,
   requireActor,
   requireActorRequired,
-  requireSettlementGo,
+  withSettlementGoExecution,
 } from "../../http-helpers.js";
 
 export interface SettlementDeps {
@@ -172,58 +172,61 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
       }
       const body = parse(settlementCommandSchema, request.body);
       const store = storeFor(request);
-      if (body.command === "EXPORT" || body.command === "ACKNOWLEDGE") {
-        const batch = await store.getSettlementBatch(idOf(request));
-        await requireSettlementGo(request, platformStore, "SETTLEMENT_BATCH", {
-          currency: batch.currency,
-        });
-        if (body.command === "EXPORT") assertExportAllowed(request);
-      }
-      if (body.command === "APPROVE" || body.command === "LOCK") {
-        const actionType =
-          body.command === "APPROVE"
-            ? "SETTLEMENT_APPROVE"
-            : "SETTLEMENT_LOCK";
-        await ensureApproval(request, actionType, body.approvalRequestId);
-        if (body.approvalRequestId) {
-          await consumeApprovalForAction(request, {
-            approvalRequestId: body.approvalRequestId,
-            actionType,
-            targetType: "SETTLEMENT_BATCH",
-            targetId: idOf(request),
+      const executeCommand = async () => {
+        if (body.command === "APPROVE" || body.command === "LOCK") {
+          const actionType =
+            body.command === "APPROVE"
+              ? "SETTLEMENT_APPROVE"
+              : "SETTLEMENT_LOCK";
+          await ensureApproval(request, actionType, body.approvalRequestId);
+          if (body.approvalRequestId) {
+            await consumeApprovalForAction(request, {
+              approvalRequestId: body.approvalRequestId,
+              actionType,
+              targetType: "SETTLEMENT_BATCH",
+              targetId: idOf(request),
+            });
+          }
+        } else if (body.approvalRequestId) {
+          throw new ConflictError(
+            "APPROVAL_NOT_APPLICABLE: only APPROVE and LOCK consume approvals",
+          );
+        }
+        const result = await store.commandSettlementBatch(idOf(request), body);
+        if (body.command === "EXPORT" && result.csv) {
+          await assertExportDlp(
+            request,
+            result.csv,
+            "SETTLEMENT_BATCH",
+            idOf(request),
+            body.approvalRequestId,
+          );
+        }
+        countEvent(`settlement_${body.command.toLowerCase()}`);
+        if (body.command === "REQUIRE_ADJUSTMENT") {
+          await notifyBestEffort(store, {
+            audience: "FINANCE",
+            title: "Settlement adjustment required",
+            body: body.reason ?? `Batch ${result.batch.batchNo} needs correction.`,
+            sourceType: "SETTLEMENT_BATCH",
+            sourceId: result.batch.id,
           });
         }
-      } else if (body.approvalRequestId) {
-        throw new ConflictError(
-          "APPROVAL_NOT_APPLICABLE: only APPROVE and LOCK consume approvals",
-        );
-      }
-      const result = await store.commandSettlementBatch(idOf(request), body);
-      if (body.command === "EXPORT" && result.csv) {
-        await assertExportDlp(
+        return data(result, request);
+      };
+      if (body.command === "EXPORT" || body.command === "ACKNOWLEDGE") {
+        const batch = await store.getSettlementBatch(idOf(request));
+        if (body.command === "EXPORT") assertExportAllowed(request);
+        return withSettlementGoExecution(
           request,
-          result.csv,
+          platformStore,
           "SETTLEMENT_BATCH",
-          idOf(request),
-          body.approvalRequestId,
+          executeCommand,
+          { currency: batch.currency },
         );
       }
-      countEvent(`settlement_${body.command.toLowerCase()}`);
-      if (body.command === "REQUIRE_ADJUSTMENT") {
-        await notifyBestEffort(store, {
-          audience: "FINANCE",
-          title: "Settlement adjustment required",
-          body: body.reason ?? `Batch ${result.batch.batchNo} needs correction.`,
-          sourceType: "SETTLEMENT_BATCH",
-          sourceId: result.batch.id,
-        });
-      }
-      return data(result, request);
+      return executeCommand();
     });
-
-
-
-
 
     app.post("/api/v1/budget-pools", async (request, reply) => {
       requireRoles(request, "finance");
