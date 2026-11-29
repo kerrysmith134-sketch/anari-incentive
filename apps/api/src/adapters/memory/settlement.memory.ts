@@ -309,7 +309,7 @@ export function MemorySettlementMixin(Base: abstract new (...args: ConstructorPa
       startDate: string;
       endDate?: string;
       workLocation: string;
-      legalEntity?: string;
+      legalEntity: string;
       currency: string;
       fixedMonthlySalary: string;
       minimumMonthlyWage: string;
@@ -328,6 +328,12 @@ export function MemorySettlementMixin(Base: abstract new (...args: ConstructorPa
       consentSignatureRef: string;
       consentSignedAt?: string;
     }): Promise<EmploymentContract> {
+      const legalEntity = typeof input.legalEntity === "string"
+        ? input.legalEntity.trim()
+        : "";
+      if (!legalEntity) {
+        throw new ConflictError("CONTRACT_LEGAL_ENTITY_REQUIRED");
+      }
       if (!this.tenants.has(input.tenantId)) {
         notFound("Tenant", input.tenantId);
       }
@@ -410,7 +416,7 @@ export function MemorySettlementMixin(Base: abstract new (...args: ConstructorPa
         startDate: input.startDate,
         endDate: input.endDate,
         workLocation: input.workLocation,
-        legalEntity: input.legalEntity,
+        legalEntity,
         currency: input.currency,
         fixedMonthlySalary: formatDecimal(
           parseDecimal(input.fixedMonthlySalary),
