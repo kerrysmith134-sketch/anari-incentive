@@ -2464,12 +2464,46 @@ describe("equity ledger", () => {
 });
 
 describe("bounty marketplace", () => {
+  it("rejects missing or blank legal entity on bounty creation", async () => {
+    for (const legalEntityRef of [undefined, "   "]) {
+      const payload: Record<string, unknown> = {
+        title: "Unbound bounty",
+        description: "Must not be created without an entity",
+        rewardAmount: "100",
+        currency: "CNY",
+        createdBy: ADJUDICATOR,
+      };
+      if (legalEntityRef !== undefined) payload.legalEntityRef = legalEntityRef;
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/bounties",
+        payload,
+      } as never);
+      expect(response.statusCode).toBe(400);
+    }
+  });
+
+  it("rejects blank legal entity at the Memory adapter boundary", async () => {
+    await expect(
+      platformStore.createBounty({
+        tenantId: "tenant-demo",
+        title: "Blank entity bounty",
+        description: "Direct adapter validation",
+        rewardAmount: "100",
+        currency: "CNY",
+        legalEntityRef: "   ",
+        createdBy: ADJUDICATOR,
+      }),
+    ).rejects.toThrow("BOUNTY_LEGAL_ENTITY_REQUIRED");
+  });
+
   it("runs bounty claim, submission and acceptance", async () => {
     const bounty = await call("POST", "/api/v1/bounties", {
       title: "Evidence cleanup",
       description: "Close missing evidence on pilot orders",
       rewardAmount: "5000",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       createdBy: ADJUDICATOR,
     });
     expect(bounty.status).toBe(201);
@@ -2511,13 +2545,12 @@ describe("bounty marketplace", () => {
         paymentRef: "PAY-001",
       },
     );
-    // Bounty does not yet persist a legal-entity binding. A client-supplied
-    // payment reference cannot make the source obligation eligible for GO.
-    expect(accepted.status).toBe(403);
-    expect(accepted.body.error.code).toBe("SETTLEMENT_GO_REQUIRED");
-    const unchanged = await call("GET", `/api/v1/bounties/${bountyId}`);
-    expect(unchanged.body.data.status).toBe("SUBMITTED");
-    expect(unchanged.body.data.paymentRef).toBeUndefined();
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.data.status).toBe("ACCEPTED");
+    expect(accepted.body.data.legalEntityRef).toBe("ANARI_TEST");
+    const acceptedRecord = await call("GET", `/api/v1/bounties/${bountyId}`);
+    expect(acceptedRecord.body.data.status).toBe("ACCEPTED");
+    expect(acceptedRecord.body.data.paymentRef).toBe("PAY-001");
     const cancelUnpaid = await call(
       "POST",
       `/api/v1/bounties/${bountyId}/cancel`,
@@ -2529,6 +2562,7 @@ describe("bounty marketplace", () => {
       description: "Archive old evidence",
       rewardAmount: "1000",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       createdBy: ADJUDICATOR,
     });
     const cancelled = await call(
@@ -2541,7 +2575,7 @@ describe("bounty marketplace", () => {
       "GET",
       "/api/v1/bounties?status=ACCEPTED",
     );
-    expect(acceptedList.body.data).toHaveLength(0);
+    expect(acceptedList.body.data.map((item: { id: string }) => item.id)).toContain(bountyId);
   });
 });
 
