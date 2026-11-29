@@ -1113,6 +1113,7 @@ export interface IncentivePort {
     lines: Array<{
       personId: string;
       amount: string;
+      legalEntityRef: string;
       sourceRecordId?: string;
       sourceLineRef?: string;
       note?: string;
