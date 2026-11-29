@@ -1330,7 +1330,18 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         if (paidAt && Number.isNaN(Date.parse(paidAt))) {
           throw new ConflictError(`AWARD_PAYMENT_PAID_AT_INVALID: ${paidAt}`);
         }
-        const dimensions = awardPaymentDimensions(raw, paidAt);
+        const sourceLegalEntity = line.legalEntityRef?.trim();
+        if (!sourceLegalEntity) {
+          throw new ConflictError("AWARD_PAYMENT_SOURCE_LEGAL_ENTITY_REQUIRED");
+        }
+        const assertedLegalEntity = raw.legalEntityId?.trim();
+        if (assertedLegalEntity && assertedLegalEntity !== sourceLegalEntity) {
+          throw new ConflictError("AWARD_PAYMENT_LEGAL_ENTITY_MISMATCH");
+        }
+        const dimensions = awardPaymentDimensions(
+          { ...raw, legalEntityId: sourceLegalEntity },
+          paidAt,
+        );
         const idempotencyKey = `${line.id}:${paymentRef}`;
         const existing =
           seenInRequest.get(idempotencyKey) ??
