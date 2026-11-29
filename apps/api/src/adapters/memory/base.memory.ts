@@ -348,10 +348,7 @@ export class MemoryPlatformStoreBase {
       // AUD-017：demo/pilot 租户缺省开启扩展域（与 db/seed/001_demo.sql 一致）；
       // 显式传 modules: [] 即 P0-only（新租户生产默认）。
       settings: {
-        modules:
-          demo.modules ?? ["PAYROLL", "EQUITY", "STRATEGIC_POOL"],
-        // D-07：演示/试点租户已获结算 GO；新建租户默认只跑影子结算。
-        settlementGo: demo.settlementGo ?? true,
+        modules: demo.modules ?? ["PAYROLL", "EQUITY", "STRATEGIC_POOL"],
       },
       createdAt,
     });
