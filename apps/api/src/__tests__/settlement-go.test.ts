@@ -125,7 +125,11 @@ describe("D-07 settlement GO gate", () => {
       method: "POST",
       url: `/api/v1/incentive-award-batches/${batchId}/payments`,
       payload: {},
-      const strategicSettlement = await app.inject({
+    });
+    expect(paymentReceipt.statusCode).toBe(403);
+    expect(paymentReceipt.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    const strategicSettlement = await app.inject({
       method: "POST",
       url: "/api/v1/strategic-pool-cases/00000000-0000-4000-8000-0000000000ee/settle",
     });
@@ -139,9 +143,6 @@ describe("D-07 settlement GO gate", () => {
     });
     expect(bountyPaid.statusCode).toBe(403);
     expect(bountyPaid.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
-  });
-    expect(paymentReceipt.statusCode).toBe(403);
-    expect(paymentReceipt.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
   });
 
   it("新租户：工资单导出、银行文件和工资反转均受 GO 闸门保护", async () => {
