@@ -5,7 +5,7 @@
  * PUT /api/v1/platform/tenants/:id/modules —— 平台管理员显式开启/关闭扩展域
  * （薪酬含个税/股权/计费/战略池）；缺省 = P0-only；变更写审计事件。
  */
-import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import type { PlatformStore } from "../../platform-store.js";
 import type { IncentiveStore } from "../../store-interface.js";
 import { NotFoundError } from "../../store.js";
