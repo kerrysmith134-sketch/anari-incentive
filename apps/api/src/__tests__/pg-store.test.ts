@@ -1726,6 +1726,9 @@ evidenceOpened: 1,rationale: "Self",
     const allClaimed = [...batchA, ...batchB];
     const crashEvent = allClaimed[0]!;
     const crashId = crashEvent.id;
+    const originalCrashWorkerId = batchA.some((event) => event.id === crashId)
+      ? "poller-a"
+      : "poller-b";
     // FORCE RLS：直接 SQL 须带事件自身租户上下文。
     // 确定性：直接写入“已过期”的租约（不依赖真实 sleep）。
     await withTenantContext(crashEvent.tenantId, (client) =>
@@ -1740,8 +1743,10 @@ evidenceOpened: 1,rationale: "Self",
       tenantId: DEMO_TENANT_ID,
     });
     expect(recovered).toBeGreaterThanOrEqual(1);
+    // Deliberately reclaim with the same worker ID: only attempt_count
+    // fencing can distinguish this new claim from the stale in-flight attempt.
     const reclaimed = await outbox.claimBatchAtomic({
-      workerId: "poller-c",
+      workerId: originalCrashWorkerId,
       leaseMs: 60_000,
       limit: 10,
       tenantId: DEMO_TENANT_ID,
@@ -1769,10 +1774,14 @@ evidenceOpened: 1,rationale: "Self",
       tenantId: DEMO_TENANT_ID,
     };
     const scopeC = {
-      workerId: "poller-c",
+      workerId: originalCrashWorkerId,
       leaseMs: 60_000,
       tenantId: DEMO_TENANT_ID,
     };
+    const staleScope = originalCrashWorkerId === "poller-a" ? scopeA : scopeB;
+    await expect(
+      outbox.markPublished(crashEvent, staleScope),
+    ).rejects.toThrow("OUTBOX_PUBLISH_LEASE_FENCE_MISMATCH");
     for (const event of batchA.filter((item) => item.id !== crashId)) {
       await outbox.markPublished(event, scopeA);
     }
