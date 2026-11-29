@@ -223,7 +223,9 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
           executeCommand,
           async () => {
             const batch = await store.getSettlementBatch(idOf(request));
-            return { currency: batch.currency };
+            // SettlementBatch / SettlementLine do not yet persist an authoritative
+            // legal entity. Export/acknowledgement must remain NO-GO.
+            return { currency: batch.currency, legalEntityRefs: [] };
           },
         );
       }
