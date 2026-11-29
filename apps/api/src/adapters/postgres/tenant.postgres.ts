@@ -243,6 +243,10 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
       idempotencyKey: string;
       requestExpiresAt: string;
     }): Promise<SettlementGoRequest> {
+      const payloadHash = input.payloadHash.replace(/^sha256:/, "");
+      if (!/^[0-9a-f]{64}$/.test(payloadHash)) {
+        throw new ConflictError("SETTLEMENT_GO_PAYLOAD_HASH_INVALID");
+      }
       return this.transactionFor(input.tenantId, async (client) => {
         const { rows: tenantRows } = await client.query(
           "SELECT settings FROM tenants WHERE id=$1 FOR UPDATE",
@@ -255,7 +259,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
           [input.tenantId, input.idempotencyKey],
         );
         if (existingRows[0]) {
-          if (existingRows[0].payload_hash !== input.payloadHash) {
+          if (existingRows[0].payload_hash !== payloadHash) {
             throw new ConflictError(
               "SETTLEMENT_GO_IDEMPOTENCY_CONFLICT: key reused with a different payload",
             );
@@ -356,7 +360,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
             randomUUID(),
             input.tenantId,
             input.payload,
-            input.payloadHash,
+            payloadHash,
             input.requestedBy,
             input.idempotencyKey,
             input.requestExpiresAt,
@@ -372,7 +376,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
             input.tenantId,
             request.id,
             input.requestedBy,
-            { payloadHash: input.payloadHash, idempotencyKey: input.idempotencyKey },
+            { payloadHash, idempotencyKey: input.idempotencyKey },
           ],
         );
         return this.loadSettlementGoRequest(client, input.tenantId, request.id);

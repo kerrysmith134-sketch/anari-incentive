@@ -161,7 +161,7 @@ export async function bootstrapShadowPgTenant(
   });
   await platformStore.updateTenantSettings({
     tenantId: tenant.id,
-    settings: { modules: ["PAYROLL"], settlementGo: true, shadowE2E: true },
+    settings: { modules: ["PAYROLL"], shadowE2E: true },
   });
 
   const personIds: Record<string, string> = {};
@@ -214,6 +214,58 @@ export async function bootstrapShadowPgTenant(
     throw error;
   } finally {
     client.release();
+  }
+
+  // The E2E tenant must use the same real three-role GO workflow as a pilot;
+  // never seed settlementGo=true directly in tenant settings.
+  const requester = await platformStore.createPerson({
+    tenantId: tenant.id,
+    employeeCode: `GO-REQUESTER-${suffix}`,
+    displayName: "Shadow E2E GO requester",
+  });
+  const grantPayload = {
+    scopeMode: "TENANT_WIDE" as const,
+    pilotCycleId: `shadow-e2e-${suffix}`,
+    periodStart: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    periodEnd: new Date(Date.now() + 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    legalEntityIds: ["ANARI-SHADOW-E2E"],
+    currency: "CNY",
+    sourceSnapshotHash: "a".repeat(64),
+    evidenceManifestHash: "b".repeat(64),
+    acceptanceReportHash: "c".repeat(64),
+    validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+    rationale: "Automated PostgreSQL shadow E2E uses an explicit, isolated three-role GO grant.",
+  };
+  const goRequest = await platformStore.createSettlementGoRequest({
+    tenantId: tenant.id,
+    payload: grantPayload,
+    payloadHash: sha256(grantPayload),
+    requestedBy: requester.id,
+    idempotencyKey: `shadow-e2e-go-${suffix}`,
+    requestExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+  });
+  const approvalSeats = [
+    { role: "FINANCE" as const, code: "E001", actorRoles: ["finance"] },
+    { role: "MANAGEMENT" as const, code: "E002", actorRoles: ["manager"] },
+    { role: "LEGAL" as const, code: "E003", actorRoles: ["legal"] },
+  ];
+  for (const seat of approvalSeats) {
+    const approverPersonId = personIds[seat.code];
+    if (!approverPersonId) throw new Error(`missing ${seat.code} approver for shadow GO`);
+    await platformStore.decideSettlementGoRequest({
+      tenantId: tenant.id,
+      requestId: goRequest.id,
+      role: seat.role,
+      decision: "APPROVE",
+      approverPersonId,
+      payloadHash: goRequest.payloadHash,
+      reason: `${seat.role} approves the isolated PostgreSQL shadow E2E.`,
+      actorRoles: seat.actorRoles,
+    });
+  }
+  const activeGo = await platformStore.getTenant(tenant.id);
+  if (activeGo.settings?.settlementGo !== true || activeGo.settings?.settlementGoRequestId !== goRequest.id) {
+    throw new Error("shadow E2E settlement GO did not activate through the three-role workflow");
   }
 
   return {

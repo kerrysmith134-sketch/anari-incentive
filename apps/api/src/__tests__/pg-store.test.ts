@@ -212,7 +212,7 @@ describePg("PgStore vertical slice", () => {
         role: seat.role,
         decision: "APPROVE",
         approverPersonId: seat.approver.id,
-        payloadHash,
+        payloadHash: request.payloadHash,
         reason: `${seat.role} independently accepts the retained pilot evidence.`,
         actorRoles: seat.actorRoles,
       });

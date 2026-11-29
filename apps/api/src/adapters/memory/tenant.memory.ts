@@ -178,13 +178,17 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
     }): Promise<SettlementGoRequest> {
       return this.withCommandLock(`settlement-go:${input.tenantId}`, async () => {
         const tenant = await this.getTenant(input.tenantId);
+        const payloadHash = input.payloadHash.replace(/^sha256:/, "");
+        if (!/^[0-9a-f]{64}$/.test(payloadHash)) {
+          throw new ConflictError("SETTLEMENT_GO_PAYLOAD_HASH_INVALID");
+        }
         const existing = [...this.settlementGoRequests.values()].find(
           (item) =>
             item.tenantId === input.tenantId &&
             item.idempotencyKey === input.idempotencyKey,
         );
         if (existing) {
-          if (existing.payloadHash !== input.payloadHash) {
+          if (existing.payloadHash !== payloadHash) {
             throw new ConflictError(
               "SETTLEMENT_GO_IDEMPOTENCY_CONFLICT: key reused with a different payload",
             );
@@ -261,7 +265,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
           id: randomUUID(),
           tenantId: input.tenantId,
           payload: structuredClone(input.payload),
-          payloadHash: input.payloadHash,
+          payloadHash,
           status: "PENDING",
           requestedBy: input.requestedBy,
           idempotencyKey: input.idempotencyKey,
@@ -279,7 +283,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
           eventType: "REQUESTED",
           actorId: input.requestedBy,
           eventData: {
-            payloadHash: input.payloadHash,
+            payloadHash,
             idempotencyKey: input.idempotencyKey,
           },
           occurredAt: now(),
