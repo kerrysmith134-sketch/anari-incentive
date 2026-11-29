@@ -940,8 +940,8 @@ export type ConsumeApprovalRequestBody = z.infer<
 
 export const createSettlementGoRequestSchema = z.object({
   pilotCycleId: z.string().trim().min(1).max(120),
-  periodStart: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
-  periodEnd: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+  periodStart: z.string().length(10),
+  periodEnd: z.string().length(10),
   legalEntityIds: z.array(z.string().trim().min(1).max(120)).min(1).max(50)
     .refine((ids) => new Set(ids).size === ids.length, "legalEntityIds must be unique"),
   currency: z.string().regex(/^[A-Z]{3}$/),
