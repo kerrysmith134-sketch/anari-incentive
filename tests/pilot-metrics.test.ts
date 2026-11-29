@@ -624,6 +624,7 @@ describe("AUD-022 pilot metrics", () => {
       orderId: "SO-001",
       instrumentType: "CREDIT_NOTE",
       relatedFactId: original.id,
+      payload: { relatedFactId: original.id },
     };
     const report = computePilotMetrics(
       baseInputs({
@@ -665,6 +666,7 @@ describe("AUD-022 pilot metrics", () => {
       orderId: "SO-001",
       instrumentType: "CREDIT_NOTE",
       reversalOf: original.id,
+      payload: { reversalOf: original.id },
     };
     const report = computePilotMetrics(baseInputs({ facts: [original, creditNote] }));
     expect(report.financial.verdict).toBe("FAIL");
@@ -882,6 +884,7 @@ describe("AUD-022 pilot metrics", () => {
       orderId: "SO-001",
       instrumentType: "CREDIT_NOTE",
       reversalOf: revenue.id,
+      payload: { reversalOf: revenue.id },
     };
     const report = computePilotMetrics(
       baseInputs({ facts: [grossProfit, revenue, creditNote] }),
