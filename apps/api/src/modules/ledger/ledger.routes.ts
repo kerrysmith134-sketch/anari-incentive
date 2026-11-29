@@ -27,7 +27,6 @@ import {
   requireString,
   requireActor,
   requireActorRequired,
-  requireSettlementGo,
   withSettlementGoExecution,
   SettlementGoRequiredError,
 } from "../../http-helpers.js";
@@ -475,15 +474,12 @@ export function registerLedgerRoutes(deps: {
       tenantOf(request),
       idOf(request),
     );
-    await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD", {
-      currency: batch.currency,
-    });
+
     if (!["EXPORTED", "ACKNOWLEDGED"].includes(batch.status)) {
       throw new ConflictError(
         `award batch must be EXPORTED before downloading (current ${batch.status})`,
       );
     }
-    assertExportAllowed(request);
     const escape = (value: unknown): string => {
       const text = String(value ?? "");
       const guarded = /^[=+\-@]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text)
@@ -509,19 +505,28 @@ export function registerLedgerRoutes(deps: {
       .map((row) => row.map(escape).join(","))
       .join("\r\n")}\r\n`;
     const query = request.query as { approvalRequestId?: string };
-    await assertExportDlp(
+    await withSettlementGoExecution(
       request,
-      csv,
-      "INCENTIVE_AWARD_BATCH",
-      batch.id,
-      query.approvalRequestId,
-    );
-    await auditExport(
-      request,
-      "AWARD_BATCH_EXPORTED",
-      "INCENTIVE_AWARD_BATCH",
-      batch.id,
-      `lines=${batch.lineCount}`,
+      platformStore,
+      "INCENTIVE_AWARD",
+      async () => {
+        assertExportAllowed(request);
+        await assertExportDlp(
+          request,
+          csv,
+          "INCENTIVE_AWARD_BATCH",
+          batch.id,
+          query.approvalRequestId,
+        );
+        await auditExport(
+          request,
+          "AWARD_BATCH_EXPORTED",
+          "INCENTIVE_AWARD_BATCH",
+          batch.id,
+          `lines=${batch.lineCount}`,
+        );
+      },
+      { currency: batch.currency },
     );
     return reply
       .header("content-type", "text/csv; charset=utf-8")
