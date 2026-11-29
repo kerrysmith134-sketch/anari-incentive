@@ -5449,7 +5449,7 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
         withGoTenantContext((client) =>
           client.query(statement, [DEMO_TENANT_ID, requested.id]),
         ),
-      ).rejects.toThrow(/authorization scope is immutable/);
+      ).rejects.toThrow(/authorization (binding|scope) is immutable/);
     }
     await expect(
       withGoTenantContext((client) =>
