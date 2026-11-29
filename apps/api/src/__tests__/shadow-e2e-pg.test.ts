@@ -150,7 +150,19 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
   }
 
   it("runs all 14 steps on PgStore + PgPlatformStore with no failing check", () => {
-    expect(result.verdict).toBe("PASS");
+    const failedSteps = result.steps
+      .filter((step) => step.status !== "PASS")
+      .map((step) => ({
+        id: step.id,
+        error: step.error,
+        failedChecks: step.checks.filter((check) => !check.ok).map((check) => ({
+          id: check.id,
+          expected: check.expected,
+          actual: check.actual,
+          source: check.source,
+        })),
+      }));
+    expect(result.verdict, JSON.stringify(failedSteps)).toBe("PASS");
     expect(result.tenantId).toBe(tenant.tenantId);
     expect(tenant.slug).toMatch(/^shadow-e2e-[0-9a-f]{8}$/);
 
