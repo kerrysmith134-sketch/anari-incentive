@@ -28,7 +28,7 @@ import {
   tenantOf,
   requireActor,  requireTenantModule,
   requireActorRequired,
-  requireSettlementGo,
+  withSettlementGoExecution,
 } from "../../http-helpers.js";
 
 export function registerStrategicPoolRoutes(deps: {
@@ -209,24 +209,29 @@ export function registerStrategicPoolRoutes(deps: {
     app.post("/api/v1/strategic-pool-cases/:id/settle", async (request) => {
       requireRoles(request, "finance");
       const { record } = await strategicPoolOf(request);
-      await requireSettlementGo(request, platformStore, "STRATEGIC_POOL", {
-        currency: record.currency,
-      });
-      if (record.status !== "ACTIVE") {
-        throw new ConflictError(
-          `STRATEGIC_POOL_NOT_ACTIVE: case is ${record.status}`,
-        );
-      }
-      const updated = await platformStore.updateStrategicPoolCase({
-        tenantId: tenantOf(request),
-        caseId: record.id,
-        patch: {
-          status: "SETTLED",
-          settledAt: new Date().toISOString(),
+      return withSettlementGoExecution(
+        request,
+        platformStore,
+        "STRATEGIC_POOL",
+        async () => {
+          if (record.status !== "ACTIVE") {
+            throw new ConflictError(
+              `STRATEGIC_POOL_NOT_ACTIVE: case is ${record.status}`,
+            );
+          }
+          const updated = await platformStore.updateStrategicPoolCase({
+            tenantId: tenantOf(request),
+            caseId: record.id,
+            patch: {
+              status: "SETTLED",
+              settledAt: new Date().toISOString(),
+            },
+          });
+          countEvent("strategic_pool_settled");
+          return data(updated, request);
         },
-      });
-      countEvent("strategic_pool_settled");
-      return data(updated, request);
+        { currency: record.currency },
+      );
     });
   };
 }
