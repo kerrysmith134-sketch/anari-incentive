@@ -493,7 +493,7 @@ export function registerLedgerRoutes(deps: {
         }
         const escape = (value: unknown): string => {
           const text = String(value ?? "");
-          const guarded = /^[=+\\-@]/.test(text) && !/^-?\\d+(\\.\\d+)?$/.test(text)
+          const guarded = /^[=+\-@]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text)
             ? `'${text}`
             : text;
           return `"${guarded.replace(/"/g, '""')}"`;
@@ -512,9 +512,9 @@ export function registerLedgerRoutes(deps: {
             line.note ?? "",
           ]),
         ];
-        const csv = `\\uFEFF${rows
+        const csv = `\uFEFF${rows
           .map((row) => row.map(escape).join(","))
-          .join("\\r\\n")}\\r\\n`;
+          .join("\r\n")}\r\n`;
         const query = request.query as { approvalRequestId?: string };
         await assertExportDlp(request, csv, "INCENTIVE_AWARD_BATCH", batch.id, query.approvalRequestId);
         await auditExport(
