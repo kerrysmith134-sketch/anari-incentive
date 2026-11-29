@@ -123,6 +123,9 @@ The original `REQUESTED` event is the cryptographic commitment to the complete a
 - Report, source-snapshot and evidence-manifest hashes.
 - Legal-entity references, currencies and payout scopes.
 - Effective-from and expiry timestamps.
+- Requester identity, request timestamp and creation timestamp.
+
+Each approval event is also checked for its exact actor role, stage, resulting status and monotonic version (Finance v2, Management v3, Legal v4), in addition to event type order, distinct actor identities and the hash chain.
 
 Migration 124 adds a database trigger that rejects changes to these scope fields, request identity and request timestamps after insertion. The same trigger rejects deletes, pre-approved inserts, version skips, and state transitions outside the ordered approval/rejection/revocation state machine. The in-memory store mirrors the full event-payload verification so unit tests do not weaken the PostgreSQL contract.
 
