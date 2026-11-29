@@ -53,7 +53,7 @@ fi
 echo "== phase 3: live RLS / manifest gate on upgraded schema =="
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migration-manifest.ts --check
 
-echo "== phase 4: incremental schema invariants (090/091/092/123/124) =="
+echo "== phase 4: incremental schema invariants (090/091/092/123/124/125/126) =="
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 DECLARE
@@ -107,7 +107,45 @@ BEGIN
     RAISE EXCEPTION 'metric snapshot immutability trigger missing';
   END IF;
 
-  -- 124：D-07 authorization payload is immutable and decision transitions are guarded.
+  -- 124：股权行权必须能绑定权威 legal entity；历史记录可为 NULL 但不得推断。
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+     WHERE table_schema='public'
+       AND table_name='equity_grants'
+       AND column_name='legal_entity_ref'
+  ) THEN
+    RAISE EXCEPTION 'equity_grants.legal_entity_ref missing after migration 124';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname='settlement_go_decisions_payout_scopes_check'
+       AND pg_get_constraintdef(oid) LIKE '%EQUITY_EXERCISE%'
+  ) THEN
+    RAISE EXCEPTION 'EQUITY_EXERCISE payout scope missing after migration 124';
+  END IF;
+
+  -- 125：授权范围/请求身份字段不可变，但审批状态字段仍可按流程更新。
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger tg
+      JOIN pg_class c ON c.oid = tg.tgrelid
+     WHERE c.relname = 'settlement_go_decisions'
+       AND NOT tg.tgisinternal
+       AND tg.tgname = 'settlement_go_authorization_immutable'
+  ) THEN
+    RAISE EXCEPTION 'settlement_go_authorization_immutable trigger missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.proname = 'reject_settlement_go_authorization_mutation'
+  ) THEN
+    RAISE EXCEPTION 'reject_settlement_go_authorization_mutation function missing';
+  END IF;
+
+  -- 126：阻止预先审批插入、删除、跳版本和非法工作流状态跃迁。
   IF NOT EXISTS (
     SELECT 1 FROM pg_trigger tg
       JOIN pg_class c ON c.oid = tg.tgrelid
@@ -127,7 +165,7 @@ BEGIN
     RAISE EXCEPTION 'enforce_settlement_go_decision_integrity function missing';
   END IF;
 
-  -- 123/124 audit tables must remain tenant-isolated and forced through RLS.
+  -- 123/124/125/126 audit and authorization tables remain tenant-isolated and forced through RLS.
   SELECT string_agg(t, ',') INTO missing FROM (
     SELECT t FROM unnest(ARRAY[
       'pilot_acceptance_runs','settlement_go_decisions','settlement_go_events'
