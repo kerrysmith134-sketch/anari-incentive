@@ -1346,6 +1346,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       lines: Array<{
         personId: string;
         amount: string;
+        legalEntityRef: string;
         sourceRecordId?: string;
         sourceLineRef?: string;
         note?: string;
@@ -1383,6 +1384,10 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         const key = `${line.personId}:${line.sourceLineRef ?? ""}`;
         if (seen.has(key)) throw new ConflictError(`duplicate award line ${key}`);
         seen.add(key);
+        const legalEntityRef = line.legalEntityRef?.trim();
+        if (!legalEntityRef || legalEntityRef.length > 128) {
+          throw new ConflictError("AWARD_LINE_LEGAL_ENTITY_REQUIRED");
+        }
         const amount = parseDecimal(line.amount);
         if (amount <= 0n) {
           throw new ConflictError("incentive award line amount must be positive");
@@ -1431,8 +1436,8 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             await client.query(
               `INSERT INTO incentive_award_lines
                 (id, tenant_id, batch_id, person_id, amount, currency,
-                 source_record_id, source_line_ref, note)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+                 legal_entity_ref, source_record_id, source_line_ref, note)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
               [
                 randomUUID(),
                 input.tenantId,
@@ -1440,6 +1445,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
                 line.personId,
                 formatDecimal(parseDecimal(line.amount)),
                 input.currency.toUpperCase(),
+                legalEntityRef,
                 line.sourceRecordId ?? null,
                 line.sourceLineRef ?? null,
                 line.note ?? null,
