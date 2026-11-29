@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { AmountLedgerEntry, EmploymentContract } from "@anari/domain";
@@ -30,7 +31,7 @@ async function call(
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   appStore = new Store();
   platformStore = new MemoryPlatformStore({
     demoTenant: {
@@ -44,6 +45,7 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
   app = buildApp(appStore, undefined, undefined, platformStore);
 });
 
