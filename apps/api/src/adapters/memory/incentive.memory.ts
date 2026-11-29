@@ -509,6 +509,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         id: randomUUID(),
         tenantId: input.tenantId,
         personId: input.personId,
+        legalEntityRef: input.legalEntityRef?.trim() || undefined,
         grantCode: input.grantCode,
         grantType: input.grantType,
         totalUnits: formatDecimal(parseDecimal(input.totalUnits)),
