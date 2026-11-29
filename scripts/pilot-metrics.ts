@@ -224,7 +224,9 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     fact.reversalOf ??
     (typeof fact.payload?.relatedFactId === "string"
       ? fact.payload.relatedFactId
-      : undefined);
+      : typeof fact.payload?.reversalOf === "string"
+        ? fact.payload.reversalOf
+        : undefined);
 
   // The cycle is anchored by directly attributed facts. A financial-subledger
   // REVERSAL often has no cycleId of its own; include it when its immutable
@@ -298,7 +300,9 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       fact.reversalOf,
       typeof fact.payload?.relatedFactId === "string"
         ? fact.payload.relatedFactId
-        : undefined,
+        : typeof fact.payload?.reversalOf === "string"
+          ? fact.payload.reversalOf
+          : undefined,
     ].filter((value): value is string => Boolean(value));
     const uniqueLinks = new Set(linkIds);
     return uniqueLinks.size > 1 &&

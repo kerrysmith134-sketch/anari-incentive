@@ -548,6 +548,61 @@ describe("AUD-022 pilot metrics", () => {
     expect(missingFact.financial.detail).toContain("SO-002");
   });
 
+  it("resolves a CREDIT_NOTE through payload.reversalOf and rejects conflicting payload links", () => {
+    const original = {
+      id: "fact-gp-payload-link-source",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const note = {
+      id: "fact-gp-payload-link-note",
+      amount: "-12000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      instrumentType: "CREDIT_NOTE",
+      payload: { reversalOf: original.id },
+    };
+    const valid = computePilotMetrics(
+      baseInputs({
+        facts: [original, note],
+        benchmarkRuns: [{
+          id: "run-payload-credit",
+          mode: "FORMAL",
+          status: "LOCKED",
+          orderId: "SO-001",
+          orderGrossProfit: "88000",
+          currency: "CNY",
+          createdAt: "2026-10-31T23:59:00.000Z",
+        }],
+      }),
+    );
+    expect(valid.financial.verdict).toBe("PASS");
+    expect(valid.financial.declaredMicros).toBe("88000000000");
+
+    const conflict = computePilotMetrics(
+      baseInputs({
+        facts: [
+          original,
+          {
+            ...note,
+            relatedFactId: "wrong-source",
+            payload: { reversalOf: original.id },
+          },
+        ],
+      }),
+    );
+    expect(conflict.financial.verdict).toBe("FAIL");
+    expect(conflict.financial.detail).toContain("relatedFactId and reversalOf disagree");
+  });
+
   it("excludes DRAFT CREDIT_NOTE candidates without changing the posted gross-profit total", () => {
     const original = {
       id: "fact-gp-draft-credit-source",
