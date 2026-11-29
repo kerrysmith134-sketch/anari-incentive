@@ -40,7 +40,7 @@ describe("signed worker tenant scope", () => {
     });
   });
 
-  it("reuses the verified scope only while the bearer token is unchanged", async () => {
+  it("re-verifies even an unchanged bearer token so expiry is enforced", async () => {
     let token = "token-1";
     const tokenProvider = {
       getToken: vi.fn(async () => token),
@@ -58,13 +58,13 @@ describe("signed worker tenant scope", () => {
 
     await expect(listTenantIds()).resolves.toEqual(["tenant-a"]);
     await expect(listTenantIds()).resolves.toEqual(["tenant-a"]);
-    expect(authenticate).toHaveBeenCalledTimes(1);
+    expect(authenticate).toHaveBeenCalledTimes(2);
 
     token = "token-2";
     await expect(listTenantIds()).rejects.toThrow(
       "WORKER_PRIMARY_TENANT_OUTSIDE_SIGNED_SCOPE",
     );
-    expect(authenticate).toHaveBeenCalledTimes(2);
+    expect(authenticate).toHaveBeenCalledTimes(3);
   });
 
   it("fails closed when the bearer token is not an allowlisted service principal", async () => {
