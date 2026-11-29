@@ -582,6 +582,22 @@ describe("D-07 auditable settlement GO", () => {
     );
     await enteredExecution;
 
+    let snapshotFinished = false;
+    const newerSnapshot = platformStore.recordPilotAcceptanceRun({
+      tenantId: tenant.id,
+      cycleId: CYCLE_ID,
+      verdict: "PASS",
+      reportHash: "6".repeat(64),
+      sourceSnapshotHash: "7".repeat(64),
+      evidenceManifestHash: "8".repeat(64),
+      report: structuredClone(acceptedReport),
+      inputSnapshot: { source: "execution-lock-race" },
+      recordedBy: people.requester.id,
+    }).then((run) => {
+      snapshotFinished = true;
+      return run;
+    });
+
     setActor(people.revoker.id, ["manager"]);
     let revokeFinished = false;
     const revocation = platformStore.revokeSettlementGo({
@@ -594,9 +610,11 @@ describe("D-07 auditable settlement GO", () => {
       return decision;
     });
     await Promise.resolve();
+    expect(snapshotFinished).toBe(false);
     expect(revokeFinished).toBe(false);
     release();
     await expect(execution).resolves.toBe("payout-completed");
+    await expect(newerSnapshot).resolves.toMatchObject({ cycleId: CYCLE_ID });
     const revoked = await revocation;
     expect(revoked.status).toBe("REVOKED");
     expect(await platformStore.getActiveSettlementGo(tenant.id)).toBeNull();
