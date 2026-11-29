@@ -521,12 +521,13 @@ export function registerLedgerRoutes(deps: {
           return `"${guarded.replace(/"/g, '""')}"`;
         };
         const rows = [
-          ["批次号", "奖项类型", "周期", "币种", "人员ID", "金额", "来源记录", "来源行", "备注"],
+          ["批次号", "奖项类型", "周期", "币种", "法人实体", "人员ID", "金额", "来源记录", "来源行", "备注"],
           ...batch.lines.map((line) => [
             batch.batchNo,
             batch.awardType,
             batch.period,
             batch.currency,
+            line.legalEntityRef ?? "",
             line.personId,
             line.amount,
             line.sourceRecordId ?? "",
