@@ -3371,6 +3371,46 @@ evidenceOpened: 1,rationale: "Self",
         ),
       ),
     ).rejects.toThrow(/AWARD_LINE_LEGAL_ENTITY_IMMUTABLE/);
+
+    await platform.commandIncentiveAwardBatch({
+      tenantId: DEMO_TENANT_ID,
+      batchId: batch.id,
+      command: "SUBMIT",
+      actorPersonId: ADJUDICATOR,
+    });
+
+    // After submission, direct SQL cannot change amounts or membership.
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE incentive_award_lines
+              SET amount = 200
+            WHERE tenant_id = $1 AND batch_id = $2 AND id = $3`,
+          [DEMO_TENANT_ID, batch.id, line.id],
+        ),
+      ),
+    ).rejects.toThrow(/AWARD_LINE_BATCH_IMMUTABLE/);
+
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `INSERT INTO incentive_award_lines
+             (id, tenant_id, batch_id, person_id, amount, currency, legal_entity_ref)
+           VALUES
+             ('00000000-0000-4000-8000-0000000000da', $1, $2, $3, '1', 'CNY', 'ANARI_PG_AWARD_ENTITY')`,
+          [DEMO_TENANT_ID, batch.id, MEMBER],
+        ),
+      ),
+    ).rejects.toThrow(/AWARD_LINE_BATCH_IMMUTABLE/);
+
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          "DELETE FROM incentive_award_lines WHERE tenant_id=$1 AND batch_id=$2 AND id=$3",
+          [DEMO_TENANT_ID, batch.id, line.id],
+        ),
+      ),
+    ).rejects.toThrow(/AWARD_LINE_BATCH_IMMUTABLE/);
   });
 
   it("runs the bounty lifecycle", async () => {
