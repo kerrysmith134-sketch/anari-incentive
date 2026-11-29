@@ -5414,6 +5414,23 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     expect(blankCurrency).toEqual({ authorized: false });
     expect(protectedOperationRan).toBe(false);
 
+    const missingEntity = await platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: DEMO_TENANT_ID,
+        payoutScope: "PAYROLL",
+        resolveScope: async () => ({
+          currency: "CNY",
+          legalEntityRefs: [],
+        }),
+      },
+      async () => {
+        protectedOperationRan = true;
+        return "must-not-run";
+      },
+    );
+    expect(missingEntity).toEqual({ authorized: false });
+    expect(protectedOperationRan).toBe(false);
+
     const events = await platformStore.listSettlementGoEvents(
       DEMO_TENANT_ID,
       requested.id,
