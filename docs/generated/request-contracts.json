@@ -429,6 +429,17 @@
         "kind"
       ]
     },
+    "CreateSettlementGoRequest": {
+      "required": [
+        "currencies",
+        "effectiveFrom",
+        "expiresAt",
+        "legalEntityRefs",
+        "payoutScopes",
+        "pilotAcceptanceRunId"
+      ],
+      "optional": []
+    },
     "CreateStrategicPoolCase": {
       "required": [
         "capAmount",
@@ -815,6 +826,12 @@
         "cancelReason",
         "trialEndsAt"
       ]
+    },
+    "SettlementGoReason": {
+      "required": [
+        "reason"
+      ],
+      "optional": []
     },
     "StrategicPoolCostReview": {
       "required": [
