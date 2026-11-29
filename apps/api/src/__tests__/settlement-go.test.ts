@@ -78,6 +78,35 @@ describe("D-07 settlement GO gate", () => {
     expect(payRes.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
   });
 
+  it("股权行权结算也必须经过 D-07 GO 闸门", async () => {
+    const { app, platformStore, tenant } = await setup();
+    await platformStore.updateTenantSettings({
+      tenantId: tenant.id,
+      settings: { modules: ["PAYROLL", "STRATEGIC_POOL", "EQUITY"] },
+    });
+
+    const blocked = await app.inject({
+      method: "POST",
+      url: "/api/v1/equity-exercises/00000000-0000-4000-8000-0000000000ef/settle",
+    });
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    await platformStore.updateTenantSettings({
+      tenantId: tenant.id,
+      settings: {
+        modules: ["PAYROLL", "STRATEGIC_POOL", "EQUITY"],
+        settlementGo: true,
+      },
+    });
+    const allowedPastGate = await app.inject({
+      method: "POST",
+      url: "/api/v1/equity-exercises/00000000-0000-4000-8000-0000000000ef/settle",
+    });
+    expect(allowedPastGate.statusCode).toBe(404);
+    expect(allowedPastGate.json().error.code).not.toBe("SETTLEMENT_GO_REQUIRED");
+  });
+
   it("租户显式开启 GO 后，闸门放行（后续业务错误不再是 GO 码）", async () => {
     const { app, platformStore, tenant } = await setup();
     await platformStore.updateTenantSettings({
