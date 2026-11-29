@@ -207,7 +207,7 @@ describe("AUD-022 pilot metrics", () => {
         ],
       }),
     );
-    // WP 有证据节点 → 4 单全部计覆盖；换一个没有证据的 WP 验证真 FAIL
+    // Only the first claim references a persisted evidence node; the other three remain uncovered.
     const report2 = computePilotMetrics(
       baseInputs({
         claims: claims.map((claim) => ({ ...claim, workPackageId: "wp-empty" })),
@@ -218,12 +218,12 @@ describe("AUD-022 pilot metrics", () => {
         evidence: [],
       }),
     );
-    // NP-016：WP 级证据不再覆盖所有 claim——4 单只有 1 单带 refs。
+    // NP-016 + evidence resolution: a claim reference counts only if the evidence node exists.
     expect(report.evidenceCoverage.overall.rate).toBe(0.25);
     expect(report2.evidenceCoverage.byRole.CONTRIBUTOR?.verdict).toBe("FAIL");
     expect(report2.evidenceCoverage.overall.verdict).toBe("FAIL");
-    // 4 单里仅 1 单带 evidenceRefs（其余依赖 WP 证据，但该 WP 无证据）→ 25%
-    expect(report2.evidenceCoverage.byRole.CONTRIBUTOR?.rate).toBe(0.25);
+    // All references on report2 point to ev-2, which is absent from its evidence set → 0%.
+    expect(report2.evidenceCoverage.byRole.CONTRIBUTOR?.rate).toBe(0);
   });
 
   it("does not count dangling evidenceRefs as evidence coverage", () => {
