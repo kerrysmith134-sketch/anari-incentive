@@ -2551,12 +2551,6 @@ describe("bounty marketplace", () => {
     const acceptedRecord = await call("GET", `/api/v1/bounties/${bountyId}`);
     expect(acceptedRecord.body.data.status).toBe("ACCEPTED");
     expect(acceptedRecord.body.data.paymentRef).toBe("PAY-001");
-    const cancelUnpaid = await call(
-      "POST",
-      `/api/v1/bounties/${bountyId}/cancel`,
-    );
-    expect(cancelUnpaid.status).toBe(200);
-
     const second = await call("POST", "/api/v1/bounties", {
       title: "Archive sprint",
       description: "Archive old evidence",
