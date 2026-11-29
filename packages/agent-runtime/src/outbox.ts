@@ -36,7 +36,7 @@ export interface OutboxSource {
    * 在租约过期/被其它 worker 重新领取后仍确认事件。
    */
   markPublished(
-    event: Pick<OutboxEvent, "id" | "tenantId">,
+    event: Pick<OutboxEvent, "id" | "tenantId" | "claimAttempt">,
     claim?: OutboxClaimContext,
   ): Promise<void>;
   /**
