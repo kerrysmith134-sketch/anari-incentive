@@ -2185,6 +2185,7 @@ export class PgPlatformStoreBase {
         personId: line.person_id,
         amount: decimalText(String(line.amount)) ?? "0",
         currency: line.currency,
+        legalEntityRef: line.legal_entity_ref ?? undefined,
         sourceRecordId: line.source_record_id ?? undefined,
         sourceLineRef: line.source_line_ref ?? undefined,
         note: line.note ?? undefined,
