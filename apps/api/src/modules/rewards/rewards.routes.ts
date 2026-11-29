@@ -320,7 +320,7 @@ export function registerRewardsRoutes(deps: {
       const body = parse(acceptBountySchema, request.body);
       // A payment reference records the bounty as financially disbursed; do
       // not allow that completion record while the tenant remains shadow-only.
-      if (body.paymentRef) await requireSettlementGo(request, platformStore);
+      if (body.paymentRef) await requireSettlementGo(request, platformStore, "BOUNTY");
       // NPV2-003：验收人必须是会话主体（平台管理员除外）。
       const bountyOwn = ownPersonId(request);
       if (bountyOwn && !isPlatformAdmin(request) && body.reviewerPersonId !== bountyOwn) {
