@@ -146,7 +146,7 @@ export class PgPlatformStore
   )) as unknown as PgBaseCtor
   )
   implements PlatformStore {
-  constructor(pool: Pool) {
-    super(pool);
+  constructor(pool: Pool, settlementExecutionPool: Pool = pool) {
+    super(pool, settlementExecutionPool);
   }
 }
