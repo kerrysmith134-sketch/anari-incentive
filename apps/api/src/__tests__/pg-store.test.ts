@@ -5377,6 +5377,39 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       ),
     ).rejects.toThrow(/append-only/);
 
+    // The signed REQUESTED payload is the authorization: no later database
+    // update may widen or move its legal-entity, currency, payout or time scope.
+    const immutableScopeUpdates = [
+      "UPDATE settlement_go_decisions SET legal_entity_refs=ARRAY['TAMPERED_ENTITY']::text[] WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET currencies=ARRAY['USD']::text[] WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET payout_scopes=ARRAY['BOUNTY']::text[] WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET effective_from=effective_from - interval '1 day' WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET expires_at=expires_at + interval '1 day' WHERE tenant_id=$1 AND id=$2",
+    ];
+    for (const statement of immutableScopeUpdates) {
+      await expect(
+        goPool.query(statement, [DEMO_TENANT_ID, requested.id]),
+      ).rejects.toThrow(/authorization scope is immutable/);
+    }
+    await expect(
+      goPool.query(
+        "UPDATE settlement_go_decisions SET status='REQUESTED', version=version+1 WHERE tenant_id=$1 AND id=$2",
+        [DEMO_TENANT_ID, requested.id],
+      ),
+    ).rejects.toThrow(/invalid settlement GO decision transition/);
+    await expect(
+      goPool.query(
+        "DELETE FROM settlement_go_decisions WHERE tenant_id=$1 AND id=$2",
+        [DEMO_TENANT_ID, requested.id],
+      ),
+    ).rejects.toThrow(/cannot be deleted/);
+    await expect(
+      goPool.query(
+        "INSERT INTO settlement_go_decisions SELECT * FROM settlement_go_decisions WHERE tenant_id=$1 AND id=$2",
+        [DEMO_TENANT_ID, requested.id],
+      ),
+    ).rejects.toThrow(/must be inserted as an unapproved REQUESTED decision/);
+
     const revoked = await platformStore.revokeSettlementGo({
       tenantId: DEMO_TENANT_ID,
       decisionId: requested.id,
