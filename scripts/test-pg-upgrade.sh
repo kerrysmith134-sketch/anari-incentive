@@ -2,11 +2,11 @@
 # NPV2-010 / AUD-018：升级路径实测。
 #
 # 生产是滚动升级：库中已有上一版基线（默认到 089），新版本再应用增量
-# 迁移（090+）并保持 schema 不变量。本脚本在全新容器里复现这条路径：
+# 迁移（090+，含 123-126 D-07/股权授权）并保持 schema 不变量。本脚本在全新容器里复现这条路径：
 #   1) 应用 --until 基线（PREVIOUS_RELEASE，默认 089）；
 #   2) 全量应用（幂等：已应用跳过、checksum 必须一致）；
 #   3) 活动 RLS 门禁（migration-manifest --check，需 DATABASE_URL）；
-#   4) 增量 schema 不变量冒烟（090/091/092 的表/列/索引/触发器 + FORCE RLS）；
+#   4) 增量 schema 不变量冒烟（090/091/092、123-126 的表/列/索引/触发器 + FORCE RLS）；
 #   5) 在升级后的库上跑 store 契约套件（Memory/PG 双跑中的 PG 侧）。
 set -euo pipefail
 
