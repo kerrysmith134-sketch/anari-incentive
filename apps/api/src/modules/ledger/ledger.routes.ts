@@ -398,16 +398,18 @@ export function registerLedgerRoutes(deps: {
       };
       // EXPORT and ACKNOWLEDGE are held under the same execution lock as GO revocation.
       if (command === "EXPORT" || command === "ACKNOWLEDGE") {
-        const currentBatch = await platformStore.getIncentiveAwardBatch(
-          tenantOf(request),
-          idOf(request),
-        );
         return withSettlementGoExecution(
           request,
           platformStore,
           "INCENTIVE_AWARD",
           executeCommand,
-          { currency: currentBatch.currency },
+          async () => {
+            const currentBatch = await platformStore.getIncentiveAwardBatch(
+              tenantOf(request),
+              idOf(request),
+            );
+            return { currency: currentBatch.currency };
+          },
         );
       }
       return executeCommand();
@@ -423,10 +425,6 @@ export function registerLedgerRoutes(deps: {
   app.post("/api/v1/incentive-award-batches/:id/payments", async (request, reply) => {
     requireRoles(request, "finance");
     const body = parse(recordIncentiveAwardPaymentsSchema, request.body);
-    const batch = await platformStore.getIncentiveAwardBatch(
-      tenantOf(request),
-      idOf(request),
-    );
     const paymentLegalEntities = body.payments.map((payment) => payment.legalEntityId ?? "");
     if (paymentLegalEntities.some((value) => !value.trim())) {
       throw new SettlementGoRequiredError();
@@ -448,9 +446,15 @@ export function registerLedgerRoutes(deps: {
           .status(result.createdPaymentIds.length > 0 ? 201 : 200)
           .send(data(result, request));
       },
-      {
-        currency: batch.currency,
-        legalEntityRefs: paymentLegalEntities,
+      async () => {
+        const batch = await platformStore.getIncentiveAwardBatch(
+          tenantOf(request),
+          idOf(request),
+        );
+        return {
+          currency: batch.currency,
+          legalEntityRefs: paymentLegalEntities,
+        };
       },
     );
   });
@@ -471,16 +475,17 @@ export function registerLedgerRoutes(deps: {
 
   app.get("/api/v1/incentive-award-batches/:id/export", async (request, reply) => {
     requireRoles(request, "finance");
-    const batch = await platformStore.getIncentiveAwardBatch(
-      tenantOf(request),
-      idOf(request),
-    );
+    let guardedBatch: Awaited<ReturnType<typeof platformStore.getIncentiveAwardBatch>> | undefined;
     assertExportAllowed(request);
     return withSettlementGoExecution(
       request,
       platformStore,
       "INCENTIVE_AWARD",
       async () => {
+        const batch = guardedBatch ?? await platformStore.getIncentiveAwardBatch(
+          tenantOf(request),
+          idOf(request),
+        );
         if (!["EXPORTED", "ACKNOWLEDGED"].includes(batch.status)) {
           throw new ConflictError(
             `award batch must be EXPORTED before downloading (current ${batch.status})`,
@@ -525,7 +530,13 @@ export function registerLedgerRoutes(deps: {
           .headers(exportHeaders(request, csv, "CONFIDENTIAL_PAYROLL"))
           .send(csv);
       },
-      { currency: batch.currency },
+      async () => {
+        guardedBatch = await platformStore.getIncentiveAwardBatch(
+          tenantOf(request),
+          idOf(request),
+        );
+        return { currency: guardedBatch.currency };
+      },
     );
   });
   };
