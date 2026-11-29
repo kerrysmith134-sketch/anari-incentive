@@ -78,7 +78,7 @@ describe("D-07 settlement GO gate", () => {
     expect(payRes.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
   });
 
-  it("租户显式开启 GO 后，闸门放行（后续业务错误不再是 GO 码）", async () => {
+  it("普通设置直接写入 settlementGo=true 不构成已批准的正式 GO", async () => {
     const { app, platformStore, tenant } = await setup();
     await platformStore.updateTenantSettings({
       tenantId: tenant.id,
@@ -89,9 +89,8 @@ describe("D-07 settlement GO gate", () => {
       url: "/api/v1/payroll-runs/00000000-0000-4000-8000-0000000000bb/pay",
       payload: {},
     });
-    expect(payRes.json().error?.code).not.toBe("SETTLEMENT_GO_REQUIRED");
-    // 运行不存在 → NOT_FOUND（证明已越过 GO 闸门进入业务校验）
-    expect(payRes.statusCode).toBe(404);
+    expect(payRes.statusCode).toBe(403);
+    expect(payRes.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
   });
 
   it("新租户：奖励批次导出、确认与支付回执均被 GO 闸门拦住", async () => {
