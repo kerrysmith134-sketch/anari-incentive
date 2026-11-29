@@ -1798,10 +1798,10 @@ export async function runShadowE2E(
         rec.equal("policy.d07.syntheticPilotPersisted", d07Pilot.verdict, "PASS");
         rec.equal("policy.d07.approvalChainActive", activeD07?.id, d07Request.id);
         rec.equal("policy.d07.approverCount", new Set([
-          d07Request.requestedBy,
-          d07Request.financeApprovedBy,
-          d07Request.managementApprovedBy,
-          d07Request.legalApprovedBy,
+          d07Stored?.requestedBy,
+          d07Stored?.financeApprovedBy,
+          d07Stored?.managementApprovedBy,
+          d07Stored?.legalApprovedBy,
         ]).size, 4);
 
         rec.equal("policy.cycle.type", "MONTHLY", cycle.cycleType);
