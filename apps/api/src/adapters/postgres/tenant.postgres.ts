@@ -95,6 +95,12 @@ import type {
   RuleChangeOrder,
   SettlementAcknowledgement,
   SettlementExport,
+  SettlementGoApproval,
+  SettlementGoApprovalDecision,
+  SettlementGoApprovalRole,
+  SettlementGoEvent,
+  SettlementGoRequest,
+  SettlementGoRequestPayload,
   SyncSchedule,
   StrategicPoolCase,
   SyncRun,
@@ -111,6 +117,59 @@ import type { PlatformStore } from "../../platform-store.js";
 import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyReport, iso, isoDate, decimalText, addUtcMonths, computeEquityVesting, money } from "../shared.js";
 import type { TenantPort } from "../../store-ports.js";
 import type { PgPlatformStoreBase, PgPlatformStoreBaseShape } from "./base.postgres.js";
+
+function mapSettlementGoRequest(
+  row: QueryResultRow,
+  approvals: SettlementGoApproval[],
+  events: SettlementGoEvent[],
+): SettlementGoRequest {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    payload: (row.payload ?? {}) as SettlementGoRequestPayload,
+    payloadHash: row.payload_hash,
+    status: row.status,
+    requestedBy: row.requested_by,
+    idempotencyKey: row.idempotency_key,
+    requestExpiresAt: iso(row.request_expires_at) ?? new Date(row.request_expires_at).toISOString(),
+    requestedAt: iso(row.requested_at) ?? new Date(row.requested_at).toISOString(),
+    activatedAt: iso(row.activated_at),
+    revokedAt: iso(row.revoked_at),
+    revokedByActorId: row.revoked_by_actor_id ?? undefined,
+    revocationReason: row.revocation_reason ?? undefined,
+    version: Number(row.version ?? 1),
+    approvals,
+    events,
+  };
+}
+
+function mapSettlementGoApproval(row: QueryResultRow): SettlementGoApproval {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    requestId: row.request_id,
+    role: row.approver_role,
+    decision: row.decision,
+    approverPersonId: row.approver_person_id,
+    payloadHash: row.payload_hash,
+    reason: row.reason,
+    actorRoles: row.actor_roles ?? [],
+    decidedAt: iso(row.decided_at) ?? new Date(row.decided_at).toISOString(),
+  };
+}
+
+function mapSettlementGoEvent(row: QueryResultRow): SettlementGoEvent {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    requestId: row.request_id,
+    eventType: row.event_type,
+    actorId: row.actor_id,
+    reason: row.reason ?? undefined,
+    eventData: row.event_data ?? {},
+    occurredAt: iso(row.occurred_at) ?? new Date(row.occurred_at).toISOString(),
+  };
+}
 
 export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters<typeof PgPlatformStoreBase>) => PgPlatformStoreBaseShape) {
   return class extends Base implements TenantPort {
@@ -176,6 +235,327 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
       return this.mapTenant(rows[0]);
     }
     
+    async createSettlementGoRequest(input: {
+      tenantId: string;
+      payload: SettlementGoRequestPayload;
+      payloadHash: string;
+      requestedBy: string;
+      idempotencyKey: string;
+      requestExpiresAt: string;
+    }): Promise<SettlementGoRequest> {
+      return this.transactionFor(input.tenantId, async (client) => {
+        const { rows: tenantRows } = await client.query(
+          "SELECT settings FROM tenants WHERE id=$1 FOR UPDATE",
+          [input.tenantId],
+        );
+        if (!tenantRows[0]) notFound("Tenant", input.tenantId);
+        const settings = (tenantRows[0].settings ?? {}) as Record<string, unknown>;
+        const { rows: existingRows } = await client.query(
+          "SELECT * FROM settlement_go_requests WHERE tenant_id=$1 AND idempotency_key=$2",
+          [input.tenantId, input.idempotencyKey],
+        );
+        if (existingRows[0]) {
+          if (existingRows[0].payload_hash !== input.payloadHash) {
+            throw new ConflictError(
+              "SETTLEMENT_GO_IDEMPOTENCY_CONFLICT: key reused with a different payload",
+            );
+          }
+          return this.loadSettlementGoRequest(client, input.tenantId, existingRows[0].id);
+        }
+        const goExpiresAt = settings.settlementGoExpiresAt;
+        const goActive =
+          settings.settlementGo === true &&
+          (typeof goExpiresAt !== "string" ||
+            !Number.isFinite(Date.parse(goExpiresAt)) ||
+            Date.parse(goExpiresAt) > Date.now());
+        if (goActive) throw new ConflictError("SETTLEMENT_GO_ALREADY_ACTIVE");
+        const { rows: pendingRows } = await client.query(
+          "SELECT id FROM settlement_go_requests WHERE tenant_id=$1 AND status='PENDING' LIMIT 1",
+          [input.tenantId],
+        );
+        if (pendingRows[0]) {
+          throw new ConflictError(`SETTLEMENT_GO_REQUEST_PENDING: ${pendingRows[0].id}`);
+        }
+        const { rows: people } = await client.query(
+          "SELECT id FROM people WHERE tenant_id=$1 AND id=$2 AND employment_status='ACTIVE'",
+          [input.tenantId, input.requestedBy],
+        );
+        if (!people[0]) notFound("Active tenant person", input.requestedBy);
+        const { rows } = await client.query(
+          `INSERT INTO settlement_go_requests
+            (id, tenant_id, payload, payload_hash, status, requested_by,
+             idempotency_key, request_expires_at)
+           VALUES ($1,$2,$3::jsonb,$4,'PENDING',$5,$6,$7)
+           RETURNING *`,
+          [
+            randomUUID(),
+            input.tenantId,
+            input.payload,
+            input.payloadHash,
+            input.requestedBy,
+            input.idempotencyKey,
+            input.requestExpiresAt,
+          ],
+        );
+        const request = rows[0];
+        await client.query(
+          `INSERT INTO settlement_go_events
+            (id, tenant_id, request_id, event_type, actor_id, event_data)
+           VALUES ($1,$2,$3,'REQUESTED',$4,$5::jsonb)`,
+          [
+            randomUUID(),
+            input.tenantId,
+            request.id,
+            input.requestedBy,
+            { payloadHash: input.payloadHash, idempotencyKey: input.idempotencyKey },
+          ],
+        );
+        return this.loadSettlementGoRequest(client, input.tenantId, request.id);
+      });
+    }
+
+    async listSettlementGoRequests(
+      tenantId: string,
+    ): Promise<SettlementGoRequest[]> {
+      return this.transactionFor(tenantId, async (client) => {
+        const { rows } = await client.query(
+          "SELECT * FROM settlement_go_requests WHERE tenant_id=$1 ORDER BY requested_at DESC",
+          [tenantId],
+        );
+        const result: SettlementGoRequest[] = [];
+        for (const row of rows) {
+          result.push(await this.loadSettlementGoRequest(client, tenantId, row.id));
+        }
+        return result;
+      });
+    }
+
+    async getSettlementGoRequest(
+      tenantId: string,
+      requestId: string,
+    ): Promise<SettlementGoRequest> {
+      return this.transactionFor(tenantId, (client) =>
+        this.loadSettlementGoRequest(client, tenantId, requestId),
+      );
+    }
+
+    private async loadSettlementGoRequest(
+      client: PoolClient,
+      tenantId: string,
+      requestId: string,
+    ): Promise<SettlementGoRequest> {
+      const { rows } = await client.query(
+        "SELECT * FROM settlement_go_requests WHERE tenant_id=$1 AND id=$2",
+        [tenantId, requestId],
+      );
+      if (!rows[0]) notFound("SettlementGoRequest", requestId);
+      const [approvalRows, eventRows] = await Promise.all([
+        client.query(
+          "SELECT * FROM settlement_go_approvals WHERE tenant_id=$1 AND request_id=$2 ORDER BY decided_at",
+          [tenantId, requestId],
+        ),
+        client.query(
+          "SELECT * FROM settlement_go_events WHERE tenant_id=$1 AND request_id=$2 ORDER BY occurred_at",
+          [tenantId, requestId],
+        ),
+      ]);
+      return mapSettlementGoRequest(
+        rows[0],
+        approvalRows.rows.map(mapSettlementGoApproval),
+        eventRows.rows.map(mapSettlementGoEvent),
+      );
+    }
+
+    async decideSettlementGoRequest(input: {
+      tenantId: string;
+      requestId: string;
+      role: SettlementGoApprovalRole;
+      decision: SettlementGoApprovalDecision;
+      approverPersonId: string;
+      payloadHash: string;
+      reason: string;
+      actorRoles: string[];
+    }): Promise<SettlementGoRequest> {
+      return this.transactionFor(input.tenantId, async (client) => {
+        const { rows } = await client.query(
+          "SELECT * FROM settlement_go_requests WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+          [input.tenantId, input.requestId],
+        );
+        if (!rows[0]) notFound("SettlementGoRequest", input.requestId);
+        const request = rows[0];
+        if (request.status !== "PENDING") {
+          throw new ConflictError(`SETTLEMENT_GO_REQUEST_NOT_PENDING: ${request.status}`);
+        }
+        if (new Date(request.request_expires_at).getTime() <= Date.now()) {
+          await client.query(
+            "UPDATE settlement_go_requests SET status='EXPIRED', version=version+1 WHERE tenant_id=$1 AND id=$2",
+            [input.tenantId, input.requestId],
+          );
+          await client.query(
+            `INSERT INTO settlement_go_events
+              (id, tenant_id, request_id, event_type, actor_id, reason, event_data)
+             VALUES ($1,$2,$3,'EXPIRED','system','approval window expired',$4::jsonb)`,
+            [randomUUID(), input.tenantId, input.requestId, { requestExpiresAt: request.request_expires_at }],
+          );
+          return this.loadSettlementGoRequest(client, input.tenantId, input.requestId);
+        }
+        if (input.payloadHash !== request.payload_hash) {
+          throw new ConflictError("SETTLEMENT_GO_PAYLOAD_HASH_MISMATCH");
+        }
+        if (request.requested_by === input.approverPersonId) {
+          throw new ConflictError("SEPARATION_OF_DUTIES: requester cannot approve settlement GO");
+        }
+        const requiredRole: Record<SettlementGoApprovalRole, string> = {
+          FINANCE: "finance",
+          MANAGEMENT: "manager",
+          LEGAL: "legal",
+        };
+        if (!input.actorRoles.includes(requiredRole[input.role])) {
+          throw new ConflictError(`SETTLEMENT_GO_ROLE_REQUIRED: ${requiredRole[input.role]}`);
+        }
+        const { rows: people } = await client.query(
+          "SELECT id FROM people WHERE tenant_id=$1 AND id=$2 AND employment_status='ACTIVE'",
+          [input.tenantId, input.approverPersonId],
+        );
+        if (!people[0]) notFound("Active tenant person", input.approverPersonId);
+        const { rows: prior } = await client.query(
+          "SELECT approver_role, approver_person_id FROM settlement_go_approvals WHERE tenant_id=$1 AND request_id=$2",
+          [input.tenantId, input.requestId],
+        );
+        if (prior.some((item) => item.approver_role === input.role)) {
+          throw new ConflictError(`SETTLEMENT_GO_ROLE_ALREADY_DECIDED: ${input.role}`);
+        }
+        if (prior.some((item) => item.approver_person_id === input.approverPersonId)) {
+          throw new ConflictError("SETTLEMENT_GO_APPROVER_ALREADY_USED");
+        }
+        await client.query(
+          `INSERT INTO settlement_go_approvals
+            (id, tenant_id, request_id, approver_role, decision,
+             approver_person_id, payload_hash, reason, actor_roles)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,
+          [
+            randomUUID(),
+            input.tenantId,
+            input.requestId,
+            input.role,
+            input.decision,
+            input.approverPersonId,
+            input.payloadHash,
+            input.reason,
+            input.actorRoles,
+          ],
+        );
+        const eventType = input.decision === "REJECT" ? "REJECTED" : "APPROVAL_RECORDED";
+        await client.query(
+          `INSERT INTO settlement_go_events
+            (id, tenant_id, request_id, event_type, actor_id, reason, event_data)
+           VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)`,
+          [
+            randomUUID(),
+            input.tenantId,
+            input.requestId,
+            eventType,
+            input.approverPersonId,
+            input.reason,
+            { role: input.role, decision: input.decision, payloadHash: input.payloadHash, actorRoles: input.actorRoles },
+          ],
+        );
+        if (input.decision === "REJECT") {
+          await client.query(
+            "UPDATE settlement_go_requests SET status='REJECTED', version=version+1 WHERE tenant_id=$1 AND id=$2",
+            [input.tenantId, input.requestId],
+          );
+        } else {
+          const { rows: approved } = await client.query(
+            `SELECT approver_role FROM settlement_go_approvals
+              WHERE tenant_id=$1 AND request_id=$2 AND decision='APPROVE'`,
+            [input.tenantId, input.requestId],
+          );
+          const approvedRoles = new Set(approved.map((item) => item.approver_role));
+          if (["FINANCE", "MANAGEMENT", "LEGAL"].every((role) => approvedRoles.has(role))) {
+            const payload = request.payload as SettlementGoRequestPayload;
+            await client.query(
+              `UPDATE tenants
+                  SET settings = COALESCE(settings, '{}'::jsonb) ||
+                    jsonb_build_object(
+                      'settlementGo', true,
+                      'settlementGoRequestId', $2::text,
+                      'settlementGoScope', $3::jsonb,
+                      'settlementGoExpiresAt', $4::text,
+                      'settlementGoActivatedAt', now()::text,
+                      'settlementGoRevokedAt', null,
+                      'settlementGoRevocationReason', null
+                    ),
+                    updated_at=now()
+                WHERE id=$1`,
+              [input.tenantId, input.requestId, payload, payload.validUntil],
+            );
+            await client.query(
+              "UPDATE settlement_go_requests SET status='ACTIVE', activated_at=now(), version=version+1 WHERE tenant_id=$1 AND id=$2",
+              [input.tenantId, input.requestId],
+            );
+            await client.query(
+              `INSERT INTO settlement_go_events
+                (id, tenant_id, request_id, event_type, actor_id, event_data)
+               VALUES ($1,$2,$3,'ACTIVATED',$4,$5::jsonb)`,
+              [
+                randomUUID(),
+                input.tenantId,
+                input.requestId,
+                input.approverPersonId,
+                { payloadHash: request.payload_hash, validUntil: payload.validUntil },
+              ],
+            );
+          }
+        }
+        return this.loadSettlementGoRequest(client, input.tenantId, input.requestId);
+      });
+    }
+
+    async revokeSettlementGoRequest(input: {
+      tenantId: string;
+      requestId: string;
+      revokedByActorId: string;
+      reason: string;
+    }): Promise<SettlementGoRequest> {
+      return this.transactionFor(input.tenantId, async (client) => {
+        const { rows } = await client.query(
+          "SELECT * FROM settlement_go_requests WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+          [input.tenantId, input.requestId],
+        );
+        if (!rows[0]) notFound("SettlementGoRequest", input.requestId);
+        if (rows[0].status !== "ACTIVE") {
+          throw new ConflictError(`SETTLEMENT_GO_REQUEST_NOT_ACTIVE: ${rows[0].status}`);
+        }
+        await client.query(
+          `UPDATE tenants
+              SET settings = COALESCE(settings, '{}'::jsonb) ||
+                jsonb_build_object(
+                  'settlementGo', false,
+                  'settlementGoRevokedAt', now()::text,
+                  'settlementGoRevocationReason', $3::text
+                ),
+                updated_at=now()
+            WHERE id=$1`,
+          [input.tenantId, input.requestId, input.reason],
+        );
+        await client.query(
+          `UPDATE settlement_go_requests
+              SET status='REVOKED', revoked_at=now(), revoked_by_actor_id=$3,
+                  revocation_reason=$4, version=version+1
+            WHERE tenant_id=$1 AND id=$2`,
+          [input.tenantId, input.requestId, input.revokedByActorId, input.reason],
+        );
+        await client.query(
+          `INSERT INTO settlement_go_events
+            (id, tenant_id, request_id, event_type, actor_id, reason, event_data)
+           VALUES ($1,$2,$3,'REVOKED',$4,$5,$6::jsonb)`,
+          [randomUUID(), input.tenantId, input.requestId, input.revokedByActorId, input.reason, { previousStatus: "ACTIVE" }],
+        );
+        return this.loadSettlementGoRequest(client, input.tenantId, input.requestId);
+      });
+    }
+
     async createSubscriptionPlan(input: {
       code: string;
       name: string;
