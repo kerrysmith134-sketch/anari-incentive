@@ -2023,7 +2023,7 @@ export interface SettlementPort {
     startDate: string;
     endDate?: string;
     workLocation: string;
-    legalEntity?: string;
+    legalEntity: string;
     currency: string;
     fixedMonthlySalary: string;
     minimumMonthlyWage: string;
