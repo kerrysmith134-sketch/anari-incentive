@@ -104,7 +104,7 @@ Draft preparation and internal calculation remain available without GO. An opera
 
 The runtime now resolves the entity dimension where the source record actually carries it:
 
-- Incentive award payment receipts require a non-empty `legalEntityId` on every payment and every ID must be in the approved GO scope.
+- Incentive award payment receipts require a non-empty `legalEntityId` on every payment and every ID must be in the approved GO scope. Both Memory and PostgreSQL adapters now reject missing/blank values even when called directly; they no longer synthesize `DEFAULT`. This is a presence/scope check, not yet proof that the submitted entity belongs to the award obligation.
 - Payroll exports, bank/tax files, payroll payment and reversal resolve each payroll line's employment contract and require every contract's `legalEntity` to be present and approved.
 - Equity exercise settlement resolves the source `EquityGrant.legalEntityRef`; newly created grants require an explicit nonblank entity reference, while historical grants with a NULL entity remain NO-GO. No entity is inferred from tenant settings.
 - All guarded payout paths pass the actual batch/run/bounty/pool currency into the GO check.
@@ -114,8 +114,9 @@ The following source objects still do not persist a sufficiently authoritative l
 - Bounty disbursement records (`Bounty`).
 - Settlement batch lines/batches (`SettlementLine` / `SettlementBatch`).
 - Strategic pool settlement records (`StrategicPoolCase`).
+- Incentive award batch source lines (`IncentiveAwardBatch.lines`): the line schema currently carries person, amount, currency and source references, but no authoritative `legalEntityRef`. A payment receipt's `legalEntityId` is supplied by the caller and is not independently resolved from its source line. Award-batch export/download and acknowledgement also cannot prove the legal entity.
 
-For these paths the current guard enforces payout category and currency, but cannot independently prove which legal entity owns the underlying obligation. They remain production NO-GO for multi-entity deployment until their schema and write paths bind a legal-entity reference to the source obligation and the guard passes that exact reference. Do not infer the legal entity from the tenant's list of allowed entities.
+For these paths the current guard enforces payout category and currency, but cannot independently prove which legal entity owns the underlying obligation. They remain production NO-GO for multi-entity deployment until their schemas and write paths bind a legal-entity reference to the source obligation and the guard passes that exact reference. Do not infer the legal entity from the tenant's list of allowed entities or accept a payment-time assertion as source ownership evidence.
 
 ## Immutable authorization payload
 
