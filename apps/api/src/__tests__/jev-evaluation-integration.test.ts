@@ -938,10 +938,19 @@ describe("server-side blind review (NP-004)", () => {
         independentRationale: "独立判断：交付质量达标",
         evidenceOpened: 1,
         rationale: "看完 AI 建议后维持 4 分",
+        // A caller-supplied timestamp must be ignored; the route takes the
+        // persisted JEV HUMAN judgment's server timestamp instead.
+        reviewStartedAt: "2000-01-01T00:00:00.000Z",
       },
     );
     expect(decided.statusCode).toBe(200);
     expect(decided.json().data.decision.reviewerPersonId).toBe(REVIEWER);
+    expect(decided.json().data.decision.reviewStartedAt).toBe(
+      independent.json().data.judgment.createdAt,
+    );
+    expect(decided.json().data.decision.reviewStartedAt).not.toBe(
+      "2000-01-01T00:00:00.000Z",
+    );
 
     // 决定后离开 SUBMITTED，盲审范围结束：被评价人也能看到 AI 内容。
     actAs(MEMBER, ["employee"]);
