@@ -3,7 +3,7 @@
  *
  * 用法（需 DATABASE_URL，PG 模式）：
  *   npx tsx scripts/pilot-shadow-cycle.ts import --orders <csv> [--tenant <uuid>]
- *   npx tsx scripts/pilot-shadow-cycle.ts report --cycle <cycleId> [--json] [--persist --recorded-by <personId>]
+ *   npx tsx scripts/pilot-shadow-cycle.ts report --cycle <cycleId> [--json]
  *
  * import：把匿名订单 CSV 导入为试点工作包（成员/角色），供人工在 UI 中
  *         走「申报 → 补证 → 归属 → 评价 → 影子计算 → 员工确认」。
@@ -17,7 +17,6 @@
  */
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
-import { sha256 } from "@anari/policy-dsl";
 import { PgStore } from "../apps/api/src/pg-store.js";
 import { PgPlatformStore } from "../apps/api/src/platform-store.js";
 import { createPlatformPool } from "../apps/api/src/platform-pool.js";
@@ -202,10 +201,6 @@ async function runImport(): Promise<void> {
   }
 }
 
-function sha256Hex(value: unknown): string {
-  return sha256(value).replace(/^sha256:/, "");
-}
-
 async function runReport(): Promise<void> {
   const cycleId = arg("cycle");
   if (!cycleId) {
@@ -215,24 +210,28 @@ async function runReport(): Promise<void> {
   }
   const cycle = await store.getEvaluationCycle(cycleId);
 
+  // Keep all non-reversed cycle runs: the metric must detect pending FORMAL
+  // runs and compare the latest finalised run for each order, not one cycle-wide run.
   const runs = (await store.listRuns()).filter(
     (run) => run.cycleId === cycleId && run.status !== "REVERSED",
   );
-  const benchmarkRun = [...runs]
-    .filter(
-      (run) =>
-        run.mode === "FORMAL" &&
-        (run.status === "APPROVED" || run.status === "LOCKED"),
-    )
-    .sort((a, b) =>
-      (b.lockedAt ?? b.calculatedAt ?? b.createdAt).localeCompare(
-        a.lockedAt ?? a.calculatedAt ?? a.createdAt,
-      ),
-    )[0];
+  const benchmarkRuns = runs
+    .filter((run) => run.mode === "FORMAL")
+    .map((run) => ({
+      id: run.id,
+      mode: run.mode,
+      status: run.status,
+      orderId: run.inputSnapshot?.order?.id ?? "",
+      orderGrossProfit: run.inputSnapshot?.order?.grossProfit,
+      currency: run.inputSnapshot?.order?.currency ?? "",
+      createdAt: run.createdAt,
+      calculatedAt: run.calculatedAt,
+      lockedAt: run.lockedAt,
+    }));
 
-  const cycleFinancialFacts = (await platformStore.listFinancialFacts(tenantId)).filter(
-    (fact) => fact.payload?.cycleId === cycleId,
-  );
+  // Load all tenant facts once: a reversal may not carry cycleId itself, but
+  // its relatedFactId must be resolved against the cycle's original fact.
+  const cycleFinancialFacts = await platformStore.listFinancialFacts(tenantId);
   const inputs: PilotMetricInputs = {
     cycle: { id: cycle.id, startsAt: cycle.startsAt, endsAt: cycle.endsAt },
     // The pilot report intentionally requires explicit cycle attribution;
@@ -250,16 +249,12 @@ async function runReport(): Promise<void> {
       orderId:
         fact.orderId ??
         (typeof fact.payload?.orderId === "string" ? fact.payload.orderId : ""),
+      relatedFactId: fact.relatedFactId,
+      reversalOf: fact.reversalOf,
+      documentType: fact.documentType,
+      instrumentType: fact.instrumentType,
     })),
-    benchmarkRun: benchmarkRun
-      ? {
-          id: benchmarkRun.id,
-          mode: benchmarkRun.mode,
-          status: benchmarkRun.status,
-          orderGrossProfit: benchmarkRun.inputSnapshot?.order?.grossProfit,
-          currency: benchmarkRun.inputSnapshot?.order?.currency ?? "",
-        }
-      : undefined,
+    benchmarkRuns,
     claims: (await store.listClaims()).map((claim) => ({
       id: claim.id,
       workPackageId: claim.workPackageId,
@@ -281,64 +276,44 @@ async function runReport(): Promise<void> {
       subjectType: node.subjectType,
       subjectId: node.subjectId,
       createdAt: node.createdAt,
+      qualityStatus: node.qualityStatus,
       payload: node.normalizedPayload,
     })),
     drafts: (await store.listEvaluationDrafts({ cycleId })).map((draft) => ({
       id: draft.id,
       personId: draft.personId,
       cycleId: draft.cycleId,
+      status: draft.status,
       createdAt: draft.createdAt,
+      updatedAt: draft.updatedAt,
     })),
     decisions: (await store.listEvaluationDecisions({ cycleId })).map(
       (decision) => ({
         id: decision.id,
         personId: decision.personId,
         cycleId: decision.cycleId,
+        status: decision.status,
         createdAt: decision.createdAt,
         reviewStartedAt: decision.reviewStartedAt,
       }),
     ),
+    // Appeals target an attribution decision ID; resolve that to the claim
+    // before calculating the contribution-dispute rate.
+    attributionDecisions: (await store.listDecisions()).map((decision) => ({
+      id: decision.id,
+      claimId: decision.claimId,
+    })),
+    appeals: (await store.listAppeals()).map((appeal) => ({
+      id: appeal.id,
+      targetType: appeal.targetType,
+      targetId: appeal.targetId,
+      createdAt: appeal.createdAt,
+    })),
   };
 
   const report = computePilotMetrics(inputs);
-  const acceptanceReport = {
-    ...report,
-    acceptanceContractVersion: "NPV2-009-D07-v1",
-  };
-  let persistedAcceptanceRun: { id: string; reportHash: string } | undefined;
-  if (args.includes("--persist")) {
-    const recordedBy = arg("recorded-by");
-    if (!recordedBy) {
-      throw new Error("--persist requires --recorded-by <tenantPersonId>");
-    }
-    const reportHash = sha256Hex(acceptanceReport);
-    const sourceSnapshotHash = sha256Hex(inputs);
-    const evidenceManifestHash = sha256Hex({
-      facts: inputs.facts,
-      claims: inputs.claims,
-      workPackages: inputs.workPackages,
-      evidence: inputs.evidence,
-      drafts: inputs.drafts,
-      decisions: inputs.decisions,
-    });
-    const saved = await platformStore.recordPilotAcceptanceRun({
-      tenantId,
-      cycleId,
-      verdict: report.pass ? "PASS" : "FAIL",
-      reportHash,
-      sourceSnapshotHash,
-      evidenceManifestHash,
-      report: acceptanceReport,
-      inputSnapshot: inputs as unknown as Record<string, unknown>,
-      recordedBy,
-    });
-    persistedAcceptanceRun = { id: saved.id, reportHash: saved.reportHash };
-  }
   if (json) {
-    console.log(JSON.stringify({
-      ...acceptanceReport,
-      ...(persistedAcceptanceRun ? { persistedAcceptanceRun } : {}),
-    }, null, 2));
+    console.log(JSON.stringify(report, null, 2));
   } else {
     const line = (
       index: number,
@@ -350,12 +325,15 @@ async function runReport(): Promise<void> {
     const pct = (value: number | null) =>
       value === null ? "N/A" : `${Math.round(value * 10_000) / 100}%`;
     console.log(`=== 试点影子周期验收（cycle ${cycleId}）===`);
+    const orderVariance = report.financial.byOrder
+      .map((item) => `${item.orderId} ${item.deltaMicros}`)
+      .join("；");
     console.log(
       line(
         1,
         "财务差异",
         report.financial.verdict,
-        `delta=${report.financial.deltaMicros} 微单位（${report.financial.detail}）`,
+        `delta=${report.financial.deltaMicros} 微单位（${report.financial.detail}；逐单：${orderVariance || "无"}）`,
       ),
     );
     const roleDetail = Object.entries(report.evidenceCoverage.byRole)
@@ -385,8 +363,8 @@ async function runReport(): Promise<void> {
         "经理复核",
         report.review.verdict,
         report.review.medianMinutes === null
-          ? "无样本"
-          : `中位 ${report.review.medianMinutes} 分钟（样本 ${report.review.samples}，阈值 ≤120）`,
+          ? `无样本（待处理草稿 ${report.review.pendingDrafts}，拒绝 ${report.review.rejectedDrafts}，不可测 ${report.review.unmeasurableReviews}）`
+          : `中位 ${report.review.medianMinutes} 分钟（样本 ${report.review.samples}，待处理 ${report.review.pendingDrafts}，拒绝 ${report.review.rejectedDrafts}，不可测 ${report.review.unmeasurableReviews}，阈值 ≤120）`,
       ),
     );
     console.log(
@@ -394,13 +372,10 @@ async function runReport(): Promise<void> {
         5,
         "争议率",
         report.dispute.verdict,
-        `${report.dispute.disputed}/${report.dispute.total}（${pct(report.dispute.rate)}，阈值 <10%）`,
+`${report.dispute.disputed}/${report.dispute.total}（申诉案件 ${report.dispute.appealCases}，${pct(report.dispute.rate)}，阈值 <10%）`,
       ),
     );
     console.log(`结论：${report.pass ? "PASS" : "FAIL"}`);
-  }
-  if (persistedAcceptanceRun) {
-    console.log(`Pilot acceptance persisted: ${persistedAcceptanceRun.id} (report ${persistedAcceptanceRun.reportHash})`);
   }
   if (!report.pass) process.exitCode = 1;
 }
