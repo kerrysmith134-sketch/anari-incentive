@@ -98,7 +98,8 @@ export class PgOutboxSource implements OutboxSource {
               SET claimed_by = $2,
                   claimed_until = now() + ($3::bigint * interval '1 millisecond'),
                   attempt_count = attempt_count + 1
-            WHERE id = $1 AND tenant_id = $4`,
+            WHERE id = $1 AND tenant_id = $4
+            RETURNING attempt_count`,
           [
             row.id,
             input.workerId,
@@ -106,9 +107,13 @@ export class PgOutboxSource implements OutboxSource {
             row.tenant_id,
           ],
         );
-        if (updated.rowCount !== 1) {
+        if (
+          updated.rowCount !== 1 ||
+          !Number.isSafeInteger(updated.rows[0]?.attempt_count) ||
+          updated.rows[0].attempt_count < 1
+        ) {
           throw new Error(
-            `OUTBOX_CLAIM_TENANT_MISMATCH:${row.id}:${row.tenant_id}`,
+            `OUTBOX_CLAIM_FENCE_MISSING:${row.id}:${row.tenant_id}`,
           );
         }
         claimed.push({
@@ -117,6 +122,7 @@ export class PgOutboxSource implements OutboxSource {
           eventType: row.event_type,
           payload: row.payload ?? {},
           occurredAt: new Date(row.occurred_at).toISOString(),
+          claimAttempt: Number(updated.rows[0].attempt_count),
         });
       }
       return claimed;
@@ -188,7 +194,7 @@ export class PgOutboxSource implements OutboxSource {
    * then fences on id + tenant + worker + live lease + unpublished state.
    */
   async markPublished(
-    event: Pick<OutboxEvent, "id" | "tenantId">,
+    event: Pick<OutboxEvent, "id" | "tenantId"> & { claimAttempt?: number },
     claim?: OutboxClaimContext,
   ): Promise<void> {
     if (!claim) {
@@ -205,6 +211,9 @@ export class PgOutboxSource implements OutboxSource {
     if (!claim.workerId.trim() || !Number.isSafeInteger(claim.leaseMs) || claim.leaseMs <= 0) {
       throw new Error("OUTBOX_PUBLISH_CLAIM_INVALID");
     }
+    if (!Number.isSafeInteger(event.claimAttempt) || (event.claimAttempt ?? 0) < 1) {
+      throw new Error("OUTBOX_PUBLISH_FENCE_REQUIRED");
+    }
 
     return this.platformTx(async (client) => {
       const result = await client.query(
@@ -214,12 +223,13 @@ export class PgOutboxSource implements OutboxSource {
             AND tenant_id = $2
             AND claimed_by = $3
             AND claimed_until > now()
+            AND attempt_count = $4
             AND published_at IS NULL`,
-        [event.id, event.tenantId, claim.workerId],
+        [event.id, event.tenantId, claim.workerId, event.claimAttempt],
       );
       if (result.rowCount !== 1) {
         throw new Error(
-          `OUTBOX_PUBLISH_LEASE_MISMATCH:${event.id}:${event.tenantId}:${claim.workerId}`,
+          `OUTBOX_PUBLISH_LEASE_FENCE_MISMATCH:${event.id}:${event.tenantId}:${claim.workerId}:${event.claimAttempt}`,
         );
       }
     });
