@@ -383,6 +383,8 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         payoutScopes,
         effectiveFrom: decision.effectiveFrom,
         expiresAt: decision.expiresAt,
+        requestedAt: decision.requestedAt,
+        createdAt: decision.createdAt,
       });
       return decision;
       });
@@ -577,7 +579,9 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
           JSON.stringify(requestPayload.currencies) !== JSON.stringify(decision.currencies) ||
           JSON.stringify(requestPayload.payoutScopes) !== JSON.stringify(decision.payoutScopes) ||
           requestPayload.effectiveFrom !== decision.effectiveFrom ||
-          requestPayload.expiresAt !== decision.expiresAt
+          requestPayload.expiresAt !== decision.expiresAt ||
+          requestPayload.requestedAt !== decision.requestedAt ||
+          requestPayload.createdAt !== decision.createdAt
         ) continue;
         return decision;
       }
