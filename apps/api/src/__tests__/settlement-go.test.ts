@@ -212,7 +212,10 @@ describe("D-07 settlement GO gate", () => {
   });
 
   it("租户配置存储故障不能被当作 GO 授权", async () => {
-    const request = { authContext: { tenantId: "tenant-demo" } } as never;
+    const request = {
+      headers: {},
+      authContext: { tenantId: "tenant-demo" },
+    } as never;
     await expect(
       requireSettlementGo(request, {
         async getTenant() {
