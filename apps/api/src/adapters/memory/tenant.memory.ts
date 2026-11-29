@@ -413,7 +413,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
           Date.parse(decision.effectiveFrom) <= timestamp &&
           Date.parse(decision.expiresAt) > timestamp,
         )
-        .sort((a, b) => b.approvedAt!.localeCompare(a.approvedAt!));
+        .sort((a, b) => b.legalApprovedAt!.localeCompare(a.legalApprovedAt!));
       for (const decision of candidates) {
         const run = this.pilotAcceptanceRuns.get(decision.pilotAcceptanceRunId);
         if (!run || run.tenantId !== tenantId || run.verdict !== "PASS" || run.reportHash !== decision.reportHash) continue;
@@ -422,7 +422,11 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
             candidate.tenantId === tenantId &&
             candidate.cycleId === decision.cycleId &&
             candidate.createdAt > run.createdAt &&
-            candidate.reportHash !== decision.reportHash,
+            (
+              candidate.reportHash !== decision.reportHash ||
+              candidate.sourceSnapshotHash !== decision.sourceSnapshotHash ||
+              candidate.evidenceManifestHash !== decision.evidenceManifestHash
+            ),
         );
         if (!superseding) return decision;
       }
