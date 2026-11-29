@@ -938,6 +938,35 @@ export type ConsumeApprovalRequestBody = z.infer<
   typeof consumeApprovalRequestSchema
 >;
 
+export const createSettlementGoRequestSchema = z.object({
+  pilotCycleId: z.string().trim().min(1).max(120),
+  periodStart: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+  periodEnd: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+  legalEntityIds: z.array(z.string().trim().min(1).max(120)).min(1).max(50)
+    .refine((ids) => new Set(ids).size === ids.length, "legalEntityIds must be unique"),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  sourceSnapshotHash: z.string().regex(/^[0-9a-f]{64}$/),
+  evidenceManifestHash: z.string().regex(/^[0-9a-f]{64}$/),
+  acceptanceReportHash: z.string().regex(/^[0-9a-f]{64}$/),
+  validUntil: z.string().datetime(),
+  rationale: z.string().trim().min(20).max(2000),
+  idempotencyKey: z.string().min(8).max(128),
+});
+export type CreateSettlementGoRequestBody = z.infer<typeof createSettlementGoRequestSchema>;
+
+export const decideSettlementGoRequestSchema = z.object({
+  role: z.enum(["FINANCE", "MANAGEMENT", "LEGAL"]),
+  decision: z.enum(["APPROVE", "REJECT"]),
+  payloadHash: z.string().regex(/^[0-9a-f]{64}$/),
+  reason: z.string().trim().min(10).max(2000),
+});
+export type DecideSettlementGoRequestBody = z.infer<typeof decideSettlementGoRequestSchema>;
+
+export const revokeSettlementGoRequestSchema = z.object({
+  reason: z.string().trim().min(10).max(2000),
+});
+export type RevokeSettlementGoRequestBody = z.infer<typeof revokeSettlementGoRequestSchema>;
+
 export const createBudgetPoolSchema = z.object({
   cycleId: uuidSchema,
   code: z.string().min(1),

@@ -395,6 +395,7 @@ import { registerBudgetRoutes } from "./modules/budget/budget.routes.js";
 import { registerCommercialRoutes } from "./modules/commercial/commercial.routes.js";
 import { registerWorkItemRoutes } from "./modules/work-items/work-item.routes.js";
 import { registerSettlementExportRoutes } from "./modules/settlement/settlement-exports.routes.js";
+import { registerSettlementGoRoutes } from "./modules/settlement/settlement-go.routes.js";
 import { registerEsignRoutes } from "./modules/esign/esign.routes.js";
 import { registerWorkforceGovernanceRoutes } from "./modules/governance/workforce-governance.routes.js";
 import { registerDeliverableRoutes } from "./modules/workpackages/deliverables.routes.js";
@@ -1406,6 +1407,7 @@ export function buildApp(
   );
 
   app.register(registerApprovalRoutes({ platformStore, countEvent }));
+  app.register(registerSettlementGoRoutes({ platformStore, countEvent }));
   // 118：通用 JEV Decision Record（五类决策共用；AI 仅建议，人工授权决定）。
   app.register(registerDecisionRoutes({ platformStore }));
   // vLLM decision AI 建议：需 admin/manager + 服务凭据；失败不落 judgment。
