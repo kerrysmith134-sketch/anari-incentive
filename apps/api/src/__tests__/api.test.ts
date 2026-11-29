@@ -5036,7 +5036,7 @@ describe("vertical slice", () => {
     expect(locked.body.data.batch.status).toBe("LOCKED");
   });
 
-  it("reconciles, approves, locks and exports a settlement batch", async () => {
+  it("reconciles, approves and locks a settlement batch but denies unbound export", async () => {
     const workPackageId = await createAcceptedWorkPackage();
     await createConfirmedClaim(workPackageId, OWNER);
     await createConfirmedClaim(workPackageId, MEMBER);
@@ -5209,113 +5209,43 @@ describe("vertical slice", () => {
     expect(locked.body.data.batch.status).toBe("LOCKED");
     await seedTestSettlementGo();
 
+    // Draft/approval/lock may proceed, but this legacy batch has no
+    // persisted source legal entity. Export and acknowledgement must fail
+    // closed even though a tenant GO was approved above.
     const exported = await call(
       "POST",
       `/api/v1/settlement-batches/${batchId}/commands`,
       { command: "EXPORT" },
     );
-    expect(exported.body.data.batch.status).toBe("EXPORTED");
-    expect(exported.body.data.csv).toContain(
-      "batch_no,person_id,employee_code,person_name,ledger_id,amount,currency",
-    );
-    expect(exported.body.data.csv.trim().split("\n")).toHaveLength(3);
+    expect(exported.status).toBe(403);
+    expect(exported.body.error.code).toBe("SETTLEMENT_GO_REQUIRED");
 
     const exportEvidence = await call(
       "POST",
       `/api/v1/settlement-batches/${batchId}/exports`,
-      { exportedBy: ADJUDICATOR, exportRef: "settlement-export-1" },
+      { exportedBy: ADJUDICATOR, exportRef: "settlement-export-no-go" },
     );
-    expect(exportEvidence.status).toBe(201);
-    expect(exportEvidence.body.data.exportHash).toMatch(/^sha256:/);
-    const exportId = exportEvidence.body.data.id as string;
+    expect(exportEvidence.status).toBe(403);
 
     const listedExports = await call(
       "GET",
       `/api/v1/settlement-exports?batchId=${batchId}`,
     );
-    expect(listedExports.body.data).toHaveLength(1);
-
-    const exportAck = await call(
-      "POST",
-      `/api/v1/settlement-exports/${exportId}/acknowledge`,
-      { externalReference: "finance-receipt-1" },
-    );
-    expect(exportAck.status).toBe(200);
-    expect(exportAck.body.data.payloadHash).toBe(
-      exportEvidence.body.data.exportHash,
-    );
-    const duplicateExportAck = await call(
-      "POST",
-      `/api/v1/settlement-exports/${exportId}/acknowledge`,
-      { externalReference: "finance-receipt-2" },
-    );
-    expect(duplicateExportAck.status).toBe(409);
+    expect(listedExports.body.data).toHaveLength(0);
 
     const acknowledged = await call(
       "POST",
       `/api/v1/settlement-batches/${batchId}/commands`,
-      { command: "ACKNOWLEDGE", externalReference: "finance-batch-1" },
+      { command: "ACKNOWLEDGE", externalReference: "finance-batch-no-go" },
     );
-    expect(acknowledged.body.data.batch.status).toBe("ACKNOWLEDGED");
-    expect(acknowledged.body.data.batch.externalReference).toBe(
-      "finance-batch-1",
-    );
+    expect(acknowledged.status).toBe(403);
 
     const fetched = await call(
       "GET",
       `/api/v1/settlement-batches/${batchId}`,
     );
+    expect(fetched.body.data.status).toBe("LOCKED");
     expect(fetched.body.data.lines).toHaveLength(2);
-
-    const ledgerId = fetched.body.data.lines[0].ledgerId as string;
-    const blockedReversal = await call(
-      "POST",
-      `/api/v1/ledger/${ledgerId}/reverse`,
-      {
-        idempotencyKey: "retroactive-reversal-blocked",
-        reason: "Retroactive correction after settlement",
-        approvedBy: ADJUDICATOR,
-      },
-    );
-    expect(blockedReversal.status).toBe(409);
-    expect(blockedReversal.body.error.message).toContain(
-      "RETROACTIVE_ADJUSTMENT_BLOCKED",
-    );
-    const blockedAdjustment = await call(
-      "POST",
-      `/api/v1/ledger/${ledgerId}/adjustments`,
-      {
-        amount: "10",
-        reasonCode: "RETROACTIVE",
-        explanation: "Retroactive correction after settlement",
-        approvedBy: ADJUDICATOR,
-        idempotencyKey: "retroactive-adjustment-blocked",
-      },
-    );
-    expect(blockedAdjustment.status).toBe(409);
-    expect(blockedAdjustment.body.error.message).toContain(
-      "RETROACTIVE_ADJUSTMENT_BLOCKED",
-    );
-
-    const adjustment = await call(
-      "POST",
-      `/api/v1/settlement-batches/${batchId}/commands`,
-      {
-        command: "REQUIRE_ADJUSTMENT",
-        actorPersonId: ADJUDICATOR,
-        reason: "Post-export correction",
-      },
-    );
-    expect(adjustment.status).toBe(200);
-    expect(adjustment.body.data.batch.status).toBe("ADJUSTMENT_REQUIRED");
-    const notices = await call("GET", "/api/v1/notifications");
-    expect(
-      notices.body.data.some(
-        (notification: { audience: string; title: string }) =>
-          notification.audience === "FINANCE" &&
-          notification.title === "Settlement adjustment required",
-      ),
-    ).toBe(true);
   });
 
   it("tracks and waives data-quality issues", async () => {
