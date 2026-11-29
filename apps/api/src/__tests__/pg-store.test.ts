@@ -3490,6 +3490,76 @@ evidenceOpened: 1,rationale: "Self",
     expect(history[0]?.consentSignatureRef).toBe("PG-ESIGN-2");
   });
 
+  it("freezes payroll and equity payout source legal entities at the database layer", async () => {
+    const platform = new PgPlatformStore(platformPool);
+    const contract = await platform.createEmploymentContract({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      contractCode: `PG-ENTITY-LOCK-${Date.now()}`,
+      employmentType: "FULL_TIME",
+      startDate: "2025-01-01T00:00:00Z",
+      workLocation: "Shanghai",
+      legalEntity: "ANARI_PG_ENTITY_LOCK",
+      currency: "CNY",
+      fixedMonthlySalary: "8000",
+      minimumMonthlyWage: "2690",
+      taxRate: "0.1",
+      socialInsuranceRate: "0.05",
+      deductionCapRate: "0.2",
+      variableShareCapRate: "1",
+      deductionOrder: ["RECOVERY", "REVERSAL", "ADJUSTMENT", "OTHER"],
+      deductionTypeCaps: {},
+      smoothingThresholdRate: "1",
+      consentSignatureRef: "PG-ENTITY-LOCK-ESIGN",
+    });
+
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, async (client) => {
+        await client.query(
+          `UPDATE employment_contracts
+              SET legal_entity='ANARI_PG_ENTITY_CHANGED'
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, contract.id],
+        );
+      }),
+    ).rejects.toMatchObject({ code: "23514" });
+
+    const grant = await platform.createEquityGrant({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      grantCode: `PG-ENTITY-LOCK-EQ-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "1000",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 12,
+      vestingMonths: 48,
+      legalEntityRef: "ANARI_PG_ENTITY_LOCK",
+    });
+
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, async (client) => {
+        await client.query(
+          `UPDATE equity_grants
+              SET legal_entity_ref='ANARI_PG_ENTITY_CHANGED'
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, grant.id],
+        );
+      }),
+    ).rejects.toMatchObject({ code: "23514" });
+
+    expect(
+      (await platform.getEmploymentContract(DEMO_TENANT_ID, contract.id))
+        .legalEntity,
+    ).toBe("ANARI_PG_ENTITY_LOCK");
+    expect(
+      (await platform.getEquityGrant(DEMO_TENANT_ID, grant.id))
+        .legalEntityRef,
+    ).toBe("ANARI_PG_ENTITY_LOCK");
+  });
+
   it("persists a human adverse-action lifecycle", async () => {
     const platform = new PgPlatformStore(platformPool);
     const action = await platform.createAdverseAction({
