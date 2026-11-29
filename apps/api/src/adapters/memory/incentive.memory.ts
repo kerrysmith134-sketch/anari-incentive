@@ -788,9 +788,14 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       description: string;
       rewardAmount: string;
       currency: string;
+      legalEntityRef: string;
       createdBy: string;
       dueAt?: string;
     }): Promise<Bounty> {
+      const legalEntityRef = input.legalEntityRef?.trim();
+      if (!legalEntityRef || legalEntityRef.length > 128) {
+        throw new ConflictError("BOUNTY_LEGAL_ENTITY_REQUIRED");
+      }
       if (!this.tenants.has(input.tenantId)) {
         notFound("Tenant", input.tenantId);
       }
@@ -809,6 +814,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         description: input.description,
         rewardAmount: formatDecimal(parseDecimal(input.rewardAmount)),
         currency: input.currency,
+        legalEntityRef,
         status: "OPEN",
         createdBy: input.createdBy,
         dueAt: input.dueAt,
