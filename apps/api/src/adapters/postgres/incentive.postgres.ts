@@ -518,6 +518,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
     async createEquityGrant(input: {
       tenantId: string;
       personId: string;
+      legalEntityRef?: string;
       grantCode: string;
       grantType: EquityGrant["grantType"];
       totalUnits: string;
