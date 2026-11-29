@@ -246,6 +246,46 @@ describe("D-07 auditable settlement GO", () => {
     expect(events.map((event) => event.eventType)).toEqual(["REQUESTED"]);
   });
 
+  it("serializes concurrent memory approvals into one state transition and one event", async () => {
+    const { platformStore, tenant, people } = await setup();
+    const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
+    const request = await platformStore.createSettlementGoRequest({
+      tenantId: tenant.id,
+      pilotAcceptanceRunId: pilot.id,
+      legalEntityRefs: ["ANARI_CN"],
+      currencies: ["CNY"],
+      payoutScopes: ["PAYROLL"],
+      effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+      requestedBy: people.requester.id,
+    });
+
+    const attempts = await Promise.allSettled([
+      platformStore.approveSettlementGo({
+        tenantId: tenant.id,
+        decisionId: request.id,
+        stage: "FINANCE",
+        approvedBy: people.finance.id,
+      }),
+      platformStore.approveSettlementGo({
+        tenantId: tenant.id,
+        decisionId: request.id,
+        stage: "FINANCE",
+        approvedBy: people.finance.id,
+      }),
+    ]);
+    expect(attempts.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(attempts.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const decision = (await platformStore.listSettlementGoDecisions(tenant.id))[0]!;
+    expect(decision.status).toBe("FINANCE_APPROVED");
+    expect(decision.version).toBe(2);
+    const events = await platformStore.listSettlementGoEvents(tenant.id, request.id);
+    expect(events.map((event) => event.eventType)).toEqual([
+      "REQUESTED",
+      "FINANCE_APPROVED",
+    ]);
+  });
+
   it("only independent finance, management and legal approvals activate scoped GO", async () => {
     const { app, platformStore, tenant, people, setActor } = await setup();
     const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
