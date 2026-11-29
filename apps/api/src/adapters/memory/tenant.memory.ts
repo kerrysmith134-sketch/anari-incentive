@@ -546,10 +546,19 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
           decision.version !== 4
         ) continue;
         const requestPayload = events[0]!.payload;
+        // Keep the in-memory adapter semantically identical to PostgreSQL:
+        // every operative authorization field must match the hashed request.
         if (
+          requestPayload.pilotAcceptanceRunId !== decision.pilotAcceptanceRunId ||
+          requestPayload.cycleId !== decision.cycleId ||
           requestPayload.reportHash !== decision.reportHash ||
           requestPayload.sourceSnapshotHash !== decision.sourceSnapshotHash ||
-          requestPayload.evidenceManifestHash !== decision.evidenceManifestHash
+          requestPayload.evidenceManifestHash !== decision.evidenceManifestHash ||
+          JSON.stringify(requestPayload.legalEntityRefs) !== JSON.stringify(decision.legalEntityRefs) ||
+          JSON.stringify(requestPayload.currencies) !== JSON.stringify(decision.currencies) ||
+          JSON.stringify(requestPayload.payoutScopes) !== JSON.stringify(decision.payoutScopes) ||
+          requestPayload.effectiveFrom !== decision.effectiveFrom ||
+          requestPayload.expiresAt !== decision.expiresAt
         ) continue;
         return decision;
       }
