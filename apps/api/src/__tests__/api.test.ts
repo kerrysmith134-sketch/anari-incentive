@@ -2308,6 +2308,7 @@ describe("equity ledger", () => {
   it("vests grants and enforces exercise approval separation", async () => {
     const grant = await call("POST", "/api/v1/equity-grants", {
       personId: OWNER,
+      legalEntityRef: "ANARI_CN",
       grantCode: "OPT-2026-001",
       grantType: "OPTION",
       totalUnits: "10000",
@@ -2323,6 +2324,7 @@ describe("equity ledger", () => {
     const grantId = grant.body.data.id as string;
     const duplicate = await call("POST", "/api/v1/equity-grants", {
       personId: OWNER,
+      legalEntityRef: "ANARI_CN",
       grantCode: "OPT-2026-001",
       grantType: "OPTION",
       totalUnits: "100",
