@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { type QueryResultRow } from "pg";
 import { type InAppNotification } from "@anari/domain";
+import { resolveCycleReadinessNotificationKey } from "../notification-idempotency.js";
 import { PgStoreMeasurement } from "./measurement.js";
 import { iso, notFound } from "../pg-store-support.js";
 
@@ -22,12 +23,59 @@ export class PgStoreNotifications extends PgStoreMeasurement {
     idempotencyKey?: string;
   }): Promise<InAppNotification> {
     return this.tx(async (client) => {
-      if (input.idempotencyKey) {
+      let idempotencyKey = input.idempotencyKey;
+      if (
+        input.sourceType === "EVALUATION_CYCLE" &&
+        input.audience === "MANAGER" &&
+        input.sourceId &&
+        idempotencyKey?.startsWith(`cycle-readiness:${input.sourceId}:`)
+      ) {
+        // The lock makes state transition detection + notification insertion
+        // atomic across multiple Worker replicas for the same tenant/cycle.
+        await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+          `${this.tenantId}:cycle-readiness:${input.sourceId}`,
+        ]);
+        const prior = await client.query(
+          `SELECT * FROM notifications
+            WHERE tenant_id=$1
+              AND source_type='EVALUATION_CYCLE'
+              AND source_id=$2
+              AND audience='MANAGER'
+              AND recipient_person_id IS NULL
+              AND idempotency_key LIKE $3
+            ORDER BY created_at DESC, id DESC`,
+          [
+            this.tenantId,
+            input.sourceId,
+            `cycle-readiness:${input.sourceId}:%`,
+          ],
+        );
+        const resolution = resolveCycleReadinessNotificationKey({
+          sourceType: input.sourceType,
+          audience: input.audience,
+          sourceId: input.sourceId,
+          idempotencyKey,
+          existingKeys: prior.rows.flatMap((row) =>
+            row.idempotency_key ? [String(row.idempotency_key)] : [],
+          ),
+        });
+        if (resolution.kind === "UNCHANGED") {
+          const existing = prior.rows.find(
+            (row) => row.idempotency_key === resolution.idempotencyKey,
+          );
+          if (existing) return this.mapNotification(existing);
+        }
+        if (resolution.kind === "TRANSITION") {
+          idempotencyKey = resolution.idempotencyKey;
+        }
+      }
+
+      if (idempotencyKey) {
         const existing = await client.query(
           `SELECT * FROM notifications
             WHERE tenant_id = $1 AND idempotency_key = $2
             LIMIT 1`,
-          [this.tenantId, input.idempotencyKey],
+          [this.tenantId, idempotencyKey],
         );
         if (existing.rows[0]) return this.mapNotification(existing.rows[0]);
       }
@@ -48,7 +96,7 @@ export class PgStoreNotifications extends PgStoreMeasurement {
           input.body,
           input.sourceType ?? null,
           input.sourceId ?? null,
-          input.idempotencyKey ?? null,
+          idempotencyKey ?? null,
         ],
       );
       if (rows[0]) return this.mapNotification(rows[0]);
@@ -57,7 +105,7 @@ export class PgStoreNotifications extends PgStoreMeasurement {
         `SELECT * FROM notifications
           WHERE tenant_id = $1 AND idempotency_key = $2
           LIMIT 1`,
-        [this.tenantId, input.idempotencyKey],
+        [this.tenantId, idempotencyKey],
       );
       return this.mapNotification(raced.rows[0]);
     });

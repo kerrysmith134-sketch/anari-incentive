@@ -4039,6 +4039,36 @@ describe("in-app notifications", () => {
     expect(forbiddenCreate.statusCode).toBe(403);
   });
 
+  it("re-notifies when readiness returns to a previously seen state", async () => {
+    const digestA = "a".repeat(32);
+    const digestB = "b".repeat(32);
+    const createState = (digest: string, title: string) =>
+      appStore.createNotification({
+        audience: "MANAGER",
+        title,
+        body: title,
+        sourceType: "EVALUATION_CYCLE",
+        sourceId: CYCLE,
+        idempotencyKey: `cycle-readiness:${CYCLE}:${digest}`,
+      });
+
+    const firstA = await createState(digestA, "Blocked");
+    const unchangedA = await createState(digestA, "Blocked");
+    expect(unchangedA.id).toBe(firstA.id);
+    await appStore.markNotificationRead(firstA.id, OWNER, ["MANAGER"]);
+
+    const stateB = await createState(digestB, "Ready");
+    expect(stateB.id).not.toBe(firstA.id);
+    const secondA = await createState(digestA, "Blocked again");
+    expect(secondA.id).not.toBe(firstA.id);
+    expect(secondA.id).not.toBe(stateB.id);
+    expect(secondA.idempotencyKey).toContain(":transition:3:");
+    expect(secondA.status).toBe("UNREAD");
+
+    const unchangedSecondA = await createState(digestA, "Blocked again");
+    expect(unchangedSecondA.id).toBe(secondA.id);
+  });
+
   it("isolates manager audience broadcasts and per-person read receipts", async () => {
     const broadcast = await appStore.createNotification({
       audience: "MANAGER",

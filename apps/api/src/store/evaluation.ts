@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { resolveCycleReadinessNotificationKey } from "../notification-idempotency.js";
 import {
   assertTransition,
   evaluationCycleTransitions,
@@ -480,10 +481,47 @@ export function withEvaluation<TBase extends StoreCtor<StoreBase & AuditApi>>(Ba
     sourceId?: string;
     idempotencyKey?: string;
   }): Promise<InAppNotification> {
+    let idempotencyKey = input.idempotencyKey;
+    if (
+      input.sourceType === "EVALUATION_CYCLE" &&
+      input.audience === "MANAGER" &&
+      input.sourceId &&
+      idempotencyKey
+    ) {
+      const existingForCycle = [...this.notifications.values()]
+        .filter(
+          (candidate) =>
+            candidate.sourceType === "EVALUATION_CYCLE" &&
+            candidate.sourceId === input.sourceId &&
+            candidate.audience === "MANAGER" &&
+            candidate.recipientPersonId === undefined &&
+            candidate.idempotencyKey?.startsWith(`cycle-readiness:${input.sourceId}:`),
+        )
+        .reverse();
+      const resolution = resolveCycleReadinessNotificationKey({
+        sourceType: input.sourceType,
+        audience: input.audience,
+        sourceId: input.sourceId,
+        idempotencyKey,
+        existingKeys: existingForCycle.flatMap((candidate) =>
+          candidate.idempotencyKey ? [candidate.idempotencyKey] : [],
+        ),
+      });
+      if (resolution.kind === "UNCHANGED") {
+        const existing = existingForCycle.find(
+          (candidate) => candidate.idempotencyKey === resolution.idempotencyKey,
+        );
+        if (existing) return existing;
+      }
+      if (resolution.kind === "TRANSITION") {
+        idempotencyKey = resolution.idempotencyKey;
+      }
+    }
+
     // AUD-011：同租户同幂等键只产生一条通知（重复扫描去重）。
-    if (input.idempotencyKey) {
+    if (idempotencyKey) {
       const existing = [...this.notifications.values()].find(
-        (candidate) => candidate.idempotencyKey === input.idempotencyKey,
+        (candidate) => candidate.idempotencyKey === idempotencyKey,
       );
       if (existing) return existing;
     }
@@ -496,7 +534,7 @@ export function withEvaluation<TBase extends StoreCtor<StoreBase & AuditApi>>(Ba
       body: input.body,
       sourceType: input.sourceType,
       sourceId: input.sourceId,
-      idempotencyKey: input.idempotencyKey,
+      idempotencyKey,
       status: "UNREAD",
       createdAt: now(),
     };

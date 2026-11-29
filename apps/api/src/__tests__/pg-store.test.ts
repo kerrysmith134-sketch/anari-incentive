@@ -1046,6 +1046,37 @@ evidenceOpened: 1,rationale: "Self",
     ).rejects.toThrow();
   });
 
+  it("re-notifies a readiness state after an intervening state transition", async () => {
+    const cycleId = randomUUID();
+    const digestA = "a".repeat(32);
+    const digestB = "b".repeat(32);
+    const createState = (digest: string, title: string) =>
+      store.createNotification({
+        audience: "MANAGER",
+        title,
+        body: title,
+        sourceType: "EVALUATION_CYCLE",
+        sourceId: cycleId,
+        idempotencyKey: `cycle-readiness:${cycleId}:${digest}`,
+      });
+
+    const firstA = await createState(digestA, "Blocked");
+    const unchangedA = await createState(digestA, "Blocked");
+    expect(unchangedA.id).toBe(firstA.id);
+    await store.markNotificationRead(firstA.id, OWNER, ["MANAGER"]);
+
+    const stateB = await createState(digestB, "Ready");
+    expect(stateB.id).not.toBe(firstA.id);
+    const secondA = await createState(digestA, "Blocked again");
+    expect(secondA.id).not.toBe(firstA.id);
+    expect(secondA.id).not.toBe(stateB.id);
+    expect(secondA.idempotencyKey).toContain(":transition:3:");
+    expect(secondA.status).toBe("UNREAD");
+
+    const unchangedSecondA = await createState(digestA, "Blocked again");
+    expect(unchangedSecondA.id).toBe(secondA.id);
+  });
+
   it("stores an evidence graph with provenance and links", async () => {
     const workPackageId = await acceptedWorkPackage();
     const first = await store.createEvidence({
