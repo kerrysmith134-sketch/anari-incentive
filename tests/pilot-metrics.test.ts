@@ -774,6 +774,37 @@ describe("AUD-022 pilot metrics", () => {
     expect(report.financial.bridgeByType.REVENUE?.totalMicros).toBe("500000000000");
   });
 
+  it("fails closed on malformed reversals of non-GROSS_PROFIT financial facts", () => {
+    const baseGrossProfit = baseInputs().facts[0]!;
+    const revenue = {
+      id: "fact-revenue-invalid-reversal",
+      amount: "500000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVENUE",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const partialReversal = {
+      id: "fact-revenue-partial-reversal",
+      amount: "-450000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVERSAL",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      relatedFactId: revenue.id,
+      reversalOf: revenue.id,
+      payload: { relatedFactId: revenue.id },
+    };
+    const report = computePilotMetrics(
+      baseInputs({ facts: [baseGrossProfit, revenue, partialReversal] }),
+    );
+    expect(report.financial.verdict).toBe("FAIL");
+    expect(report.financial.detail).toContain("does not exactly negate source fact");
+  });
+
   it("does not let REVENUE alone satisfy the gross-profit reconciliation gate", () => {
     const report = computePilotMetrics(
       baseInputs({

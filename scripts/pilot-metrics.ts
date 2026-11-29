@@ -349,6 +349,43 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     factError = `mixed financial-fact currencies: ${[...factCurrencies].join("/")}`;
   }
 
+  // Validate every recognised linked reversal, including bridge fact types.
+  // A malformed revenue/cost reversal must not be silently presented as a
+  // trustworthy bridge disclosure just because it is outside gross profit.
+  for (const reversal of linkedReversals) {
+    if (postingStatusOf(reversal) !== "POSTED") continue;
+    const originalId = relatedFactIdOf(reversal);
+    const original = originalId ? directlyAttributedById.get(originalId) : undefined;
+    if (!original) continue;
+    if (
+      postingStatusOf(original) !== "POSTED" ||
+      original.qualityStatus !== "VALID" ||
+      reversal.qualityStatus !== "VALID" ||
+      !original.orderId?.trim() ||
+      !reversal.orderId?.trim() ||
+      original.orderId.trim() !== reversal.orderId.trim() ||
+      !original.currency?.trim() ||
+      !reversal.currency?.trim() ||
+      original.currency.trim().toUpperCase() !== reversal.currency.trim().toUpperCase()
+    ) {
+      factError = [
+        factError,
+        "posted reversal " + (reversal.id ?? "unknown") + " does not reference a POSTED VALID source with matching order and currency",
+      ].filter(Boolean).join("; ");
+      continue;
+    }
+    try {
+      if (amountToMicros(reversal.amount) !== -amountToMicros(original.amount)) {
+        factError = [
+          factError,
+          "posted reversal " + (reversal.id ?? "unknown") + " does not exactly negate source fact " + originalId,
+        ].filter(Boolean).join("; ");
+      }
+    } catch (error) {
+      factError = [factError, (error as Error).message].filter(Boolean).join("; ");
+    }
+  }
+
   const bridgeByType: Record<
     string,
     {
