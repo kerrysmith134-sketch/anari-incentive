@@ -824,7 +824,6 @@ export async function runShadowE2E(
             name: "ANARI anonymized shadow e2e",
             slug: "anonymized-shadow-e2e",
             modules: ["PAYROLL"],
-            settlementGo: true,
             persons: employees.map((employee) => ({
               id: String(employee.personId),
               employeeCode: String(employee.employeeCode),
