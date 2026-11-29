@@ -15,6 +15,7 @@ import {
   createBudgetPoolSchema,
 } from "@anari/contracts";
 import { ConflictError, NotFoundError } from "../../store.js";
+import { settlementBatchLegalEntityScope } from "../../settlement-source-scope.js";
 import {
   data,
   idOf,
@@ -223,9 +224,7 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
           executeCommand,
           async () => {
             const batch = await store.getSettlementBatch(idOf(request));
-            // SettlementBatch / SettlementLine do not yet persist an authoritative
-            // legal entity. Export/acknowledgement must remain NO-GO.
-            return { currency: batch.currency, legalEntityRefs: [] };
+            return settlementBatchLegalEntityScope(batch);
           },
         );
       }

@@ -109,6 +109,7 @@ import { adverseActionTransitions, assertTransition } from "@anari/domain";
 import { ConflictError, NotFoundError } from "../../store.js";
 import type { PlatformStore } from "../../platform-store.js";
 import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyReport, iso, isoDate, decimalText, addUtcMonths, computeEquityVesting, money } from "../shared.js";
+import type { SettlementContractCandidate } from "../../settlement-contracts.js";
 import type { SettlementPort } from "../../store-ports.js";
 import type { MemoryPlatformStoreBase, MemoryPlatformStoreBaseShape } from "./base.memory.js";
 
@@ -561,6 +562,28 @@ export function MemorySettlementMixin(Base: abstract new (...args: ConstructorPa
         notFound("EmploymentContract", contractId);
       }
       return contract;
+    }
+
+    /** Synchronous in-process snapshot consumed by the Memory IncentiveStore. */
+    listSettlementContractCandidates(
+      tenantId: string,
+      personIds: string[],
+    ): SettlementContractCandidate[] {
+      const selected = new Set(personIds);
+      return [...this.employmentContracts.values()]
+        .filter((contract) =>
+          contract.tenantId === tenantId && selected.has(contract.personId),
+        )
+        .map((contract) => ({
+          id: contract.id,
+          tenantId: contract.tenantId,
+          personId: contract.personId,
+          currency: contract.currency,
+          status: contract.status,
+          startDate: contract.startDate,
+          endDate: contract.endDate,
+          legalEntity: contract.legalEntity,
+        }));
     }
     
     async createPayrollRun(input: {

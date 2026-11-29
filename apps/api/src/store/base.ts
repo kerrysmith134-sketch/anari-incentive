@@ -35,8 +35,13 @@ import {
 import {
   DEFAULT_TENANT_ID,
   DEMO_CYCLE_ID,
+  ConflictError,
   now,
 } from "../store-support.js";
+import {
+  resolveSettlementContractBindings,
+  type SettlementContractCandidate,
+} from "../settlement-contracts.js";
 
 /**
  * Constructor type used by the domain mixins. The final `Store` class declares
@@ -47,6 +52,30 @@ export type StoreCtor<T = object> = new (...args: any[]) => T;
 /** Shared in-memory state and the few behaviours used across domains. */
 export class StoreBase {
   readonly ledger = new InMemoryLedger();
+  private settlementContractCandidateResolver?:
+    (personIds: string[]) => SettlementContractCandidate[];
+
+  setSettlementContractCandidateResolver(
+    resolver: (personIds: string[]) => SettlementContractCandidate[],
+  ): void {
+    this.settlementContractCandidateResolver = resolver;
+  }
+
+  protected resolveSettlementBindings(
+    cycle: { startsAt: string; endsAt: string },
+    entries: Array<{ personId: string; currency: string }>,
+  ) {
+    if (!this.settlementContractCandidateResolver) {
+      throw new ConflictError("SETTLEMENT_CONTRACT_RESOLVER_REQUIRED");
+    }
+    const personIds = [...new Set(entries.map((entry) => entry.personId))].sort();
+    return resolveSettlementContractBindings({
+      tenantId: this.tenantId,
+      cycle,
+      entries,
+      candidates: this.settlementContractCandidateResolver(personIds),
+    });
+  }
   protected readonly workPackages = new Map<string, WorkPackage>();
   protected readonly workPackageSnapshots = new Map<
     string,

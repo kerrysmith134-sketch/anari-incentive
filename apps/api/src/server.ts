@@ -46,7 +46,17 @@ const settlementExecutionPool = usePostgres
   : undefined;
 
 const resolveStore = (tenantId: string) =>
-  pool ? new PgStore(pool, tenantId) : new Store(tenantId);
+  pool
+    ? new PgStore(pool, tenantId)
+    : new Store(tenantId, (personIds) => {
+        if (!(platformStore instanceof MemoryPlatformStore)) {
+          throw new Error("Memory settlement requires MemoryPlatformStore");
+        }
+        return platformStore.listSettlementContractCandidates(
+          tenantId,
+          personIds,
+        );
+      });
 
 const defaultTenantId =
   process.env.DEFAULT_TENANT_ID ??

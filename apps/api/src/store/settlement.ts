@@ -96,6 +96,18 @@ export function withSettlement<TBase extends StoreCtor<StoreBase & LedgerApi>>(B
       );
     }
 
+    const cycle = this.evaluationCycles.get(input.cycleId);
+    if (!cycle || cycle.tenantId !== this.tenantId) {
+      throw new ConflictError(`SETTLEMENT_CYCLE_NOT_FOUND: ${input.cycleId}`);
+    }
+    const contractBindings = this.resolveSettlementBindings(
+      cycle,
+      eligible.map((entry) => ({
+        personId: entry.personId,
+        currency: entry.currency,
+      })),
+    );
+
     const timestamp = now();
     const id = randomUUID();
     const batchNo = input.batchNo ?? `SB-${Date.now()}-${id.slice(0, 8)}`;
@@ -108,6 +120,8 @@ export function withSettlement<TBase extends StoreCtor<StoreBase & LedgerApi>>(B
       batchId: id,
       ledgerId: entry.id,
       personId: entry.personId,
+      contractId: contractBindings.get(entry.personId)!.contractId,
+      legalEntityRef: contractBindings.get(entry.personId)!.legalEntityRef,
       amount: formatDecimal(parseDecimal(entry.amount)),
       currency: entry.currency,
       status: "PENDING",

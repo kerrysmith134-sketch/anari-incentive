@@ -13,6 +13,7 @@ import {
   acknowledgeSettlementExportSchema,
   recordSettlementExportSchema,
 } from "@anari/contracts";
+import { settlementBatchLegalEntityScope } from "../../settlement-source-scope.js";
 import {
   data,
   parse,
@@ -90,8 +91,7 @@ export function registerSettlementExportRoutes(deps: {
       },
       async () => {
         guardedBatch = await storeFor(request).getSettlementBatch(idOf(request));
-        // SettlementBatch has no authoritative legal-entity binding.
-        return { currency: guardedBatch.currency, legalEntityRefs: [] };
+        return settlementBatchLegalEntityScope(guardedBatch);
       },
     );
   });
@@ -142,8 +142,7 @@ export function registerSettlementExportRoutes(deps: {
           idOf(request),
         );
         const batch = await storeFor(request).getSettlementBatch(exportRecord.batchId);
-        // SettlementBatch has no authoritative legal-entity binding.
-        return { currency: batch.currency, legalEntityRefs: [] };
+        return settlementBatchLegalEntityScope(batch);
       },
     );
   });

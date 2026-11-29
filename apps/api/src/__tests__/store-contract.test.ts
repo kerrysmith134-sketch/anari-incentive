@@ -14,8 +14,10 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { expect, describe, it, afterAll } from "vitest";
 import { Store, ConflictError } from "../store.js";
+import type { SettlementContractCandidate } from "../settlement-contracts.js";
 import type { IncentiveStore } from "../store-interface.js";
 import { PgStore, DEMO_TENANT_ID, DEMO_REQUESTER_ID } from "../pg-store.js";
+import { PgPlatformStore } from "../platform-store.js";
 import { referencePolicy } from "../policy-registry.js";
 
 /**
@@ -1003,9 +1005,26 @@ function registerContractSuite(
   });
 }
 
+const memorySettlementContracts: SettlementContractCandidate[] = [OWNER, MEMBER].map(
+  (personId, index) => ({
+    id: `memory-settlement-contract-${index + 1}`,
+    tenantId: DEMO_TENANT_ID,
+    personId,
+    currency: "CNY",
+    status: "ACTIVE",
+    startDate: "2025-01-01T00:00:00.000Z",
+    legalEntity: "N-Perform Contract Entity",
+  }),
+);
 registerContractSuite(
   "MemoryStore 契约",
-  new Store(DEMO_TENANT_ID),
+  new Store(
+    DEMO_TENANT_ID,
+    (personIds) =>
+      memorySettlementContracts.filter((contract) =>
+        personIds.includes(contract.personId),
+      ),
+  ),
   { cycleId: DEMO_CYCLE_ID },
 );
 
@@ -1058,6 +1077,30 @@ describePg("PgStore 契约", () => {
       timezone: "Asia/Shanghai",
     });
     ctx.cycleId = cycle.id;
+
+    const platform = new PgPlatformStore(pool);
+    for (const personId of [OWNER, MEMBER]) {
+      await platform.createEmploymentContract({
+        tenantId: CONTRACT_TENANT_ID,
+        personId,
+        contractCode: `SETTLEMENT-CONTRACT-${personId.slice(-4)}-${randomUUID().slice(0, 8)}`,
+        employmentType: "FULL_TIME",
+        startDate: "2025-01-01T00:00:00.000Z",
+        workLocation: "Shanghai",
+        legalEntity: "N-Perform Contract Entity",
+        currency: "CNY",
+        fixedMonthlySalary: "10000",
+        minimumMonthlyWage: "2360",
+        taxRate: "0",
+        socialInsuranceRate: "0",
+        deductionCapRate: "0.5",
+        variableShareCapRate: "0.5",
+        deductionOrder: ["RECOVERY", "REVERSAL", "ADJUSTMENT", "OTHER"],
+        deductionTypeCaps: {},
+        smoothingThresholdRate: "0.5",
+        consentSignatureRef: `test-consent-${randomUUID()}`,
+      });
+    }
   });
   afterAll(async () => {
     await pool.end();

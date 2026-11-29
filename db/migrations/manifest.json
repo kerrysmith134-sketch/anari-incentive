@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-29T18:05:00.000Z",
+  "generatedAt": "2026-11-30T00:00:00.000Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -655,6 +655,11 @@
       "file": "131_strategic_pool_legal_entity_binding.sql",
       "bytes": 1742,
       "sha256": "3fa96ee2a925c8c3543d964d527cbe71eba63f745051b512c14fd227a6053de4"
+    },
+    {
+      "file": "132_settlement_line_contract_provenance.sql",
+      "bytes": 6806,
+      "sha256": "005247f285d5739ec9c37db80edfa6f12fa690b45516664df05db99e36cef1d4"
     }
   ]
 }
