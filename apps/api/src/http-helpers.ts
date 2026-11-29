@@ -81,6 +81,49 @@ export class SettlementGoRequiredError extends Error {
  * unexpired, non-revoked GO record whose pilot snapshot and hash chain verify.
  * The requested operation must also be included in the approved payout scope.
  */
+/**
+ * D-07 execution gate. The adapter holds a decision-row lock (or matching
+ * in-memory tenant mutex) until the complete protected operation resolves.
+ */
+export async function withSettlementGoExecution<T>(
+  request: FastifyRequest,
+  platformStore: Pick<PlatformStore, "withSettlementGoExecution">,
+  payoutScope: SettlementPayoutScope,
+  operation: () => Promise<T>,
+  scope?: {
+    currency?: string;
+    legalEntityRefs?: string[];
+  },
+): Promise<T> {
+  return platformStore.withSettlementGoExecution(
+    tenantOf(request),
+    async (decision) => {
+      if (!decision || !decision.payoutScopes.includes(payoutScope)) {
+        throw new SettlementGoRequiredError();
+      }
+      if (
+        scope?.currency &&
+        !decision.currencies.includes(scope.currency.trim().toUpperCase())
+      ) {
+        throw new SettlementGoRequiredError();
+      }
+      if (
+        scope?.legalEntityRefs &&
+        (
+          scope.legalEntityRefs.length === 0 ||
+          scope.legalEntityRefs.some(
+            (legalEntityRef) =>
+              !decision.legalEntityRefs.includes(legalEntityRef.trim()),
+          )
+        )
+      ) {
+        throw new SettlementGoRequiredError();
+      }
+      return operation();
+    },
+  );
+}
+
 export async function requireSettlementGo(
   request: FastifyRequest,
   platformStore: Pick<PlatformStore, "getActiveSettlementGo">,
