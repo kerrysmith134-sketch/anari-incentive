@@ -96,6 +96,9 @@ import type {
   PlatformPerson,
   PlatformTenant,
   PlatformUser,
+  PilotAcceptanceRun,
+  SettlementGoDecision,
+  SettlementGoEvent,
   SubscriptionPlan,
   TenantInvoice,
   TenantInvoiceLineItem,
@@ -143,6 +146,9 @@ import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyRepor
 export class MemoryPlatformStoreBase {
     protected readonly commandLocks = new Map<string, Promise<void>>();
     protected readonly tenants = new Map<string, PlatformTenant>();
+    protected readonly pilotAcceptanceRuns = new Map<string, PilotAcceptanceRun>();
+    protected readonly settlementGoDecisions = new Map<string, SettlementGoDecision>();
+    protected readonly settlementGoEvents = new Map<string, SettlementGoEvent>();
     protected readonly users = new Map<string, PlatformUser>();
     protected readonly memberships = new Map<string, PlatformMembership>();
     protected readonly persons = new Map<string, PlatformPerson>();
@@ -321,8 +327,6 @@ export class MemoryPlatformStoreBase {
         slug: string;
         /** AUD-017：扩展模块 capability（缺省 = P0-only）。 */
         modules?: string[];
-        /** D-07：是否已获正式结算 GO（demo 缺省 true）。 */
-        settlementGo?: boolean;
         persons?: Array<{
           id: string;
           employeeCode: string;
@@ -344,10 +348,7 @@ export class MemoryPlatformStoreBase {
       // AUD-017：demo/pilot 租户缺省开启扩展域（与 db/seed/001_demo.sql 一致）；
       // 显式传 modules: [] 即 P0-only（新租户生产默认）。
       settings: {
-        modules:
-          demo.modules ?? ["PAYROLL", "EQUITY", "STRATEGIC_POOL"],
-        // D-07：演示/试点租户已获结算 GO；新建租户默认只跑影子结算。
-        settlementGo: demo.settlementGo ?? true,
+        modules: demo.modules ?? ["PAYROLL", "EQUITY", "STRATEGIC_POOL"],
       },
       createdAt,
     });

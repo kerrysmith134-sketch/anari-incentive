@@ -2892,6 +2892,40 @@ export type AcknowledgeSettlementExportBody = z.infer<
   typeof acknowledgeSettlementExportSchema
 >;
 
+export const createSettlementGoRequestSchema = z.object({
+  pilotAcceptanceRunId: uuidSchema,
+  legalEntityRefs: z.array(z.string().trim().min(1).max(128)).min(1).max(100),
+  currencies: z.array(z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/)).min(1).max(50),
+  payoutScopes: z.array(z.enum([
+    "INCENTIVE_AWARD",
+    "SETTLEMENT_BATCH",
+    "PAYROLL",
+    "STRATEGIC_POOL",
+    "BOUNTY",
+  ])).min(1).max(5),
+  effectiveFrom: z.string().datetime({ offset: true }),
+  expiresAt: z.string().datetime({ offset: true }),
+}).strict().superRefine((value, context) => {
+  if (new Set(value.legalEntityRefs).size !== value.legalEntityRefs.length) {
+    context.addIssue({ code: "custom", path: ["legalEntityRefs"], message: "legal entity refs must be unique" });
+  }
+  if (new Set(value.currencies).size !== value.currencies.length) {
+    context.addIssue({ code: "custom", path: ["currencies"], message: "currencies must be unique" });
+  }
+  if (new Set(value.payoutScopes).size !== value.payoutScopes.length) {
+    context.addIssue({ code: "custom", path: ["payoutScopes"], message: "payout scopes must be unique" });
+  }
+  if (Date.parse(value.expiresAt) <= Date.parse(value.effectiveFrom)) {
+    context.addIssue({ code: "custom", path: ["expiresAt"], message: "expiry must be after effectiveFrom" });
+  }
+});
+export type CreateSettlementGoRequestBody = z.infer<typeof createSettlementGoRequestSchema>;
+
+export const settlementGoReasonSchema = z.object({
+  reason: z.string().trim().min(3).max(2000),
+}).strict();
+export type SettlementGoReasonBody = z.infer<typeof settlementGoReasonSchema>;
+
 /**
  * AUD-017 / D-04：租户模块 capability 开关。
  * P0 核心域永远启用；扩展域（薪酬含个税/股权/计费/战略池）默认关闭，

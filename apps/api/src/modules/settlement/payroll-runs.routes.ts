@@ -30,6 +30,7 @@ import {
   requireActor,
   requireActorRequired,  requireTenantModule,
   requireSettlementGo,
+  SettlementGoRequiredError,
 } from "../../http-helpers.js";
 
 /** 与 app.ts 中的 BadRequestError 同语义（协议层 400）。 */
@@ -86,6 +87,20 @@ export function registerPayrollRunRoutes(deps: {
   assertPayrollExportable: (run: PayrollRun) => void;
 }): FastifyPluginAsync {
   const { platformStore, storeFor, countEvent, ensureApproval, consumeApprovalForAction, assertExportAllowed, assertExportDlp, auditExport, exportHeaders, payrollRunForViewer, assertPayrollExportable } = deps;
+  const payrollGoScope = async (run: PayrollRun) => {
+    const lines = run.lines ?? [];
+    if (lines.length === 0 || lines.some((line) => !line.contractId)) {
+      throw new SettlementGoRequiredError();
+    }
+    const contracts = await Promise.all(
+      lines.map((line) => platformStore.getEmploymentContract(run.tenantId, line.contractId)),
+    );
+    const legalEntityRefs = contracts.map((contract) => contract.legalEntity ?? "");
+    if (legalEntityRefs.some((value) => !value.trim())) {
+      throw new SettlementGoRequiredError();
+    }
+    return { currency: run.currency, legalEntityRefs };
+  };
     return async (app: FastifyInstance) => {
     // AUD-017/D-04：薪酬发放批次为扩展域——未启用即 403 FEATURE_DISABLED。
     app.addHook("preHandler", async (request) => {
@@ -162,7 +177,8 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/export", async (request, reply) => {
     requireRoles(request, "manager", "finance");
-    await requireSettlementGo(request, platformStore);
+    const rawRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+    await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(rawRun));
     assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;
@@ -216,7 +232,8 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/bank-file", async (request, reply) => {
     requireRoles(request, "finance");
-    await requireSettlementGo(request, platformStore);
+    const rawRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+    await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(rawRun));
     assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;
@@ -289,7 +306,8 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/tax-filing", async (request, reply) => {
     requireRoles(request, "finance");
-    await requireSettlementGo(request, platformStore);
+    const rawRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+    await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(rawRun));
     assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;
@@ -598,7 +616,8 @@ export function registerPayrollRunRoutes(deps: {
   app.post("/api/v1/payroll-runs/:id/pay", async (request) => {
     requireRoles(request, "finance");
     // D-07：向员工实际支付属正式结算动作，需租户 GO。
-    await requireSettlementGo(request, platformStore);
+    const currentRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+    await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(currentRun));
     const run = await platformStore.payPayrollRun({
       tenantId: tenantOf(request),
       runId: idOf(request),
@@ -609,7 +628,8 @@ export function registerPayrollRunRoutes(deps: {
 
   app.post("/api/v1/payroll-runs/:id/reverse", async (request) => {
     requireRoles(request, "finance", "admin");
-    await requireSettlementGo(request, platformStore);
+    const currentRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+    await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(currentRun));
     const body = parse(reversePayrollRunSchema, request.body);
     const reversedBy = requireActorRequired(
       request,

@@ -318,9 +318,15 @@ export function registerRewardsRoutes(deps: {
     app.post("/api/v1/bounties/:id/accept", async (request) => {
       requireRoles(request, "manager", "finance");
       const body = parse(acceptBountySchema, request.body);
-      // A payment reference records the bounty as financially disbursed; do
-      // not allow that completion record while the tenant remains shadow-only.
-      if (body.paymentRef) await requireSettlementGo(request, platformStore);
+      // A payment reference records a real disbursement. Bind GO to the
+      // actual bounty currency; this legacy bounty record has no legal-entity
+      // field, so entity-level assignment remains a separate schema gap.
+      if (body.paymentRef) {
+        const bounty = await platformStore.getBounty(tenantOf(request), idOf(request));
+        await requireSettlementGo(request, platformStore, "BOUNTY", {
+          currency: bounty.currency,
+        });
+      }
       // NPV2-003：验收人必须是会话主体（平台管理员除外）。
       const bountyOwn = ownPersonId(request);
       if (bountyOwn && !isPlatformAdmin(request) && body.reviewerPersonId !== bountyOwn) {

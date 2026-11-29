@@ -5,6 +5,7 @@
 import type { ZodType } from "zod/v3";
 import type { FastifyRequest } from "fastify";
 import type { PlatformStore } from "./platform-store.js";
+import type { SettlementPayoutScope } from "@anari/domain";
 import { ForbiddenError } from "@anari/auth";
 
 /** 与 app.ts 中的 BadRequestError 同语义（协议层 400）。 */
@@ -75,21 +76,41 @@ export class SettlementGoRequiredError extends Error {
 }
 
 /**
- * D-07 闸门：租户 settings.settlementGo 必须为 true 才允许创建结算批次/
- * 导出/支付薪酬。demo/试点租户显式开启；新租户默认 false（只跑影子）。
- * 无租户记录（纯内存/开发模式）不阻断——生产路径始终有租户记录。
+ * D-07 fail-closed gate. A mutable tenant settings flag is never an
+ * authorization source: the decision must be supported by a persisted,
+ * unexpired, non-revoked GO record whose pilot snapshot and hash chain verify.
+ * The requested operation must also be included in the approved payout scope.
  */
 export async function requireSettlementGo(
   request: FastifyRequest,
-  platformStore: TenantModulesSource,
+  platformStore: Pick<PlatformStore, "getActiveSettlementGo">,
+  payoutScope: SettlementPayoutScope,
+  scope?: {
+    currency?: string;
+    legalEntityRefs?: string[];
+  },
 ): Promise<void> {
-  // Missing tenant records remain 404 (preserving tenant isolation); all
-  // lookup failures abort. Neither a missing row nor infrastructure failure
-  // may be interpreted as implicit GO authorization.
-  const tenant = await platformStore.getTenant(tenantOf(request));
-  const flag = (tenant.settings as { settlementGo?: unknown } | undefined)
-    ?.settlementGo;
-  if (flag !== true) throw new SettlementGoRequiredError();
+  const decision = await platformStore.getActiveSettlementGo(tenantOf(request));
+  if (!decision || !decision.payoutScopes.includes(payoutScope)) {
+    throw new SettlementGoRequiredError();
+  }
+  if (
+    scope?.currency &&
+    !decision.currencies.includes(scope.currency.trim().toUpperCase())
+  ) {
+    throw new SettlementGoRequiredError();
+  }
+  if (
+    scope?.legalEntityRefs &&
+    (
+      scope.legalEntityRefs.length === 0 ||
+      scope.legalEntityRefs.some(
+        (legalEntityRef) => !decision.legalEntityRefs.includes(legalEntityRef.trim()),
+      )
+    )
+  ) {
+    throw new SettlementGoRequiredError();
+  }
 }
 
 /** 租户 settings.modules（缺省 = P0-only，扩展模块全部关闭）。 */

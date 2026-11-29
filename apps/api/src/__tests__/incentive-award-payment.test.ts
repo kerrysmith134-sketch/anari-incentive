@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 /**
  * 迁移 117：奖励批次支付回执 / 对账 / GL 闭环。
  *
@@ -44,7 +45,7 @@ async function call(
 }
 
 /** 默认 DevHeaderAuthenticator：OWNER + admin（可创建/审批/导出/回执）。 */
-beforeEach(() => {
+beforeEach(async () => {
   platformStore = new MemoryPlatformStore({
     demoTenant: {
       id: TENANT,
@@ -57,6 +58,7 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: TENANT });
   app = buildApp(new Store(), undefined, undefined, platformStore);
 });
 

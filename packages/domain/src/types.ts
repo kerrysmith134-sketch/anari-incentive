@@ -2491,6 +2491,91 @@ export interface PlatformTenant {
   createdAt: string;
 }
 
+export type SettlementPayoutScope =
+  | "INCENTIVE_AWARD"
+  | "SETTLEMENT_BATCH"
+  | "PAYROLL"
+  | "STRATEGIC_POOL"
+  | "BOUNTY";
+
+export type SettlementGoStatus =
+  | "REQUESTED"
+  | "FINANCE_APPROVED"
+  | "MANAGEMENT_APPROVED"
+  | "APPROVED"
+  | "REJECTED"
+  | "REVOKED";
+
+export type SettlementGoApprovalStage = "FINANCE" | "MANAGEMENT" | "LEGAL";
+
+export interface PilotAcceptanceRun {
+  id: UUID;
+  tenantId: UUID;
+  cycleId: UUID;
+  verdict: "PASS" | "FAIL";
+  reportHash: string;
+  sourceSnapshotHash: string;
+  evidenceManifestHash: string;
+  report: Record<string, unknown>;
+  inputSnapshot: Record<string, unknown>;
+  recordedBy: UUID;
+  createdAt: string;
+}
+
+export interface SettlementGoDecision {
+  id: UUID;
+  tenantId: UUID;
+  pilotAcceptanceRunId: UUID;
+  cycleId: UUID;
+  reportHash: string;
+  sourceSnapshotHash: string;
+  evidenceManifestHash: string;
+  legalEntityRefs: string[];
+  currencies: string[];
+  payoutScopes: SettlementPayoutScope[];
+  effectiveFrom: string;
+  expiresAt: string;
+  status: SettlementGoStatus;
+  requestedBy: UUID;
+  requestedAt: string;
+  financeApprovedBy?: UUID;
+  financeApprovedAt?: string;
+  managementApprovedBy?: UUID;
+  managementApprovedAt?: string;
+  legalApprovedBy?: UUID;
+  legalApprovedAt?: string;
+  rejectedBy?: UUID;
+  rejectedAt?: string;
+  rejectedStage?: SettlementGoApprovalStage;
+  rejectionReason?: string;
+  revokedBy?: UUID;
+  revokedAt?: string;
+  revokeReason?: string;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+}
+
+export interface SettlementGoEvent {
+  id: UUID;
+  tenantId: UUID;
+  decisionId: UUID;
+  sequence: number;
+  eventType:
+    | "REQUESTED"
+    | "FINANCE_APPROVED"
+    | "MANAGEMENT_APPROVED"
+    | "LEGAL_APPROVED"
+    | "REJECTED"
+    | "REVOKED";
+  actorPersonId: UUID;
+  actorRole: string;
+  payload: Record<string, unknown>;
+  previousHash?: string;
+  eventHash: string;
+  createdAt: string;
+}
+
 export interface PlatformUser {
   id: UUID;
   email?: string;

@@ -87,6 +87,11 @@ import type {
   PlatformPerson,
   PlatformTenant,
   PlatformUser,
+  PilotAcceptanceRun,
+  SettlementGoApprovalStage,
+  SettlementGoDecision,
+  SettlementGoEvent,
+  SettlementPayoutScope,
   SubscriptionPlan,
   TenantInvoice,
   TenantInvoiceLineItem,
@@ -2136,6 +2141,50 @@ export interface TenantPort {
     tenantId: string;
     settings: Record<string, unknown>;
   }): Promise<PlatformTenant>;
+  recordPilotAcceptanceRun(input: {
+    tenantId: string;
+    cycleId: string;
+    verdict: "PASS" | "FAIL";
+    reportHash: string;
+    sourceSnapshotHash: string;
+    evidenceManifestHash: string;
+    report: Record<string, unknown>;
+    inputSnapshot: Record<string, unknown>;
+    recordedBy: string;
+  }): Promise<PilotAcceptanceRun>;
+  getPilotAcceptanceRun(tenantId: string, runId: string): Promise<PilotAcceptanceRun>;
+  createSettlementGoRequest(input: {
+    tenantId: string;
+    pilotAcceptanceRunId: string;
+    legalEntityRefs: string[];
+    currencies: string[];
+    payoutScopes: SettlementPayoutScope[];
+    effectiveFrom: string;
+    expiresAt: string;
+    requestedBy: string;
+  }): Promise<SettlementGoDecision>;
+  approveSettlementGo(input: {
+    tenantId: string;
+    decisionId: string;
+    stage: SettlementGoApprovalStage;
+    approvedBy: string;
+  }): Promise<SettlementGoDecision>;
+  rejectSettlementGo(input: {
+    tenantId: string;
+    decisionId: string;
+    stage: SettlementGoApprovalStage;
+    rejectedBy: string;
+    reason: string;
+  }): Promise<SettlementGoDecision>;
+  revokeSettlementGo(input: {
+    tenantId: string;
+    decisionId: string;
+    revokedBy: string;
+    reason: string;
+  }): Promise<SettlementGoDecision>;
+  getActiveSettlementGo(tenantId: string): Promise<SettlementGoDecision | null>;
+  listSettlementGoDecisions(tenantId: string): Promise<SettlementGoDecision[]>;
+  listSettlementGoEvents(tenantId: string, decisionId: string): Promise<SettlementGoEvent[]>;
   createSubscriptionPlan(input: {
     code: string;
     name: string;

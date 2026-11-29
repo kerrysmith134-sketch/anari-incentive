@@ -2,68 +2,128 @@
 
 ## Purpose
 
-The tenant-level settlement GO flag is a fail-closed release control. It prevents a tenant from moving from shadow-only calculations into financially operative payout, settlement, export, or acknowledgement paths before an explicit operational decision.
+The D-07 gate is an auditable, time-bounded authorization for financially operative settlement actions. It is not a mutable tenant setting and it does not replace batch approval, locked calculations, bank reconciliation, evidence validation, or individual payment controls.
 
-This flag is **not** a substitute for batch approval, a locked calculation, bank reconciliation, evidence validation, or legal/finance sign-off for an individual payment.
+A tenant without a valid GO decision remains NO-GO. Demo tenants are also NO-GO by default; enabling feature modules does not authorize payouts.
 
 ## Runtime contract
 
-The API requires all of the following:
+Each guarded route must satisfy all of the following:
 
-1. The authenticated request resolves to an existing tenant.
-2. The tenant's `settings.settlementGo` value is exactly boolean `true`.
-3. The tenant lookup completes successfully.
+1. The authenticated request resolves to the tenant owning the target object.
+2. A persisted D-07 decision exists with status `APPROVED`.
+3. The decision is within its `effectiveFrom` / `expiresAt` window and has not been revoked.
+4. Its pilot acceptance run is still the latest persisted run for that cycle.
+5. The run is a PASS and its report, source snapshot, and evidence-manifest hashes match the GO decision.
+6. Its append-only event chain verifies from the initial `REQUESTED` event through the four ordered events `FINANCE_APPROVED → MANAGEMENT_APPROVED → LEGAL_APPROVED`.
+7. The requester's identity and the three approvers are distinct.
+8. The approved `payoutScopes` contains the operation being attempted.
+9. The actual operation currency is included in the approved currency scope.
+10. Where the business object carries a legal-entity key, every affected entity is included in the approved legal-entity scope; missing or blank entity keys fail closed.
 
-Other outcomes are not authorization:
+A missing decision, expired or revoked decision, stale pilot snapshot, incomplete approvals, hash-chain mismatch, currency mismatch, missing entity key, or scope mismatch returns `403 SETTLEMENT_GO_REQUIRED`. Database and infrastructure errors propagate; they are never interpreted as authorization.
 
-- A tenant lookup that returns `NotFoundError` remains a normal `404 Not Found`.
-- Database and infrastructure errors propagate; they never grant access.
-- A missing, false, string, or otherwise non-boolean GO value is denied with `403 SETTLEMENT_GO_REQUIRED`.
+## Pilot acceptance evidence
 
-There is no catch-all or development-mode bypass in the GO guard.
+The report command can persist a report as an immutable acceptance candidate:
 
-## Where GO is enforced
+```bash
+DATABASE_URL=postgres://... npm run pilot:report -- \
+  --cycle <cycleId> \
+  --persist \
+  --recorded-by <tenantPersonId>
+```
 
-The current API gate covers these financially operative actions:
+The report hash is calculated over the structured acceptance report. The source-snapshot hash commits to the full input set used for the calculation; the evidence-manifest hash commits to financial facts, claims, work packages, evidence, and evaluation records. The database stores the full report and input snapshot as append-only records.
 
-- Incentive award batch export and acknowledgement, export-file download, and payment receipt/GL recording.
-- Settlement batch export and acknowledgement, settlement-export creation, and external acknowledgement.
-- Payroll CSV, bank-file, and tax-filing exports; payroll payment and reversal.
-- Strategic-pool case settlement.
-- Bounty acceptance when a `paymentRef` is supplied to record the disbursement.
+A PASS report is accepted for GO consideration only when:
+- all five overall gates are explicitly `PASS` (N/A is not GO);
+- per-order gross-profit reconciliation exists, every order has zero delta, and the overall financial delta is zero;
+- the manager-review gate reports zero pending and zero unmeasurable reviews; and
+- the report carries the required `NPV2-009-D07-v1` acceptance contract marker.
 
-Draft preparation, internal calculation, approval/locking workflows, and read-only reconciliation remain available where their own role, module, approval, and evidence controls permit them.
+A report marked FAIL can be retained for audit but can never support GO.
 
-## Protecting the control plane
+The CLI report is not itself an authorization. It only creates a durable acceptance record.
 
-The generic endpoint `POST /api/v1/platform/tenants/:id/settings` rejects writes to the protected `settlementGo` and `modules` keys.
+## Request and approval workflow
 
-Module changes must use the dedicated `PUT /api/v1/platform/tenants/:id/modules` route, which records the `TENANT_MODULE_FLAGS_UPDATED` audit event. The generic settings endpoint cannot be used to bypass that audit path.
+Tenant admin requests GO through:
 
-**There is currently no product API that grants or revokes settlement GO.** This is intentional until the dedicated GO decision workflow is implemented. A tenant administrator must not be able to self-authorize a production payout by changing an ordinary settings field. Do not treat a direct database edit as a supported activation procedure.
+`POST /api/v1/platform/tenants/:tenantId/settlement-go`
 
-The demo tenant is explicitly seeded with GO enabled for demonstration and automated test purposes. It must not be used as the production tenant or as evidence that a real tenant has completed its pilot acceptance process.
+The request binds:
+- the exact persisted pilot acceptance run and its three hashes;
+- one or more legal entity references;
+- the ISO 4217 currency scope;
+- one or more payout scopes (`INCENTIVE_AWARD`, `SETTLEMENT_BATCH`, `PAYROLL`, `STRATEGIC_POOL`, `BOUNTY`);
+- an effective start and expiry.
 
-## Required next control before production activation
+The ordered approval routes are:
 
-Implement a dedicated, auditable GO decision workflow before enabling live payouts for a real tenant. At minimum it should bind:
+- `POST /api/v1/platform/tenants/:tenantId/settlement-go/:decisionId/approve/finance` — explicit `finance` role.
+- `POST /api/v1/platform/tenants/:tenantId/settlement-go/:decisionId/approve/management` — explicit `manager` role.
+- `POST /api/v1/platform/tenants/:tenantId/settlement-go/:decisionId/approve/legal` — explicit `legal` role.
 
-- the tenant and the exact legal entity/entities in scope;
-- the accepted shadow-cycle identifier, source-data snapshot and evidence-manifest hashes;
-- finance, management, and legal approval identities and timestamps;
-- the approved currency, payout scope, and effective period;
-- expiry/review date, revocation reason, and immutable decision history;
-- separation of requester and approver, with no self-approval.
+The person identity is taken from the authenticated session, not from the request body. The requester and all approvers must be different people. Each stage can reject the request with a reason; a rejection is terminal. An approved decision can be revoked with a retained reason.
 
-The GO decision should reference a persisted PASS result from the pilot acceptance gates. A green CI run alone is not pilot acceptance. Any source-data change, material reconciliation variance, expired decision, or revoked approval must keep or return the tenant to NO-GO.
+Decision events are append-only and SHA-256 hash chained. Runtime authorization revalidates the event sequence, actor separation, pilot hashes, and expiry rather than trusting a standalone boolean or status column.
 
-## Pilot and release checklist
+Decision history and event history are available through:
 
-- [ ] Use a non-demo tenant with GO absent/false.
-- [ ] Complete the documented shadow cycle with real, anonymized ERP and bank evidence.
-- [ ] Verify order-level gross profit, reversals, credit notes, evidence membership, and claim-linked supplements.
-- [ ] Require every overall pilot acceptance gate to PASS; N/A is not GO.
-- [ ] Obtain finance, management, and legal sign-off with retained evidence.
-- [ ] Implement and use the dedicated GO decision workflow.
-- [ ] Exercise every guarded route in a production-like environment before allowing external payment execution.
-- [ ] Confirm bank execution remains separately controlled and independently reconciled.
+- `GET /api/v1/platform/tenants/:tenantId/settlement-go`
+- `GET /api/v1/platform/tenants/:tenantId/settlement-go/:decisionId/events`
+
+## Guarded actions and payout scope
+
+| Payout scope | Guarded actions |
+|---|---|
+| `INCENTIVE_AWARD` | Award batch export, acknowledgement, export download, and payment receipts |
+| `SETTLEMENT_BATCH` | Settlement batch export/acknowledgement and settlement export creation/external acknowledgement |
+| `PAYROLL` | Payroll CSV, bank and tax exports; payroll payment and reversal |
+| `STRATEGIC_POOL` | Strategic pool settlement |
+| `BOUNTY` | Bounty acceptance when a payment reference records disbursement |
+
+Draft preparation and internal calculation remain available without GO. An operator can prepare a settlement draft but cannot turn it into a payout/export/acknowledgement without the appropriate active scope.
+
+## Legal-entity binding and remaining schema gaps
+
+The runtime now resolves the entity dimension where the source record actually carries it:
+
+- Incentive award payment receipts require a non-empty `legalEntityId` on every payment and every ID must be in the approved GO scope.
+- Payroll exports, bank/tax files, payroll payment and reversal resolve each payroll line's employment contract and require every contract's `legalEntity` to be present and approved.
+- All guarded payout paths pass the actual batch/run/bounty/pool currency into the GO check.
+
+The following source objects still do not persist a sufficiently authoritative legal-entity reference at the payout object level:
+
+- Bounty disbursement records (`Bounty`).
+- Settlement batch lines/batches (`SettlementLine` / `SettlementBatch`).
+- Strategic pool settlement records (`StrategicPoolCase`).
+
+For these paths the current guard enforces payout category and currency, but cannot independently prove which legal entity owns the underlying obligation. They remain production NO-GO for multi-entity deployment until their schema and write paths bind a legal-entity reference to the source obligation and the guard passes that exact reference. Do not infer the legal entity from the tenant's list of allowed entities.
+
+## Storage and security
+
+- `pilot_acceptance_runs` is append-only.
+- `settlement_go_events` is append-only.
+- Tenant-scoped tables have RLS enabled and forced.
+- A partial unique index permits at most one in-flight request per tenant.
+- Approval state changes are performed transactionally with row locking and an audit-event append.
+- Generic tenant settings reject writes to protected `settlementGo` and `modules` keys. Even a direct legacy `settings.settlementGo = true` value is ignored by the runtime gate.
+- Feature-module flags and settlement GO are independent controls.
+
+## Production release conditions
+
+Do not enable live payout actions until all of these conditions are met:
+
+- [ ] PR #7 per-order financial reconciliation and PR #11 complete manager-review evidence are merged and deployed.
+- [ ] PR #9 route guards are merged and deployed.
+- [ ] The D-07 workflow migration has been applied and RLS/append-only protections verified in the production database.
+- [ ] The pilot report is generated from the intended tenant, cycle, real anonymized ERP/bank evidence and correct legal entities.
+- [ ] All five overall acceptance gates and every per-order financial comparison pass.
+- [ ] Finance, management, and legal approval are made by three distinct authenticated people.
+- [ ] All requested currencies, legal entities and payout scopes are explicitly approved.
+- [ ] Rejection, expiry, stale-snapshot invalidation, revocation, and wrong-scope denial are tested in a production-like environment.
+- [ ] Each guarded route is tested end-to-end; bank execution remains separately controlled and independently reconciled.
+
+A green CI run, a demo tenant, a feature-module flag, or an ordinary tenant setting is never evidence of production GO.
