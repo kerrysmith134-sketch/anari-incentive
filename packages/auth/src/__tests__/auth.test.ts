@@ -122,6 +122,57 @@ describe("OIDC authenticator", () => {
     expect(unapproved.allowedTenantIds).toBeUndefined();
   });
 
+  it("rejects malformed person identities instead of treating them as a service principal", async () => {
+    const { publicKey, privateKey } = await generateKeyPair("RS256");
+    const jwk = await exportJWK(publicKey);
+    const auth = new OidcJwtAuthenticator({
+      issuer: "https://issuer.example",
+      audience: "anari-incentive",
+      keyResolver: createLocalJWKSet({ keys: [{ ...jwk, alg: "RS256" }] }),
+      servicePrincipalClientIds: ["worker-client"],
+    });
+    const malformedPersonToken = await signTestToken(
+      privateKey,
+      {
+        sub: "worker-1",
+        tenant_id: "tenant-a",
+        person_id: 42,
+        azp: "worker-client",
+        tenant_ids: ["tenant-b"],
+      },
+      { issuer: "https://issuer.example", audience: "anari-incentive" },
+    );
+    await expect(
+      auth.authenticate({ authorization: `Bearer ${malformedPersonToken}` }),
+    ).rejects.toMatchObject({ code: "PERSON_CLAIM_INVALID" });
+
+    const blankTenantToken = await signTestToken(
+      privateKey,
+      {
+        sub: "worker-1",
+        tenant_id: "   ",
+        azp: "worker-client",
+      },
+      { issuer: "https://issuer.example", audience: "anari-incentive" },
+    );
+    await expect(
+      auth.authenticate({ authorization: `Bearer ${blankTenantToken}` }),
+    ).rejects.toMatchObject({ code: "TENANT_CLAIM_MISSING" });
+
+    const blankSubjectToken = await signTestToken(
+      privateKey,
+      {
+        sub: "",
+        tenant_id: "tenant-a",
+        azp: "worker-client",
+      },
+      { issuer: "https://issuer.example", audience: "anari-incentive" },
+    );
+    await expect(
+      auth.authenticate({ authorization: `Bearer ${blankSubjectToken}` }),
+    ).rejects.toMatchObject({ code: "SUBJECT_CLAIM_MISSING" });
+  });
+
   it("rejects malformed tenant scope on an allowlisted service token", async () => {
     const { publicKey, privateKey } = await generateKeyPair("RS256");
     const jwk = await exportJWK(publicKey);
