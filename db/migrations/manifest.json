@@ -617,7 +617,17 @@
       "sha256": "b562ddf3c67f57221291560fcb677bb15d899e4f7b5819e5d27926a1522dfe79"
     },
     {
-      "file": "124_settlement_go_decision_immutable_scope.sql",
+      "file": "124_equity_exercise_settlement_go.sql",
+      "bytes": 1452,
+      "sha256": "cdadb024a4e14abdcb909059bc5767032b02a1479177b9e752713646f0e07d8c"
+    },
+    {
+      "file": "125_settlement_go_authorization_immutable.sql",
+      "bytes": 1916,
+      "sha256": "0b005af96881d15c8079fe61ecb5585849efd844d52710b597fe3c00b0a53c71"
+    },
+    {
+      "file": "126_settlement_go_decision_immutable_scope.sql",
       "bytes": 8756,
       "sha256": "ad52b9d71fbf5eeac9a14a8e9a980c7f6ba90636e58cf32919716a6e9f763066"
     }
