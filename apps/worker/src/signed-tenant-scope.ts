@@ -5,25 +5,22 @@ import type { Authenticator, TokenProvider } from "@anari/auth";
  * to the API. The supplied authenticator must verify signature, issuer,
  * audience, service-principal client allowlist, and the signed tenant_ids claim.
  *
- * The verified scope is cached only while the token string is unchanged. When
- * the token provider rotates the token, the new token is verified before any
- * new tenant is scheduled or claimed.
+ * The exact bearer token is re-verified on every scope resolution. This
+ * intentionally re-checks exp/nbf even when a token provider accidentally
+ * returns the same token string after expiry; JWKS keys remain cached by jose.
  */
 export function createSignedTenantIdsProvider(
   tokenProvider: TokenProvider,
   authenticator: Authenticator,
   requiredPrimaryTenantId: string,
 ): () => Promise<string[]> {
-  let cachedToken: string | undefined;
-  let cachedTenantIds: string[] | undefined;
-
   return async () => {
     const token = await tokenProvider.getToken();
     if (typeof token !== "string" || token.trim().length === 0) {
       throw new Error("WORKER_TENANT_SCOPE_TOKEN_MISSING");
     }
 
-    if (token !== cachedToken || !cachedTenantIds) {
+    {
       const context = await authenticator.authenticate({
         authorization: `Bearer ${token}`,
       });
@@ -45,10 +42,7 @@ export function createSignedTenantIdsProvider(
       if (!tenantIds.includes(requiredPrimaryTenantId)) {
         throw new Error("WORKER_PRIMARY_TENANT_OUTSIDE_SIGNED_SCOPE");
       }
-      cachedToken = token;
-      cachedTenantIds = tenantIds;
+      return tenantIds;
     }
-
-    return [...cachedTenantIds];
   };
 }
