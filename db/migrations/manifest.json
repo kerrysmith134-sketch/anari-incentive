@@ -645,6 +645,11 @@
       "file": "129_award_line_legal_entity_binding.sql",
       "bytes": 1751,
       "sha256": "2d60fb0bc6e45fe517f6d1c28a48f4f38ca2d22b9d55a4017b8b91be8118369e"
+    },
+    {
+      "file": "130_award_line_batch_scope_immutable.sql",
+      "bytes": 1928,
+      "sha256": "0131f8796ac6e95b79985bfcd51111926d3e34807aa07455e87b69d7b8f57802"
     }
   ]
 }
