@@ -1061,7 +1061,7 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       unmeasurableReviews,
       medianMinutes: reviewMedian,
       verdict: reviewVerdict,
-      note: "DRAFT/SUBMITTED 残留直接 FAIL；已批准/被后续版本替代的决定按 reviewStartedAt→决定时间计时（历史缺字段时回退草稿 createdAt）；REJECTED 草稿按 createdAt→updatedAt 计时；无法配对或时间无效直接 FAIL。",
+      note: "DRAFT/SUBMITTED 残留直接 FAIL；已批准/被后续版本替代的决定优先按服务端 JEV HUMAN judgment.createdAt→决定时间计时（历史缺字段时回退草稿 createdAt）；REJECTED 草稿按 createdAt→updatedAt 计时；无法配对或时间无效直接 FAIL。",
     },
     dispute: {
       disputed,
