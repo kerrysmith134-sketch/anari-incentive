@@ -181,16 +181,44 @@ export class PgOutboxSource implements OutboxSource {
       /* ignore */
     }
   }
-  /** 发布回执必须再次按事件 ID + 租户 ID 定位，避免全局 ID 更新边界松散。 */
-  async markPublished(event: Pick<OutboxEvent, "id" | "tenantId">): Promise<void> {
+  /**
+   * Acknowledge only the event still leased to this worker. The signed scope
+   * is checked before opening the privileged platform transaction; the SQL
+   * then fences on id + tenant + worker + live lease + unpublished state.
+   */
+  async markPublished(
+    event: Pick<OutboxEvent, "id" | "tenantId">,
+    claim?: OutboxClaimContext,
+  ): Promise<void> {
+    if (!claim) {
+      throw new Error("OUTBOX_PUBLISH_SCOPE_REQUIRED");
+    }
+    const allowed =
+      ("tenantId" in claim && claim.tenantId === event.tenantId) ||
+      ("tenantIds" in claim && claim.tenantIds.includes(event.tenantId));
+    if (!allowed) {
+      throw new Error(
+        `OUTBOX_PUBLISH_TENANT_SCOPE_MISMATCH:${event.id}:${event.tenantId}`,
+      );
+    }
+    if (!claim.workerId.trim() || !Number.isSafeInteger(claim.leaseMs) || claim.leaseMs <= 0) {
+      throw new Error("OUTBOX_PUBLISH_CLAIM_INVALID");
+    }
+
     return this.platformTx(async (client) => {
       const result = await client.query(
-        "UPDATE outbox_events SET published_at = now() WHERE id=$1 AND tenant_id=$2",
-        [event.id, event.tenantId],
+        `UPDATE outbox_events
+            SET published_at = now()
+          WHERE id = $1
+            AND tenant_id = $2
+            AND claimed_by = $3
+            AND claimed_until > now()
+            AND published_at IS NULL`,
+        [event.id, event.tenantId, claim.workerId],
       );
       if (result.rowCount !== 1) {
         throw new Error(
-          `OUTBOX_PUBLISH_TENANT_MISMATCH:${event.id}:${event.tenantId}`,
+          `OUTBOX_PUBLISH_LEASE_MISMATCH:${event.id}:${event.tenantId}:${claim.workerId}`,
         );
       }
     });
