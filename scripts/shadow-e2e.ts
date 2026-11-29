@@ -870,20 +870,72 @@ export async function runShadowE2E(
           roles: ["admin", "platform_admin"],
         });
       } else {
+        const memoryGoRequesterId = randomUUID();
         platformStore = new MemoryPlatformStore({
           demoTenant: {
             id: tenantId,
             name: "ANARI anonymized shadow e2e",
             slug: "anonymized-shadow-e2e",
             modules: ["PAYROLL"],
-            settlementGo: true,
-            persons: employees.map((employee) => ({
-              id: String(employee.personId),
-              employeeCode: String(employee.employeeCode),
-              displayName: String(employee.displayName),
-            })),
+            persons: [
+              ...employees.map((employee) => ({
+                id: String(employee.personId),
+                employeeCode: String(employee.employeeCode),
+                displayName: String(employee.displayName),
+              })),
+              {
+                id: memoryGoRequesterId,
+                employeeCode: "GO-REQUESTER",
+                displayName: "Shadow E2E GO requester",
+              },
+            ],
           },
         });
+        const grantPayload = {
+          scopeMode: "TENANT_WIDE" as const,
+          pilotCycleId: "anonymized-shadow-memory-e2e",
+          periodStart: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+          periodEnd: new Date(Date.now() + 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+          legalEntityIds: ["ANARI-SHADOW-E2E"],
+          currency: "CNY",
+          sourceSnapshotHash: "a".repeat(64),
+          evidenceManifestHash: "b".repeat(64),
+          acceptanceReportHash: "c".repeat(64),
+          validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+          rationale: "Memory shadow E2E uses an explicit isolated three-role GO grant.",
+        };
+        const goRequest = await platformStore.createSettlementGoRequest({
+          tenantId,
+          payload: grantPayload,
+          payloadHash: sha256(grantPayload),
+          requestedBy: memoryGoRequesterId,
+          idempotencyKey: `shadow-e2e-memory-go-${randomUUID()}`,
+          requestExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        });
+        for (const seat of [
+          { role: "FINANCE" as const, employeeCode: "E001", actorRoles: ["finance"] },
+          { role: "MANAGEMENT" as const, employeeCode: "E002", actorRoles: ["manager"] },
+          { role: "LEGAL" as const, employeeCode: "E003", actorRoles: ["legal"] },
+        ]) {
+          const approver = employeeOf(seat.employeeCode);
+          await platformStore.decideSettlementGoRequest({
+            tenantId,
+            requestId: goRequest.id,
+            role: seat.role,
+            decision: "APPROVE",
+            approverPersonId: String(approver.personId),
+            payloadHash: goRequest.payloadHash,
+            reason: `${seat.role} approves the isolated in-memory shadow E2E.`,
+            actorRoles: seat.actorRoles,
+          });
+        }
+        const activeGo = await platformStore.getTenant(tenantId);
+        if (
+          activeGo.settings?.settlementGo !== true ||
+          activeGo.settings?.settlementGoRequestId !== goRequest.id
+        ) {
+          throw new Error("in-memory shadow E2E settlement GO did not activate");
+        }
         store = new Store();
         platformStoreLabel = "MemoryPlatformStore";
         storeLabel = "Store (in-memory business store)";
