@@ -52,7 +52,7 @@ export function registerSettlementExportRoutes(deps: {
   app.post("/api/v1/settlement-batches/:id/exports", async (request, reply) => {
     requireRoles(request, "finance");
     // D-07：结算导出属正式结算动作，需租户 GO。
-    await requireSettlementGo(request, platformStore);
+    await requireSettlementGo(request, platformStore, "SETTLEMENT_BATCH");
     const body = parse(recordSettlementExportSchema, request.body);
     const batch = await storeFor(request).getSettlementBatch(idOf(request));
     if (
@@ -109,7 +109,7 @@ export function registerSettlementExportRoutes(deps: {
 
   app.post("/api/v1/settlement-exports/:id/acknowledge", async (request) => {
     requireRoles(request, "finance");
-    await requireSettlementGo(request, platformStore);
+    await requireSettlementGo(request, platformStore, "SETTLEMENT_BATCH");
     const body = parse(acknowledgeSettlementExportSchema, request.body);
     return data(
       await platformStore.acknowledgeSettlementExport({
