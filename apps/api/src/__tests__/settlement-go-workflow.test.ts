@@ -190,6 +190,32 @@ describe("D-07 settlement GO decision workflow", () => {
     await expect(
       requireSettlementGo({ headers: {}, authContext: { tenantId: TENANT } } as never, platformStore),
     ).rejects.toMatchObject({ code: "SETTLEMENT_GO_REQUIRED" });
+
+    // A stale/corrupted mutable flag cannot reactivate a revoked decision.
+    await platformStore.updateTenantSettings({
+      tenantId: TENANT,
+      settings: {
+        settlementGo: true,
+        settlementGoRequestId: request.id,
+        settlementGoExpiresAt: body.validUntil,
+      },
+    });
+    await expect(
+      requireSettlementGo({ headers: {}, authContext: { tenantId: TENANT } } as never, platformStore),
+    ).rejects.toMatchObject({ code: "SETTLEMENT_GO_REQUIRED" });
+
+    // A fabricated decision ID is normalized to a GO denial, not an accidental allow.
+    await platformStore.updateTenantSettings({
+      tenantId: TENANT,
+      settings: {
+        settlementGo: true,
+        settlementGoRequestId: "00000000-0000-4000-8000-000000000999",
+        settlementGoExpiresAt: body.validUntil,
+      },
+    });
+    await expect(
+      requireSettlementGo({ headers: {}, authContext: { tenantId: TENANT } } as never, platformStore),
+    ).rejects.toMatchObject({ code: "SETTLEMENT_GO_REQUIRED" });
   });
 
   it("records rejection as terminal and never enables tenant settlement", async () => {

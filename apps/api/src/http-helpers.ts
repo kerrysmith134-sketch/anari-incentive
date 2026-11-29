@@ -6,6 +6,7 @@ import type { ZodType } from "zod/v3";
 import type { FastifyRequest } from "fastify";
 import type { PlatformStore } from "./platform-store.js";
 import { ForbiddenError } from "@anari/auth";
+import { NotFoundError } from "./store.js";
 
 /** 与 app.ts 中的 BadRequestError 同语义（协议层 400）。 */
 class BadRequestError extends Error {
@@ -104,9 +105,10 @@ export class SettlementGoRequiredError extends Error {
 }
 
 /**
- * D-07 闸门：租户 settings.settlementGo 必须为 true 才允许创建结算批次/
- * 导出/支付薪酬。demo/试点租户显式开启；新租户默认 false（只跑影子）。
- * 无租户记录（纯内存/开发模式）不阻断——生产路径始终有租户记录。
+ * D-07 gate: a real grant must resolve to a persisted ACTIVE three-role
+ * decision with a matching, future expiry. Only the explicit demo seed is
+ * exempt; missing tenants, missing decisions and infrastructure failures
+ * never grant access.
  */
 export async function requireSettlementGo(
   request: FastifyRequest,
@@ -134,13 +136,20 @@ export async function requireSettlementGo(
   ) {
     throw new SettlementGoRequiredError();
   }
-  const decision = await platformStore.getSettlementGoRequest(tenantOf(request), decisionId);
-  if (
-    decision.status !== "ACTIVE" ||
-    decision.payload.validUntil !== validUntil ||
-    Date.parse(decision.payload.validUntil ?? "") <= Date.now()
-  ) {
-    throw new SettlementGoRequiredError();
+  try {
+    const decision = await platformStore.getSettlementGoRequest(tenantOf(request), decisionId);
+    if (
+      decision.status !== "ACTIVE" ||
+      decision.payload.validUntil !== validUntil ||
+      Date.parse(decision.payload.validUntil ?? "") <= Date.now()
+    ) {
+      throw new SettlementGoRequiredError();
+    }
+  } catch (error) {
+    if (error instanceof NotFoundError) {
+      throw new SettlementGoRequiredError();
+    }
+    throw error;
   }
 }
 
