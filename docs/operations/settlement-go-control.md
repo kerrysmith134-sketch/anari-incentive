@@ -83,6 +83,7 @@ Decision history and event history are available through:
 | `PAYROLL` | Payroll CSV, bank and tax exports; payroll payment and reversal |
 | `STRATEGIC_POOL` | Strategic pool settlement |
 | `BOUNTY` | Bounty acceptance when a payment reference records disbursement |
+| `EQUITY_EXERCISE` | Approved employee equity exercise settlement; requires the grant's persisted legal entity |
 
 Draft preparation and internal calculation remain available without GO. An operator can prepare a settlement draft but cannot turn it into a payout/export/acknowledgement without the appropriate active scope.
 
