@@ -3294,11 +3294,14 @@ evidenceOpened: 1,rationale: "Self",
       exerciseId: exercise.id,
     });
     expect(settled.status).toBe("SETTLED");
-    expect(
-      (
-        await platform.listEquityExercises(DEMO_TENANT_ID, grant.id)
-      ).map((candidate) => candidate.id),
-    ).toEqual([exercise.id]);
+    const persistedExercises = await platform.listEquityExercises(
+      DEMO_TENANT_ID,
+      grant.id,
+    );
+    expect(persistedExercises.map((candidate) => candidate.id)).toEqual(
+      expect.arrayContaining([precisionExercise.id, exercise.id]),
+    );
+    expect(persistedExercises).toHaveLength(2);
   });
 
   it("runs the bounty lifecycle", async () => {
