@@ -327,6 +327,111 @@ describe("D-07 auditable settlement GO", () => {
     expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
   });
 
+  it("equity exercise settlement requires its own GO scope and a grant-bound legal entity", async () => {
+    const { app, platformStore, tenant, people, setActor } = await setup();
+    await platformStore.updateTenantSettings({
+      tenantId: tenant.id,
+      settings: { modules: ["PAYROLL", "STRATEGIC_POOL", "EQUITY"] },
+    });
+
+    const grantBase = {
+      tenantId: tenant.id,
+      personId: people.requester.id,
+      grantType: "OPTION" as const,
+      totalUnits: "100",
+      strikePrice: "1.00",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00.000Z",
+      vestingStart: "2025-01-01T00:00:00.000Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    };
+    // A legacy grant deliberately has no legal-entity binding. A tenant-level
+    // allowlist must never be used to infer which entity owns this obligation.
+    const legacyGrant = await platformStore.createEquityGrant({
+      ...grantBase,
+      grantCode: `EQ-LEGACY-${Date.now()}`,
+    });
+    const cnGrant = await platformStore.createEquityGrant({
+      ...grantBase,
+      grantCode: `EQ-CN-${Date.now()}`,
+      legalEntityRef: "ANARI_CN",
+    });
+    const hkGrant = await platformStore.createEquityGrant({
+      ...grantBase,
+      grantCode: `EQ-HK-${Date.now()}`,
+      legalEntityRef: "ANARI_HK",
+    });
+
+    const [legacyExercise, cnExercise, hkExercise] = await Promise.all([
+      platformStore.createEquityExercise({
+        tenantId: tenant.id,
+        grantId: legacyGrant.id,
+        units: "10",
+        requestedBy: people.requester.id,
+      }),
+      platformStore.createEquityExercise({
+        tenantId: tenant.id,
+        grantId: cnGrant.id,
+        units: "10",
+        requestedBy: people.requester.id,
+      }),
+      platformStore.createEquityExercise({
+        tenantId: tenant.id,
+        grantId: hkGrant.id,
+        units: "10",
+        requestedBy: people.requester.id,
+      }),
+    ]);
+    for (const exercise of [legacyExercise, cnExercise, hkExercise]) {
+      await platformStore.approveEquityExercise({
+        tenantId: tenant.id,
+        exerciseId: exercise.id,
+        approvedBy: people.finance.id,
+      });
+    }
+
+    const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
+    const request = await requestGo(app, tenant.id, pilot.id, ["EQUITY_EXERCISE"]);
+    expect(request.statusCode).toBe(201);
+    const decisionId = request.json().data.id as string;
+    for (const [stage, person, role] of [
+      ["finance", people.finance, "finance"],
+      ["management", people.management, "manager"],
+      ["legal", people.legal, "legal"],
+    ] as const) {
+      setActor(person.id, [role]);
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/v1/platform/tenants/${tenant.id}/settlement-go/${decisionId}/approve/${stage}`,
+        payload: {},
+      });
+      expect(response.statusCode).toBe(200);
+    }
+
+    setActor(people.finance.id, ["finance"]);
+    const legacy = await app.inject({
+      method: "POST",
+      url: `/api/v1/equity-exercises/${legacyExercise.id}/settle`,
+    });
+    expect(legacy.statusCode).toBe(403);
+    expect(legacy.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    const matching = await app.inject({
+      method: "POST",
+      url: `/api/v1/equity-exercises/${cnExercise.id}/settle`,
+    });
+    expect(matching.statusCode).toBe(200);
+    expect(matching.json().data.status).toBe("SETTLED");
+
+    const wrongEntity = await app.inject({
+      method: "POST",
+      url: `/api/v1/equity-exercises/${hkExercise.id}/settle`,
+    });
+    expect(wrongEntity.statusCode).toBe(403);
+    expect(wrongEntity.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+  });
+
   it("a stage rejection is terminal and produces an auditable event", async () => {
     const { app, platformStore, tenant, people, setActor } = await setup();
     const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
