@@ -95,13 +95,14 @@ export class PgOutboxSource implements OutboxSource {
       for (const row of rows) {
         const updated = await client.query(
           `UPDATE outbox_events
-              SET claimed_by = $2, claimed_until = $3,
+              SET claimed_by = $2,
+                  claimed_until = now() + ($3::bigint * interval '1 millisecond'),
                   attempt_count = attempt_count + 1
             WHERE id = $1 AND tenant_id = $4`,
           [
             row.id,
             input.workerId,
-            new Date(Date.now() + input.leaseMs).toISOString(),
+            input.leaseMs,
             row.tenant_id,
           ],
         );
