@@ -106,8 +106,8 @@ The runtime now resolves the entity dimension where the source record actually c
 
 - Incentive award payment receipts require a non-empty `legalEntityId` on every payment and every ID must be in the approved GO scope. Both Memory and PostgreSQL adapters now reject missing/blank values even when called directly; they no longer synthesize `DEFAULT`. This is a presence/scope check, not yet proof that the submitted entity belongs to the award obligation.
 - Payroll exports, bank/tax files, payroll payment and reversal resolve each payroll line's employment contract and require every contract's `legalEntity` to be present and approved.
-- Equity exercise settlement resolves the source `EquityGrant.legalEntityRef`; newly created grants require an explicit nonblank entity reference, while historical grants with a NULL entity remain NO-GO. No entity is inferred from tenant settings.
-- All guarded payout paths pass the actual batch/run/bounty/pool currency into the GO check.
+- Equity exercise settlement resolves the source `EquityGrant.legalEntityRef` inside the execution lock; newly created grants require an explicit nonblank entity reference at both the API contract and Memory/PostgreSQL adapter boundaries, while historical grants with a NULL entity remain NO-GO. The adapter maps the persisted `legal_entity_ref` column back into the domain record. No entity is inferred from tenant settings.
+- All guarded payout paths resolve the actual source currency inside the execution lock. The `EQUITY_EXERCISE` payout scope is accepted by the domain type, request contract and OpenAPI schema; the maximum scope count is six.
 
 The following source objects still do not persist a sufficiently authoritative legal-entity reference at the payout object level:
 
