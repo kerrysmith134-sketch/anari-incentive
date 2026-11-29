@@ -1660,6 +1660,10 @@ export async function runShadowE2E(
           "/api/v1/evaluation-cycles",
         );
         state.cycleId = String(cycle.id);
+        const platformStore = state.platformStore;
+        if (!platformStore) {
+          throw new Error("shadow E2E platform store was not initialized before D-07");
+        }
 
         // This anonymized scenario is a test-only tenant. It deliberately
         // persists a clearly marked synthetic PASS snapshot and exercises the
