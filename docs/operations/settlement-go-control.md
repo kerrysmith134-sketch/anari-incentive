@@ -98,6 +98,7 @@ The runtime now resolves the entity dimension where the source record actually c
 
 The following source objects still do not persist a sufficiently authoritative legal-entity reference at the payout object level:
 
+- Incentive award batch export/download (`IncentiveAwardBatch` / batch lines). Payment receipts carry `legalEntityId`, but that evidence is written after export and cannot prove which entity owned the exported instruction at export time.
 - Bounty disbursement records (`Bounty`).
 - Settlement batch lines/batches (`SettlementLine` / `SettlementBatch`).
 - Strategic pool settlement records (`StrategicPoolCase`).
