@@ -44,7 +44,7 @@ import {
   requireActor,
   requireActorRequired,
   requireTenantModule,
-  requireSettlementGo,
+  withSettlementGoExecution,
 } from "../../http-helpers.js";
 
 export function registerRewardsRoutes(deps: {
@@ -321,12 +321,6 @@ export function registerRewardsRoutes(deps: {
       // A payment reference records a real disbursement. Bind GO to the
       // actual bounty currency; this legacy bounty record has no legal-entity
       // field, so entity-level assignment remains a separate schema gap.
-      if (body.paymentRef) {
-        const bounty = await platformStore.getBounty(tenantOf(request), idOf(request));
-        await requireSettlementGo(request, platformStore, "BOUNTY", {
-          currency: bounty.currency,
-        });
-      }
       // NPV2-003：验收人必须是会话主体（平台管理员除外）。
       const bountyOwn = ownPersonId(request);
       if (bountyOwn && !isPlatformAdmin(request) && body.reviewerPersonId !== bountyOwn) {
@@ -334,15 +328,23 @@ export function registerRewardsRoutes(deps: {
           "bounty acceptance must use the authenticated identity",
         );
       }
-      return data(
-        await platformStore.acceptBounty({
-          tenantId: tenantOf(request),
-          bountyId: idOf(request),
-          reviewerPersonId: body.reviewerPersonId,
-          paymentRef: body.paymentRef,
-        }),
-        request,
-      );
+      const accept = () => platformStore.acceptBounty({
+        tenantId: tenantOf(request),
+        bountyId: idOf(request),
+        reviewerPersonId: body.reviewerPersonId,
+        paymentRef: body.paymentRef,
+      });
+      if (body.paymentRef) {
+        const bounty = await platformStore.getBounty(tenantOf(request), idOf(request));
+        return withSettlementGoExecution(
+          request,
+          platformStore,
+          "BOUNTY",
+          async () => data(await accept(), request),
+          { currency: bounty.currency },
+        );
+      }
+      return data(await accept(), request);
     });
 
     app.post("/api/v1/bounties/:id/cancel", async (request) => {
