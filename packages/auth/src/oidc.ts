@@ -51,8 +51,18 @@ export class OidcJwtAuthenticator implements Authenticator {
         audience: this.options.audience,
       });
       const tenantId = payload[this.options.tenantClaim ?? "tenant_id"];
-      if (typeof tenantId !== "string" || tenantId.length === 0) {
-        throw new AuthError("TENANT_CLAIM_MISSING", "token has no tenant claim");
+      if (
+        typeof tenantId !== "string" ||
+        tenantId.trim().length === 0 ||
+        tenantId.trim() !== tenantId
+      ) {
+        throw new AuthError(
+          "TENANT_CLAIM_MISSING",
+          "token must carry a canonical non-empty tenant claim",
+        );
+      }
+      if (typeof payload.sub !== "string" || payload.sub.trim().length === 0) {
+        throw new AuthError("SUBJECT_CLAIM_MISSING", "token has no valid subject claim");
       }
       const rawRoles = payload.roles;
       const roles = Array.isArray(rawRoles)
@@ -60,11 +70,23 @@ export class OidcJwtAuthenticator implements Authenticator {
         : typeof rawRoles === "string"
           ? [rawRoles]
           : [];
-      const personId = payload[this.options.personClaim ?? "person_id"];
+      const rawPersonId = payload[this.options.personClaim ?? "person_id"];
+      if (
+        rawPersonId !== undefined &&
+        rawPersonId !== null &&
+        (typeof rawPersonId !== "string" ||
+          (rawPersonId.length > 0 && rawPersonId.trim().length === 0))
+      ) {
+        throw new AuthError(
+          "PERSON_CLAIM_INVALID",
+          "person identity claim must be a non-empty string or absent",
+        );
+      }
+      const personId = typeof rawPersonId === "string" ? rawPersonId : undefined;
       const azp = typeof payload.azp === "string" ? payload.azp : undefined;
       const allowed = this.options.servicePrincipalClientIds ?? [];
       const servicePrincipal =
-        (typeof personId !== "string" || personId.length === 0) &&
+        (personId === undefined || personId.length === 0) &&
         azp !== undefined &&
         allowed.includes(azp);
       let allowedTenantIds: string[] | undefined;
@@ -94,7 +116,7 @@ export class OidcJwtAuthenticator implements Authenticator {
       }
       return {
         tenantId,
-        userId: String(payload.sub ?? ""),
+        userId: payload.sub,
         roles,
         ...(typeof personId === "string" && personId.length > 0
           ? { personId }
