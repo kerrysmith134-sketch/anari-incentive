@@ -117,6 +117,99 @@ import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyRepor
 import type { TenantPort } from "../../store-ports.js";
 import type { PgPlatformStoreBase, PgPlatformStoreBaseShape } from "./base.postgres.js";
 
+function mapPilotAcceptanceRun(row: QueryResultRow): PilotAcceptanceRun {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    cycleId: row.cycle_id,
+    verdict: row.verdict,
+    reportHash: String(row.report_hash).trim(),
+    sourceSnapshotHash: String(row.source_snapshot_hash).trim(),
+    evidenceManifestHash: String(row.evidence_manifest_hash).trim(),
+    report: (row.report ?? {}) as Record<string, unknown>,
+    inputSnapshot: (row.input_snapshot ?? {}) as Record<string, unknown>,
+    recordedBy: row.recorded_by,
+    createdAt: iso(row.created_at) ?? new Date().toISOString(),
+  };
+}
+
+function mapSettlementGoDecision(row: QueryResultRow): SettlementGoDecision {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    pilotAcceptanceRunId: row.pilot_acceptance_run_id,
+    cycleId: row.cycle_id,
+    reportHash: String(row.report_hash).trim(),
+    sourceSnapshotHash: String(row.source_snapshot_hash).trim(),
+    evidenceManifestHash: String(row.evidence_manifest_hash).trim(),
+    legalEntityRefs: (row.legal_entity_refs ?? []) as string[],
+    currencies: (row.currencies ?? []) as string[],
+    payoutScopes: (row.payout_scopes ?? []) as SettlementPayoutScope[],
+    effectiveFrom: iso(row.effective_from) ?? new Date().toISOString(),
+    expiresAt: iso(row.expires_at) ?? new Date().toISOString(),
+    status: row.status,
+    requestedBy: row.requested_by,
+    requestedAt: iso(row.requested_at) ?? new Date().toISOString(),
+    financeApprovedBy: row.finance_approved_by ?? undefined,
+    financeApprovedAt: iso(row.finance_approved_at),
+    managementApprovedBy: row.management_approved_by ?? undefined,
+    managementApprovedAt: iso(row.management_approved_at),
+    legalApprovedBy: row.legal_approved_by ?? undefined,
+    legalApprovedAt: iso(row.legal_approved_at),
+    rejectedBy: row.rejected_by ?? undefined,
+    rejectedAt: iso(row.rejected_at),
+    rejectedStage: row.rejected_stage ?? undefined,
+    rejectionReason: row.rejection_reason ?? undefined,
+    revokedBy: row.revoked_by ?? undefined,
+    revokedAt: iso(row.revoked_at),
+    revokeReason: row.revoke_reason ?? undefined,
+    createdAt: iso(row.created_at) ?? new Date().toISOString(),
+    updatedAt: iso(row.updated_at) ?? new Date().toISOString(),
+    version: Number(row.version),
+  };
+}
+
+function mapSettlementGoEvent(row: QueryResultRow): SettlementGoEvent {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    decisionId: row.decision_id,
+    sequence: Number(row.sequence),
+    eventType: row.event_type,
+    actorPersonId: row.actor_person_id,
+    actorRole: row.actor_role,
+    payload: (row.payload ?? {}) as Record<string, unknown>,
+    previousHash: row.previous_hash ? String(row.previous_hash).trim() : undefined,
+    eventHash: String(row.event_hash).trim(),
+    createdAt: iso(row.created_at) ?? new Date().toISOString(),
+  };
+}
+
+function verifySettlementGoEventChain(events: SettlementGoEvent[]): boolean {
+  let previousHash: string | undefined;
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index]!;
+    if (
+      event.sequence !== index + 1 ||
+      event.previousHash !== previousHash
+    ) return false;
+    const core = {
+      tenantId: event.tenantId,
+      decisionId: event.decisionId,
+      sequence: event.sequence,
+      eventType: event.eventType,
+      actorPersonId: event.actorPersonId,
+      actorRole: event.actorRole,
+      payload: event.payload,
+      previousHash: event.previousHash,
+      createdAt: event.createdAt,
+    };
+    if (sha256(core) !== event.eventHash) return false;
+    previousHash = event.eventHash;
+  }
+  return events.length > 0 && events[0]!.eventType === "REQUESTED";
+}
+
 export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters<typeof PgPlatformStoreBase>) => PgPlatformStoreBaseShape) {
   return class extends Base implements TenantPort {
     
