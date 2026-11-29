@@ -63,6 +63,10 @@ const TENANT = "tenant-demo";
 const RUBRIC_VERSION_ID = "44444444-4444-4444-8444-444444444444";
 const POLICY_VERSION_ID = "33333333-3333-4333-8333-333333333333";
 
+function sha256Hex(value: unknown): string {
+  return sha256(value).replace(/^sha256:/, "");
+}
+
 export interface Check {
   id: string;
   ok: boolean;
@@ -1656,6 +1660,108 @@ export async function runShadowE2E(
           "/api/v1/evaluation-cycles",
         );
         state.cycleId = String(cycle.id);
+
+        // This anonymized scenario is a test-only tenant. It deliberately
+        // persists a clearly marked synthetic PASS snapshot and exercises the
+        // real D-07 approval state machine before the later award payout steps.
+        const d07Finance = await platformStore.createPerson({
+          tenantId,
+          employeeCode: "D07-FINANCE",
+          displayName: "Synthetic D-07 Finance Approver",
+        });
+        const d07Management = await platformStore.createPerson({
+          tenantId,
+          employeeCode: "D07-MANAGEMENT",
+          displayName: "Synthetic D-07 Management Approver",
+        });
+        const d07Legal = await platformStore.createPerson({
+          tenantId,
+          employeeCode: "D07-LEGAL",
+          displayName: "Synthetic D-07 Legal Approver",
+        });
+        const d07Report = {
+          acceptanceContractVersion: "NPV2-009-D07-v1",
+          pass: true,
+          financial: {
+            verdict: "PASS",
+            deltaMicros: "0",
+            byOrder: [
+              { orderId: "ANON-SHADOW-E2E-ORDER", verdict: "PASS", deltaMicros: "0" },
+            ],
+          },
+          evidenceCoverage: { verdict: "PASS" },
+          supplement: { verdict: "PASS" },
+          review: {
+            verdict: "PASS",
+            pendingDrafts: 0,
+            unmeasurableReviews: 0,
+          },
+          dispute: { verdict: "PASS" },
+          fixtureOnly: true,
+          evidenceNote: "Synthetic acceptance record for the isolated anonymized E2E tenant; not production evidence.",
+        };
+        const d07Pilot = await platformStore.recordPilotAcceptanceRun({
+          tenantId,
+          cycleId: state.cycleId,
+          verdict: "PASS",
+          reportHash: sha256Hex(d07Report),
+          sourceSnapshotHash: sha256Hex({
+            scenario: "anonymized-shadow-e2e",
+            cycleId: state.cycleId,
+            fixtures: fixtureHashes,
+          }),
+          evidenceManifestHash: sha256Hex({
+            scenario: "anonymized-shadow-e2e",
+            fixtures: fixtureHashes,
+            financialFacts: [],
+            evidenceRefs: [],
+          }),
+          report: d07Report,
+          inputSnapshot: {
+            synthetic: true,
+            cycleId: state.cycleId,
+            fixtureHashes,
+          },
+          recordedBy: String(employeeOf("E001").personId),
+        });
+        const d07Request = await platformStore.createSettlementGoRequest({
+          tenantId,
+          pilotAcceptanceRunId: d07Pilot.id,
+          legalEntityRefs: ["ENTITY-CN-01", "ENTITY-US-01"],
+          currencies: ["CNY", "USD"],
+          payoutScopes: ["INCENTIVE_AWARD"],
+          effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
+          expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+          requestedBy: String(employeeOf("E001").personId),
+        });
+        await platformStore.approveSettlementGo({
+          tenantId,
+          decisionId: d07Request.id,
+          stage: "FINANCE",
+          approvedBy: d07Finance.id,
+        });
+        await platformStore.approveSettlementGo({
+          tenantId,
+          decisionId: d07Request.id,
+          stage: "MANAGEMENT",
+          approvedBy: d07Management.id,
+        });
+        await platformStore.approveSettlementGo({
+          tenantId,
+          decisionId: d07Request.id,
+          stage: "LEGAL",
+          approvedBy: d07Legal.id,
+        });
+        const activeD07 = await platformStore.getActiveSettlementGo(tenantId);
+        rec.equal("policy.d07.syntheticPilotPersisted", d07Pilot.verdict, "PASS");
+        rec.equal("policy.d07.approvalChainActive", activeD07?.id, d07Request.id);
+        rec.equal("policy.d07.approverCount", new Set([
+          d07Request.requestedBy,
+          d07Request.financeApprovedBy,
+          d07Request.managementApprovedBy,
+          d07Request.legalApprovedBy,
+        ]).size, 4);
+
         rec.equal("policy.cycle.type", "MONTHLY", cycle.cycleType);
         rec.equal(
           "policy.cycle.policyVersionId",
