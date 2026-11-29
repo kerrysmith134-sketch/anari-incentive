@@ -5238,6 +5238,26 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
   const goPool = createPlatformPool(databaseUrl);
   const platformStore = new PgPlatformStore(goPool);
 
+  async function withGoTenantContext<T>(
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await goPool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+        DEMO_TENANT_ID,
+      ]);
+      const result = await operation(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   afterAll(async () => {
     await goPool.end();
   });
@@ -5364,16 +5384,27 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     expect(events[2]?.previousHash).toBe(events[1]?.eventHash);
     expect(events[3]?.previousHash).toBe(events[2]?.eventHash);
 
-    await expect(
-      goPool.query(
-        "UPDATE pilot_acceptance_runs SET verdict='FAIL' WHERE tenant_id=$1 AND id=$2",
+    const visiblePilotRows = await withGoTenantContext((client) =>
+      client.query(
+        "SELECT id FROM pilot_acceptance_runs WHERE tenant_id=$1 AND id=$2",
         [DEMO_TENANT_ID, pilotRun.id],
+      ),
+    );
+    expect(visiblePilotRows.rows).toHaveLength(1);
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          "UPDATE pilot_acceptance_runs SET verdict='FAIL' WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, pilotRun.id],
+        ),
       ),
     ).rejects.toThrow(/append-only/);
     await expect(
-      goPool.query(
-        "UPDATE settlement_go_events SET actor_role='TAMPERED' WHERE tenant_id=$1 AND decision_id=$2",
-        [DEMO_TENANT_ID, requested.id],
+      withGoTenantContext((client) =>
+        client.query(
+          "UPDATE settlement_go_events SET actor_role='TAMPERED' WHERE tenant_id=$1 AND decision_id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
       ),
     ).rejects.toThrow(/append-only/);
 
@@ -5388,25 +5419,33 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     ];
     for (const statement of immutableScopeUpdates) {
       await expect(
-        goPool.query(statement, [DEMO_TENANT_ID, requested.id]),
+        withGoTenantContext((client) =>
+          client.query(statement, [DEMO_TENANT_ID, requested.id]),
+        ),
       ).rejects.toThrow(/authorization scope is immutable/);
     }
     await expect(
-      goPool.query(
-        "UPDATE settlement_go_decisions SET status='REQUESTED', version=version+1 WHERE tenant_id=$1 AND id=$2",
-        [DEMO_TENANT_ID, requested.id],
+      withGoTenantContext((client) =>
+        client.query(
+          "UPDATE settlement_go_decisions SET status='REQUESTED', version=version+1 WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
       ),
     ).rejects.toThrow(/invalid settlement GO decision transition/);
     await expect(
-      goPool.query(
-        "DELETE FROM settlement_go_decisions WHERE tenant_id=$1 AND id=$2",
-        [DEMO_TENANT_ID, requested.id],
+      withGoTenantContext((client) =>
+        client.query(
+          "DELETE FROM settlement_go_decisions WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
       ),
     ).rejects.toThrow(/cannot be deleted/);
     await expect(
-      goPool.query(
-        "INSERT INTO settlement_go_decisions SELECT * FROM settlement_go_decisions WHERE tenant_id=$1 AND id=$2",
-        [DEMO_TENANT_ID, requested.id],
+      withGoTenantContext((client) =>
+        client.query(
+          "INSERT INTO settlement_go_decisions SELECT * FROM settlement_go_decisions WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
       ),
     ).rejects.toThrow(/must be inserted as an unapproved REQUESTED decision/);
 
