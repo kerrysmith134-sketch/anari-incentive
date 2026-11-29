@@ -243,7 +243,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       const event: SettlementGoEvent = {
         id: randomUUID(),
         ...eventCore,
-        eventHash: sha256(eventCore),
+        eventHash: sha256Hex(eventCore),
       };
       this.settlementGoEvents.set(event.id, event);
       return event;
