@@ -93,8 +93,6 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
   } = deps;
   return async (app: FastifyInstance) => {
     app.post("/api/v1/settlement-batches", async (request, reply) => {
-      // D-07：正式结算需租户 GO 审批（P0 默认只跑影子结算）。
-      await requireSettlementGo(request, platformStore);
       requireRoles(request, "finance");
       const body = parse(createSettlementBatchSchema, request.body);
       const store = storeFor(request);
@@ -174,7 +172,7 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
       }
       const body = parse(settlementCommandSchema, request.body);
       if (body.command === "EXPORT" || body.command === "ACKNOWLEDGE") {
-        await requireSettlementGo(request, platformStore);
+        await requireSettlementGo(request, platformStore, "SETTLEMENT_BATCH");
         if (body.command === "EXPORT") assertExportAllowed(request);
       }
       const store = storeFor(request);
