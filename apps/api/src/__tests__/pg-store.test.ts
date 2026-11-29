@@ -5230,3 +5230,161 @@ evidenceOpened: 1,rationale: "Self",
     });
   });
 });
+
+describePg("PgPlatformStore D-07 settlement GO", () => {
+  const goPool = createPlatformPool(databaseUrl);
+  const platformStore = new PgPlatformStore(goPool);
+
+  afterAll(async () => {
+    await goPool.end();
+  });
+
+  it("persists, verifies, revokes and protects the complete GO event chain", async () => {
+    const suffix = randomUUID();
+    const makePerson = (code: string) =>
+      platformStore.createPerson({
+        tenantId: DEMO_TENANT_ID,
+        employeeCode: `D07-${code}-${suffix.slice(0, 8)}`,
+        displayName: `D-07 ${code}`,
+      });
+
+    const requester = await makePerson("REQUESTER");
+    const finance = await makePerson("FINANCE");
+    const management = await makePerson("MANAGEMENT");
+    const legal = await makePerson("LEGAL");
+    const revoker = await makePerson("REVOKER");
+    const report = {
+      acceptanceContractVersion: "NPV2-009-D07-v1",
+      pass: true,
+      financial: {
+        verdict: "PASS",
+        deltaMicros: "0",
+        byOrder: [
+          { orderId: "PG-D07-SO-001", verdict: "PASS", deltaMicros: "0" },
+        ],
+      },
+      evidenceCoverage: { verdict: "PASS" },
+      supplement: { verdict: "PASS" },
+      review: {
+        verdict: "PASS",
+        pendingDrafts: 0,
+        unmeasurableReviews: 0,
+      },
+      dispute: { verdict: "PASS" },
+    };
+    const pilotRun = await platformStore.recordPilotAcceptanceRun({
+      tenantId: DEMO_TENANT_ID,
+      cycleId: CYCLE,
+      verdict: "PASS",
+      reportHash: sha256({ report, suffix }),
+      sourceSnapshotHash: sha256({ facts: ["pg-source"], suffix }),
+      evidenceManifestHash: sha256({ evidence: ["pg-evidence"], suffix }),
+      report,
+      inputSnapshot: {
+        cycleId: CYCLE,
+        sourceRecords: [{ id: `source-${suffix}`, orderId: "PG-D07-SO-001" }],
+      },
+      recordedBy: requester.id,
+    });
+
+    const requested = await platformStore.createSettlementGoRequest({
+      tenantId: DEMO_TENANT_ID,
+      pilotAcceptanceRunId: pilotRun.id,
+      legalEntityRefs: ["ANARI_PG_TEST_ENTITY"],
+      currencies: ["CNY"],
+      payoutScopes: ["PAYROLL", "INCENTIVE_AWARD"],
+      effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+      requestedBy: requester.id,
+    });
+    expect(requested.status).toBe("REQUESTED");
+    expect(await platformStore.getActiveSettlementGo(DEMO_TENANT_ID)).toBeNull();
+
+    await expect(
+      platformStore.approveSettlementGo({
+        tenantId: DEMO_TENANT_ID,
+        decisionId: requested.id,
+        stage: "MANAGEMENT",
+        approvedBy: management.id,
+      }),
+    ).rejects.toThrow(/SETTLEMENT_GO_APPROVAL_OUT_OF_ORDER/);
+
+    const financeResult = await platformStore.approveSettlementGo({
+      tenantId: DEMO_TENANT_ID,
+      decisionId: requested.id,
+      stage: "FINANCE",
+      approvedBy: finance.id,
+    });
+    expect(financeResult.status).toBe("FINANCE_APPROVED");
+
+    await expect(
+      platformStore.approveSettlementGo({
+        tenantId: DEMO_TENANT_ID,
+        decisionId: requested.id,
+        stage: "MANAGEMENT",
+        approvedBy: finance.id,
+      }),
+    ).rejects.toThrow(/SETTLEMENT_GO_SEPARATION_OF_DUTIES/);
+
+    const managementResult = await platformStore.approveSettlementGo({
+      tenantId: DEMO_TENANT_ID,
+      decisionId: requested.id,
+      stage: "MANAGEMENT",
+      approvedBy: management.id,
+    });
+    expect(managementResult.status).toBe("MANAGEMENT_APPROVED");
+
+    const legalResult = await platformStore.approveSettlementGo({
+      tenantId: DEMO_TENANT_ID,
+      decisionId: requested.id,
+      stage: "LEGAL",
+      approvedBy: legal.id,
+    });
+    expect(legalResult.status).toBe("APPROVED");
+
+    const active = await platformStore.getActiveSettlementGo(DEMO_TENANT_ID);
+    expect(active?.id).toBe(requested.id);
+    expect(active?.payoutScopes).toEqual(["PAYROLL", "INCENTIVE_AWARD"]);
+    const events = await platformStore.listSettlementGoEvents(
+      DEMO_TENANT_ID,
+      requested.id,
+    );
+    expect(events.map((event) => event.eventType)).toEqual([
+      "REQUESTED",
+      "FINANCE_APPROVED",
+      "MANAGEMENT_APPROVED",
+      "LEGAL_APPROVED",
+    ]);
+    expect(new Set(events.map((event) => event.actorPersonId)).size).toBe(4);
+    expect(events[0]?.previousHash).toBeUndefined();
+    expect(events[1]?.previousHash).toBe(events[0]?.eventHash);
+    expect(events[2]?.previousHash).toBe(events[1]?.eventHash);
+    expect(events[3]?.previousHash).toBe(events[2]?.eventHash);
+
+    await expect(
+      goPool.query(
+        "UPDATE pilot_acceptance_runs SET verdict='FAIL' WHERE tenant_id=$1 AND id=$2",
+        [DEMO_TENANT_ID, pilotRun.id],
+      ),
+    ).rejects.toThrow(/append-only/);
+    await expect(
+      goPool.query(
+        "UPDATE settlement_go_events SET actor_role='TAMPERED' WHERE tenant_id=$1 AND decision_id=$2",
+        [DEMO_TENANT_ID, requested.id],
+      ),
+    ).rejects.toThrow(/append-only/);
+
+    const revoked = await platformStore.revokeSettlementGo({
+      tenantId: DEMO_TENANT_ID,
+      decisionId: requested.id,
+      revokedBy: revoker.id,
+      reason: "PG integration test revocation",
+    });
+    expect(revoked.status).toBe("REVOKED");
+    expect(await platformStore.getActiveSettlementGo(DEMO_TENANT_ID)).toBeNull();
+    expect(
+      (await platformStore.listSettlementGoEvents(DEMO_TENANT_ID, requested.id)).at(-1)
+        ?.eventType,
+    ).toBe("REVOKED");
+  });
+});
