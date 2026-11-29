@@ -53,7 +53,7 @@ fi
 echo "== phase 3: live RLS / manifest gate on upgraded schema =="
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migration-manifest.ts --check
 
-echo "== phase 4: incremental schema invariants (090/091/092) =="
+echo "== phase 4: incremental schema invariants (090/091/092/123/124) =="
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 DECLARE
@@ -106,7 +106,40 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'metric snapshot immutability trigger missing';
   END IF;
-END $$;
+
+  -- 124：D-07 authorization payload is immutable and decision transitions are guarded.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger tg
+      JOIN pg_class c ON c.oid = tg.tgrelid
+     WHERE c.relname = 'settlement_go_decisions'
+       AND NOT tg.tgisinternal
+       AND tg.tgname = 'settlement_go_decision_integrity'
+  ) THEN
+    RAISE EXCEPTION 'settlement_go_decision_integrity trigger missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.proname = 'enforce_settlement_go_decision_integrity'
+  ) THEN
+    RAISE EXCEPTION 'enforce_settlement_go_decision_integrity function missing';
+  END IF;
+
+  -- 123/124 audit tables must remain tenant-isolated and forced through RLS.
+  SELECT string_agg(t, ',') INTO missing FROM (
+    SELECT t FROM unnest(ARRAY[
+      'pilot_acceptance_runs','settlement_go_decisions','settlement_go_events'
+    ]) AS t
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pg_class c
+        WHERE c.relname = t AND c.relrowsecurity AND c.relforcerowsecurity)
+  ) gaps;
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'D-07 audit tables missing or not FORCE RLS: %', missing;
+  END IF;
+END $;
 SQL
 echo "incremental invariants OK"
 
