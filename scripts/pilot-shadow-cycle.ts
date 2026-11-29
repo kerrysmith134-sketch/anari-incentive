@@ -275,6 +275,7 @@ async function runReport(): Promise<void> {
       subjectType: node.subjectType,
       subjectId: node.subjectId,
       createdAt: node.createdAt,
+      qualityStatus: node.qualityStatus,
       payload: node.normalizedPayload,
     })),
     drafts: (await store.listEvaluationDrafts({ cycleId })).map((draft) => ({

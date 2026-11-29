@@ -74,12 +74,14 @@ function baseInputs(overrides: Partial<PilotMetricInputs> = {}): PilotMetricInpu
         subjectType: "WORK_PACKAGE",
         subjectId: WP,
         createdAt: "2026-10-05T00:10:00.000Z",
+        qualityStatus: "VALID",
       },
       {
         id: "ev-2",
         subjectType: "WORK_PACKAGE",
         subjectId: WP,
         createdAt: "2026-10-06T00:20:00.000Z",
+        qualityStatus: "VALID",
       },
     ],
     drafts: [
@@ -203,7 +205,7 @@ describe("AUD-022 pilot metrics", () => {
       baseInputs({
         claims,
         evidence: [
-          { id: "ev-2", subjectType: "WORK_PACKAGE", subjectId: WP, createdAt: "2026-10-05T00:20:00.000Z" },
+          { id: "ev-2", subjectType: "WORK_PACKAGE", subjectId: WP, createdAt: "2026-10-05T00:20:00.000Z", qualityStatus: "VALID" },
         ],
       }),
     );
@@ -224,6 +226,37 @@ describe("AUD-022 pilot metrics", () => {
     expect(report2.evidenceCoverage.overall.verdict).toBe("FAIL");
     // All references on report2 point to ev-2, which is absent from its evidence set → 0%.
     expect(report2.evidenceCoverage.byRole.CONTRIBUTOR?.rate).toBe(0);
+  });
+
+  it("does not count non-VALID evidence for coverage or supplement timing", () => {
+    const report = computePilotMetrics(
+      baseInputs({
+        evidence: [
+          {
+            id: "ev-1",
+            subjectType: "WORK_PACKAGE",
+            subjectId: WP,
+            createdAt: "2026-10-05T00:10:00.000Z",
+            qualityStatus: "STALE",
+            payload: { claimId: "c1" },
+          },
+          {
+            id: "ev-2",
+            subjectType: "WORK_PACKAGE",
+            subjectId: WP,
+            createdAt: "2026-10-06T00:20:00.000Z",
+            qualityStatus: "CONFLICTED",
+            payload: { claimId: "c2" },
+          },
+        ],
+      }),
+    );
+    expect(report.evidenceCoverage.overall.covered).toBe(0);
+    expect(report.evidenceCoverage.overall.rate).toBe(0);
+    expect(report.evidenceCoverage.overall.verdict).toBe("FAIL");
+    expect(report.supplement.samples).toBe(0);
+    expect(report.supplement.verdict).toBe("N/A");
+    expect(report.pass).toBe(false);
   });
 
   it("does not count dangling evidenceRefs as evidence coverage", () => {
@@ -326,8 +359,8 @@ describe("AUD-022 pilot metrics", () => {
     const slow = computePilotMetrics(
       baseInputs({
         evidence: [
-          { id: "ev-1", subjectType: "WORK_PACKAGE", subjectId: WP, createdAt: "2026-10-05T01:00:00.000Z" },
-          { id: "ev-2", subjectType: "WORK_PACKAGE", subjectId: WP, createdAt: "2026-10-06T01:00:00.000Z" },
+          { id: "ev-1", subjectType: "WORK_PACKAGE", subjectId: WP, createdAt: "2026-10-05T01:00:00.000Z", qualityStatus: "VALID" },
+          { id: "ev-2", subjectType: "WORK_PACKAGE", subjectId: WP, createdAt: "2026-10-06T01:00:00.000Z", qualityStatus: "VALID" },
         ],
         decisions: [
           { id: "dec1", personId: OWNER, cycleId: CYCLE.id, createdAt: "2026-10-10T15:00:00.000Z" }, // 6h

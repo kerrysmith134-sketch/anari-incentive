@@ -66,6 +66,8 @@ export interface PilotEvidenceInput {
   subjectType: string;
   subjectId: string;
   createdAt: string;
+  /** Only VALID evidence can satisfy coverage or supplement-time measurements. */
+  qualityStatus: string;
   /** NP-016：证据载荷中的 claimId（claim 级归属）；无则只按 claim.evidenceRefs 判定。 */
   payload?: Record<string, unknown>;
 }
@@ -639,14 +641,19 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   const wpById = new Map(input.workPackages.map((wp) => [wp.id, wp]));
   // NP-016：证据必须归属到具体 claim——claim.evidenceRefs，或证据载荷里
   // 显式 claimId。工作包里任意一条证据不再覆盖全体成员的申报。
+  // Quality is also enforced: STALE/CONFLICTED/UNVERIFIED/MISSING/INVALID
+  // evidence must not inflate the coverage or supplement metrics.
+  const validEvidence = input.evidence.filter(
+    (node) => node.qualityStatus === "VALID",
+  );
   const evidenceClaimIds = new Map<string, string>();
-  for (const node of input.evidence) {
+  for (const node of validEvidence) {
     const claimId = node.payload?.claimId;
     if (typeof claimId === "string" && claimId.length > 0) {
       evidenceClaimIds.set(node.id, claimId);
     }
   }
-  const evidenceById = new Map(input.evidence.map((node) => [node.id, node]));
+  const evidenceById = new Map(validEvidence.map((node) => [node.id, node]));
   const roleByPerson = (personId: string, wpId: string): string => {
     const wp = wpById.get(wpId);
     const member = wp?.members.find((entry) => entry.personId === personId);
