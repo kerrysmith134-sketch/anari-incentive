@@ -2546,6 +2546,29 @@ describe("bounty marketplace", () => {
 });
 
 describe("payroll", () => {
+  it("rejects missing or blank legal entity on new employment contracts", async () => {
+    for (const legalEntity of [undefined, "   "]) {
+      const payload: Record<string, unknown> = {
+        personId: OWNER,
+        contractCode: legalEntity === undefined ? "CT-NO-ENTITY" : "CT-BLANK-ENTITY",
+        employmentType: "FULL_TIME",
+        startDate: "2025-01-01T00:00:00Z",
+        workLocation: "Shanghai",
+        currency: "CNY",
+        fixedMonthlySalary: "8000",
+        minimumMonthlyWage: "2690",
+        consentSignatureRef: "ESIGN-NO-ENTITY",
+      };
+      if (legalEntity !== undefined) payload.legalEntity = legalEntity;
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/employment-contracts",
+        payload,
+      } as never);
+      expect(response.statusCode).toBe(400);
+    }
+  });
+
   it("calculates payroll and blocks sub-minimum lines", async () => {
     const contract = await call(
       "POST",
@@ -2671,6 +2694,7 @@ describe("payroll", () => {
     expect(reReversed.status).toBe(409);
 
     await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: MEMBER,
       contractCode: "CT-2026-002",
       employmentType: "PART_TIME",
@@ -2713,6 +2737,7 @@ describe("payroll", () => {
     });
     expect(cycle.status).toBe(201);
     const contract = await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: MEMBER,
       contractCode: "CT-NOTICE-1",
       employmentType: "FULL_TIME",
@@ -2790,6 +2815,7 @@ describe("payroll", () => {
 
   it("records contract amendments only with consent evidence", async () => {
     const contract = await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: OWNER,
       contractCode: "CT-AMEND-2026",
       employmentType: "FULL_TIME",
@@ -6779,6 +6805,7 @@ evidenceOpened: 1,
 
   it("checks each clawback installment against deduction and minimum-wage limits", async () => {
     const contract = await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: MEMBER,
       contractCode: "CLAWBACK-CONTRACT-1",
       employmentType: "FULL_TIME",
@@ -7073,6 +7100,7 @@ evidenceOpened: 1,
       method: "POST",
       url: "/api/v1/employment-contracts",
       payload: {
+        legalEntity: "ANARI_CN",
         personId: person.id,
         contractCode: "CT-REDACT-1",
         employmentType: "FULL_TIME",
@@ -8117,6 +8145,7 @@ evidenceOpened: 1,
       method: "POST",
       url: "/api/v1/employment-contracts",
       payload: {
+        legalEntity: "ANARI_CN",
         personId: OWNER,
         contractCode: "CT-ESIGN-1",
         employmentType: "FULL_TIME",
@@ -8450,6 +8479,7 @@ evidenceOpened: 1,
     expect(
       (
         await call("POST", "/api/v1/employment-contracts", {
+          legalEntity: "ANARI_CN",
           personId: MEMBER,
           contractCode: "CT-2026-CYCLE",
           employmentType: "FULL_TIME",
@@ -9027,6 +9057,7 @@ evidenceOpened: 1,
     });
     expect(template.status).toBe(201);
     const contract = await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: OWNER,
       contractCode: "CT-TEMPLATE-1",
       employmentType: "FULL_TIME",
@@ -9046,6 +9077,7 @@ evidenceOpened: 1,
     expect(contract.status).toBe(201);
     expect(contract.body.data.compensationTemplateCode).toBe("SALES_FT");
     const outOfRange = await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: MEMBER,
       contractCode: "CT-TEMPLATE-2",
       employmentType: "FULL_TIME",
