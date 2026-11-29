@@ -571,10 +571,13 @@ describe("D-07 auditable settlement GO", () => {
     let release!: () => void;
     const enteredExecution = new Promise<void>((resolve) => { entered = resolve; });
     const executionGate = new Promise<void>((resolve) => { release = resolve; });
-    const execution = platformStore.withSettlementGoExecution(
-      tenant.id,
-      async (decision) => {
-        expect(decision?.id).toBe(decisionId);
+    const execution = platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: tenant.id,
+        payoutScope: "PAYROLL",
+        resolveScope: async () => ({ currency: "CNY" }),
+      },
+      async () => {
         entered();
         await executionGate;
         return "payout-completed";
@@ -613,7 +616,7 @@ describe("D-07 auditable settlement GO", () => {
     expect(snapshotFinished).toBe(false);
     expect(revokeFinished).toBe(false);
     release();
-    await expect(execution).resolves.toBe("payout-completed");
+    await expect(execution).resolves.toEqual({ authorized: true, value: "payout-completed" });
     await expect(newerSnapshot).resolves.toMatchObject({ cycleId: CYCLE_ID });
     const revoked = await revocation;
     expect(revoked.status).toBe("REVOKED");
