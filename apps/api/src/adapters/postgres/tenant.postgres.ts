@@ -379,7 +379,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
       if (input.verdict === "PASS") assertSettlementGoPilotReport(input.report);
       return this.transactionFor(input.tenantId, async (client) => {
         const { rows: cycleRows } = await client.query(
-          "SELECT id FROM evaluation_cycles WHERE tenant_id=$1 AND id=$2 FOR SHARE",
+          "SELECT id FROM evaluation_cycles WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
           [input.tenantId, input.cycleId],
         );
         if (!cycleRows[0]) notFound("EvaluationCycle", input.cycleId);
