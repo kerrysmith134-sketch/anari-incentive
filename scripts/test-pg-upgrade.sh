@@ -139,7 +139,7 @@ BEGIN
   IF missing IS NOT NULL THEN
     RAISE EXCEPTION 'D-07 audit tables missing or not FORCE RLS: %', missing;
   END IF;
-END $;
+END $$;
 SQL
 echo "incremental invariants OK"
 
