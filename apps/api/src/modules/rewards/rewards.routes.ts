@@ -6,6 +6,7 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
 import type {
   IncentivePort,
+  SettlementPort,
   TenantPort,
 } from "../../store-ports.js";
 import type { IncentiveStore } from "../../store-interface.js";
@@ -49,7 +50,7 @@ import {
 } from "../../http-helpers.js";
 
 export function registerRewardsRoutes(deps: {
-  platformStore: IncentivePort & TenantPort;
+  platformStore: IncentivePort & SettlementPort & TenantPort;
   storeFor: (request: FastifyRequest) => IncentiveStore;
   countEvent: (event: string) => void;
 }): FastifyPluginAsync {
