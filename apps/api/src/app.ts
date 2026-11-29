@@ -878,15 +878,18 @@ export function buildApp(
     metrics.increment(event);
   }
 
-  function storeFor(request: FastifyRequest): IncentiveStore {
+  function storeForTenant(tenantId: string): IncentiveStore {
     if (typeof storeOrResolver !== "function") return storeOrResolver;
-    const tenantId = tenantOf(request);
     let scoped = scopedStores.get(tenantId);
     if (!scoped) {
       scoped = storeOrResolver(tenantId);
       scopedStores.set(tenantId, scoped);
     }
     return scoped;
+  }
+
+  function storeFor(request: FastifyRequest): IncentiveStore {
+    return storeForTenant(tenantOf(request));
   }
 
   async function assertNoAdjudicatorConflict(
@@ -1414,7 +1417,7 @@ export function buildApp(
   app.register(registerEvaluationRoutes({ platformStore, storeFor, countEvent }));
   app.register(registerNotificationRoutes({ storeFor }));
   app.register(registerStrategicPoolRoutes({ platformStore, storeFor, countEvent }));
-  app.register(registerTenantModuleRoutes({ platformStore, storeFor }));
+  app.register(registerTenantModuleRoutes({ platformStore, storeForTenant }));
   app.register(registerAgentMetricsRoutes({ storeFor }));
   // 确定性 Agent 辅助（无 LLM）：映射建议/同步诊断/对账解释，只读计算。
   app.register(registerAgentAssistRoutes());
