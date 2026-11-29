@@ -1007,6 +1007,7 @@ export interface IncentivePort {
   createEquityGrant(input: {
     tenantId: string;
     personId: string;
+    legalEntityRef?: string;
     grantCode: string;
     grantType: EquityGrant["grantType"];
     totalUnits: string;
