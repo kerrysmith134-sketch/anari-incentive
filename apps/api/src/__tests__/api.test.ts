@@ -2305,6 +2305,22 @@ describe("policy governance", () => {
 });
 
 describe("equity ledger", () => {
+  it("requires an explicit legal entity when creating a new equity grant", async () => {
+    const rejected = await call("POST", "/api/v1/equity-grants", {
+      personId: OWNER,
+      grantCode: "OPT-MISSING-ENTITY",
+      grantType: "OPTION",
+      totalUnits: "100",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2026-01-01T00:00:00Z",
+      vestingStart: "2026-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    expect(rejected.status).toBe(400);
+  });
+
   it("vests grants and enforces exercise approval separation", async () => {
     const grant = await call("POST", "/api/v1/equity-grants", {
       personId: OWNER,
