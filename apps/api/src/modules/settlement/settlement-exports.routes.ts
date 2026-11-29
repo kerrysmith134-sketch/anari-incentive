@@ -111,7 +111,14 @@ export function registerSettlementExportRoutes(deps: {
 
   app.post("/api/v1/settlement-exports/:id/acknowledge", async (request) => {
     requireRoles(request, "finance");
-    await requireSettlementGo(request, platformStore, "SETTLEMENT_BATCH");
+    const exportRecord = await platformStore.getSettlementExport(
+      tenantOf(request),
+      idOf(request),
+    );
+    const batch = await storeFor(request).getSettlementBatch(exportRecord.batchId);
+    await requireSettlementGo(request, platformStore, "SETTLEMENT_BATCH", {
+      currency: batch.currency,
+    });
     const body = parse(acknowledgeSettlementExportSchema, request.body);
     return data(
       await platformStore.acknowledgeSettlementExport({
