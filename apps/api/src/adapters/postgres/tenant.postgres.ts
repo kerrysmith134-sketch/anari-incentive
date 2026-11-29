@@ -878,25 +878,64 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
       );
     }
 
-    async withSettlementGoExecution<T>(
-      tenantId: string,
-      operation: (decision: SettlementGoDecision | null) => Promise<T>,
-    ): Promise<T> {
+    async withSettlementGoAuthorization<T>(
+      input: {
+        tenantId: string;
+        payoutScope: SettlementPayoutScope;
+        currency?: string;
+        legalEntityRefs?: string[];
+        resolveScope?: () => Promise<{
+          currency?: string;
+          legalEntityRefs?: string[];
+        }>;
+      },
+      operation: () => Promise<T>,
+    ): Promise<{ authorized: false } | { authorized: true; value: T }> {
       const client = await this.settlementExecutionPool.connect();
       let releaseError: Error | undefined;
       try {
         await client.query("BEGIN");
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [
-          tenantId,
+          input.tenantId,
         ]);
         const decision = await activeSettlementGoForClient(
           client,
-          tenantId,
+          input.tenantId,
           true,
         );
-        const result = await operation(decision);
+        if (!decision || !decision.payoutScopes.includes(input.payoutScope)) {
+          await client.query("COMMIT");
+          return { authorized: false };
+        }
+
+        // Resolve source currency/entity only after the authorization and
+        // pilot-cycle locks are held; this prevents stale preflight values.
+        const actualScope = input.resolveScope
+          ? await input.resolveScope()
+          : input;
+        if (
+          actualScope.currency &&
+          !decision.currencies.includes(actualScope.currency.trim().toUpperCase())
+        ) {
+          await client.query("COMMIT");
+          return { authorized: false };
+        }
+        if (
+          actualScope.legalEntityRefs &&
+          (
+            actualScope.legalEntityRefs.length === 0 ||
+            actualScope.legalEntityRefs.some(
+              (value) => !decision.legalEntityRefs.includes(value.trim()),
+            )
+          )
+        ) {
+          await client.query("COMMIT");
+          return { authorized: false };
+        }
+
+        const value = await operation();
         await client.query("COMMIT");
-        return result;
+        return { authorized: true, value };
       } catch (error) {
         try {
           await client.query("ROLLBACK");
