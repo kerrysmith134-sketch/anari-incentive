@@ -3315,15 +3315,26 @@ evidenceOpened: 1,rationale: "Self",
 
   it("runs the bounty lifecycle", async () => {
     const platform = new PgPlatformStore(platformPool);
+    await expect(platform.createBounty({
+      tenantId: DEMO_TENANT_ID,
+      title: "PG blank entity bounty",
+      description: "Adapter rejects missing source ownership",
+      rewardAmount: "5000",
+      currency: "CNY",
+      legalEntityRef: "   ",
+      createdBy: ADJUDICATOR,
+    })).rejects.toThrow("BOUNTY_LEGAL_ENTITY_REQUIRED");
     const bounty = await platform.createBounty({
       tenantId: DEMO_TENANT_ID,
       title: "PG evidence cleanup",
       description: "Close missing evidence",
       rewardAmount: "5000",
       currency: "CNY",
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
       createdBy: ADJUDICATOR,
     });
     expect(bounty.status).toBe("OPEN");
+    expect(bounty.legalEntityRef).toBe("ANARI_PG_TEST_ENTITY");
     const claimed = await platform.claimBounty({
       tenantId: DEMO_TENANT_ID,
       bountyId: bounty.id,
