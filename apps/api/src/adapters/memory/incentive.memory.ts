@@ -466,6 +466,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
     async createEquityGrant(input: {
       tenantId: string;
       personId: string;
+      legalEntityRef?: string;
       grantCode: string;
       grantType: EquityGrant["grantType"];
       totalUnits: string;
