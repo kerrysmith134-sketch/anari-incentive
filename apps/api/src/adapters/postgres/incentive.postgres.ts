@@ -312,7 +312,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
            finance_approved_by=$9, finance_approved_at=$10,
            deferred_installment_months=$11, status=$12,
            rejected_reason=$13, activated_at=$14, settled_at=$15,
-           pool_amount=$16, cap_amount=$17, updated_at=now()
+           pool_amount=$16, cap_amount=$17, legal_entity_ref=$18, updated_at=now()
          WHERE tenant_id=$1 AND id=$2
          RETURNING *`,
         [
@@ -333,6 +333,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           next.settledAt ?? null,
           next.poolAmount,
           next.capAmount,
+          next.legalEntityRef ?? null,
         ],
       );
       return this.mapStrategicPoolCase(rows[0]);
