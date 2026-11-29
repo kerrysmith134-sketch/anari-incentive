@@ -229,9 +229,9 @@ async function runReport(): Promise<void> {
       lockedAt: run.lockedAt,
     }));
 
-  const cycleFinancialFacts = (await platformStore.listFinancialFacts(tenantId)).filter(
-    (fact) => fact.payload?.cycleId === cycleId,
-  );
+  // Load all tenant facts once: a reversal may not carry cycleId itself, but
+  // its relatedFactId must be resolved against the cycle's original fact.
+  const cycleFinancialFacts = await platformStore.listFinancialFacts(tenantId);
   const inputs: PilotMetricInputs = {
     cycle: { id: cycle.id, startsAt: cycle.startsAt, endsAt: cycle.endsAt },
     // The pilot report intentionally requires explicit cycle attribution;
@@ -249,6 +249,9 @@ async function runReport(): Promise<void> {
       orderId:
         fact.orderId ??
         (typeof fact.payload?.orderId === "string" ? fact.payload.orderId : ""),
+      relatedFactId: fact.relatedFactId,
+      reversalOf: fact.reversalOf,
+      documentType: fact.documentType,
     })),
     benchmarkRuns,
     claims: (await store.listClaims()).map((claim) => ({

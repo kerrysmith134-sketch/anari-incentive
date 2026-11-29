@@ -26,6 +26,10 @@ export interface PilotFactInput {
   postingStatus: string;
   /** 订单级来源追溯键；试点毛利事实必须绑定到具体订单。 */
   orderId: string;
+  /** 财务子账冲销必须能回溯其原始事实，不能从毛利验收中静默消失。 */
+  relatedFactId?: string;
+  reversalOf?: string;
+  documentType?: string;
 }
 
 export interface PilotRunInput {
@@ -191,21 +195,64 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
 
   // 1) 财务差异：逐订单匹配。仅 POSTED GROSS_PROFIT 与同一订单最新正式运行比较；
   // REVENUE/COST/REFUND 等单独桥接披露，禁止把收入与毛利相加造成双重计算。
-  const cycleFacts = input.facts.filter(
-    (fact) => fact.payload?.cycleId === input.cycle.id,
-  );
-  let declaredMicros = 0n;
-  let runMicros = 0n;
-  let factError: string | undefined;
-  let runError: string | undefined;
-  if (cycleFacts.length === 0) {
-    factError = "no financial facts explicitly attributed to this cycle";
-  }
-
   const factTypeOf = (fact: PilotFactInput) =>
     String(fact.factType ?? "UNKNOWN").trim().toUpperCase() || "UNKNOWN";
   const postingStatusOf = (fact: PilotFactInput) =>
     String(fact.postingStatus ?? "UNKNOWN").trim().toUpperCase() || "UNKNOWN";
+  const relatedFactIdOf = (fact: PilotFactInput) =>
+    fact.relatedFactId ??
+    fact.reversalOf ??
+    (typeof fact.payload?.relatedFactId === "string"
+      ? fact.payload.relatedFactId
+      : undefined);
+
+  // The cycle is anchored by directly attributed facts. A financial-subledger
+  // REVERSAL often has no cycleId of its own; include it when its immutable
+  // relatedFactId/reversalOf points to a fact in this cycle.
+  const directlyAttributedFacts = input.facts.filter(
+    (fact) => fact.payload?.cycleId === input.cycle.id,
+  );
+  const directlyAttributedById = new Map(
+    directlyAttributedFacts.flatMap((fact) =>
+      fact.id ? [[fact.id, fact] as const] : [],
+    ),
+  );
+  const directlyAttributedIds = new Set(directlyAttributedById.keys());
+  const linkedReversals = input.facts.filter((fact) => {
+    const isReversal =
+      factTypeOf(fact) === "REVERSAL" ||
+      String(fact.documentType ?? "").toUpperCase() === "REVERSAL";
+    const originalId = relatedFactIdOf(fact);
+    return isReversal && Boolean(originalId && directlyAttributedIds.has(originalId));
+  });
+  const cycleFacts = [
+    ...new Map(
+      [...directlyAttributedFacts, ...linkedReversals].map((fact, index) => [
+        fact.id ?? ("anonymous-" + index),
+        fact,
+      ]),
+    ).values(),
+  ];
+  let declaredMicros = 0n;
+  let runMicros = 0n;
+  let factError: string | undefined;
+  let runError: string | undefined;
+  if (directlyAttributedFacts.length === 0) {
+    factError = "no financial facts explicitly attributed to this cycle";
+  }
+
+  // A reversal explicitly attributed to this cycle must point to an existing
+  // source fact. Otherwise the net amount cannot be proven and the gate fails.
+  for (const fact of directlyAttributedFacts) {
+    const isReversal =
+      factTypeOf(fact) === "REVERSAL" ||
+      String(fact.documentType ?? "").toUpperCase() === "REVERSAL";
+    if (isReversal && !directlyAttributedById.has(relatedFactIdOf(fact) ?? "")) {
+      factError = [factError, "cycle-attributed REVERSAL " + (fact.id ?? "unknown") + " has no in-cycle related fact"]
+        .filter(Boolean)
+        .join("; ");
+    }
+  }
   const invalidStatuses = cycleFacts.filter(
     (fact) => !["DRAFT", "POSTED"].includes(postingStatusOf(fact)),
   );
@@ -274,7 +321,58 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       continue;
     }
 
-    // REVENUE is a bridge item for this GROSS_PROFIT pilot gate, never summed into gross profit.
+    // A REVERSAL of GROSS_PROFIT is a negative gross-profit movement, not a
+    // generic bridge fact. The source fact must be in this cycle, and the
+    // reversal must exactly negate it for the current full-reversal API.
+    const isReversal =
+      type === "REVERSAL" ||
+      String(fact.documentType ?? "").toUpperCase() === "REVERSAL";
+    if (isReversal) {
+      const originalId = relatedFactIdOf(fact);
+      const original = originalId ? directlyAttributedById.get(originalId) : undefined;
+      if (original && factTypeOf(original) === "GROSS_PROFIT") {
+        if (postingStatus === "DRAFT") {
+          draftExcluded += 1;
+          continue;
+        }
+        if (
+          postingStatus !== "POSTED" ||
+          fact.qualityStatus !== "VALID" ||
+          !fact.orderId?.trim() ||
+          !original.orderId?.trim() ||
+          fact.orderId.trim() !== original.orderId.trim() ||
+          fact.currency.trim().toUpperCase() !== original.currency.trim().toUpperCase()
+        ) {
+          factError = [
+            factError,
+            "GROSS_PROFIT reversal " + (fact.id ?? "unknown") + " has invalid status, quality, order or currency linkage",
+          ].filter(Boolean).join("; ");
+          continue;
+        }
+        try {
+          const originalAmount = amountToMicros(original.amount);
+          const reversalAmount = amountToMicros(fact.amount);
+          if (reversalAmount !== -originalAmount) {
+            factError = [
+              factError,
+              "GROSS_PROFIT reversal " + (fact.id ?? "unknown") + " does not exactly negate source fact " + originalId,
+            ].filter(Boolean).join("; ");
+            continue;
+          }
+          const orderId = fact.orderId.trim();
+          postedGrossProfitByOrder.set(
+            orderId,
+            (postedGrossProfitByOrder.get(orderId) ?? 0n) + reversalAmount,
+          );
+        } catch (error) {
+          factError = (error as Error).message;
+        }
+        continue;
+      }
+    }
+
+    // REVENUE/COST/REFUND and reversals of those fact types are bridge items;
+    // they are disclosed separately and never summed into gross profit.
     const summary = bridgeByType[type] ?? {
       count: 0,
       postedCount: 0,

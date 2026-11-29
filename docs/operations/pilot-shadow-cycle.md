@@ -82,7 +82,7 @@ DATABASE_URL=postgres://... npm run pilot:report -- --cycle <cycleId> [--json]
 cycleId）。总体五项中任一指标为 N/A，说明该业务环节尚未被本轮试点证明，不能据此判定 GO；角色分层的小样本 N/A 不同，此项仅披露，整体覆盖率及可测角色分层必须达标。
 
 试点财务门禁明确针对**毛利**：只有 `qualityStatus=VALID` 且 `recognitionStatus=POSTED` 的事实参与逐单汇总；任一 POSTED 的质量状态不是 VALID 都会阻断，不会因为它未被计入金额而被静默忽略。
-`GROSS_PROFIT` 与计算运行逐订单核对；`REVENUE`
+`GROSS_PROFIT` 与计算运行逐订单核对；财务子账的 `REVERSAL` 若通过 `relatedFactId/reversalOf` 指向本周期毛利事实，必须按负数纳入该订单净毛利；冲销金额、订单或币种关联不完整时 FAIL。冲销其他类型财务事实只作桥接披露。`REVENUE`
 是收入确认金额，不等价于毛利，不能与 `GROSS_PROFIT` 直接相加。每个非冲销
 FORMAL 运行必须为 APPROVED/LOCKED；每个订单只取按 `lockedAt/calculatedAt/createdAt`
 排序后的最新正式运行。存在未定稿正式运行、财务事实订单缺少对应运行、或运行订单缺少

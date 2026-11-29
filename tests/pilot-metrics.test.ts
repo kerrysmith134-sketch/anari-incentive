@@ -441,6 +441,120 @@ describe("AUD-022 pilot metrics", () => {
     expect(missingFact.financial.detail).toContain("SO-002");
   });
 
+  it("nets a posted reversal of an in-cycle GROSS_PROFIT fact before comparing the formal run", () => {
+    const original = {
+      id: "fact-gp-1",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const reversal = {
+      id: "fact-reversal-1",
+      amount: "-100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVERSAL",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      relatedFactId: original.id,
+      reversalOf: original.id,
+      documentType: "REVERSAL",
+      payload: { relatedFactId: original.id },
+    };
+
+    const staleRun = computePilotMetrics(baseInputs({ facts: [original, reversal] }));
+    expect(staleRun.financial.declaredMicros).toBe("0");
+    expect(staleRun.financial.byOrder[0]?.deltaMicros).toBe("-100000000000");
+    expect(staleRun.financial.verdict).toBe("FAIL");
+
+    const recalculated = computePilotMetrics(
+      baseInputs({
+        facts: [original, reversal],
+        benchmarkRuns: [{
+          id: "run-recalculated",
+          mode: "FORMAL",
+          status: "LOCKED",
+          orderId: "SO-001",
+          orderGrossProfit: "0",
+          currency: "CNY",
+          createdAt: "2026-10-31T23:59:00.000Z",
+        }],
+      }),
+    );
+    expect(recalculated.financial.verdict).toBe("PASS");
+    expect(recalculated.financial.declaredMicros).toBe("0");
+    expect(recalculated.financial.byOrder[0]?.verdict).toBe("PASS");
+  });
+
+  it("discloses reversals of non-GROSS_PROFIT facts without changing gross profit", () => {
+    const revenue = {
+      id: "fact-revenue-1",
+      amount: "500000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVENUE",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const reversal = {
+      id: "fact-revenue-reversal",
+      amount: "-500000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVERSAL",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      relatedFactId: revenue.id,
+      payload: { relatedFactId: revenue.id },
+    };
+    const report = computePilotMetrics(
+      baseInputs({ facts: [baseInputs().facts[0]!, revenue, reversal] }),
+    );
+    expect(report.financial.verdict).toBe("PASS");
+    expect(report.financial.deltaMicros).toBe("0");
+    expect(report.financial.bridgeByType.REVERSAL?.totalMicros).toBe("-500000000000");
+  });
+
+  it("fails closed when a GROSS_PROFIT reversal is not a full exact reversal or breaks order linkage", () => {
+    const original = {
+      id: "fact-gp-original",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const partialReversal = {
+      id: "fact-gp-partial-reversal",
+      amount: "-90000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVERSAL",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      relatedFactId: original.id,
+      payload: { relatedFactId: original.id },
+    };
+    const partial = computePilotMetrics(baseInputs({ facts: [original, partialReversal] }));
+    expect(partial.financial.verdict).toBe("FAIL");
+    expect(partial.financial.detail).toContain("does not exactly negate");
+
+    const wrongOrder = computePilotMetrics(
+      baseInputs({
+        facts: [original, { ...partialReversal, amount: "-100000", orderId: "SO-OTHER" }],
+      }),
+    );
+    expect(wrongOrder.financial.verdict).toBe("FAIL");
+    expect(wrongOrder.financial.detail).toContain("invalid status, quality, order or currency linkage");
+  });
+
   it("does not add POSTED REVENUE to POSTED GROSS_PROFIT", () => {
     const report = computePilotMetrics(
       baseInputs({
