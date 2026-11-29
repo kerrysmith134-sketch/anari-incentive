@@ -2181,6 +2181,7 @@ export type ClaimDueSyncSchedulesBody = z.infer<
 
 export const createEquityGrantSchema = z.object({
   personId: uuidSchema,
+  legalEntityRef: z.string().trim().min(1).max(128),
   grantCode: z.string().min(1),
   grantType: z.enum(["OPTION", "RSU", "SAR"]),
   totalUnits: decimal,
