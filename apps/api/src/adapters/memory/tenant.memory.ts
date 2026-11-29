@@ -377,6 +377,52 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       return decision;
     }
 
+    async rejectSettlementGo(input: {
+      tenantId: string;
+      decisionId: string;
+      stage: SettlementGoApprovalStage;
+      rejectedBy: string;
+      reason: string;
+    }): Promise<SettlementGoDecision> {
+      const decision = this.settlementGoDecisions.get(input.decisionId);
+      if (!decision || decision.tenantId !== input.tenantId) notFound("SettlementGoDecision", input.decisionId);
+      const actor = this.persons.get(input.rejectedBy);
+      if (!actor || actor.tenantId !== input.tenantId) notFound("Person", input.rejectedBy);
+      const reason = input.reason.trim();
+      if (reason.length < 3) throw new ConflictError("SETTLEMENT_GO_REJECTION_REASON_REQUIRED");
+      const expectedStatus: Record<SettlementGoApprovalStage, SettlementGoDecision["status"]> = {
+        FINANCE: "REQUESTED",
+        MANAGEMENT: "FINANCE_APPROVED",
+        LEGAL: "MANAGEMENT_APPROVED",
+      };
+      if (decision.status !== expectedStatus[input.stage]) {
+        throw new ConflictError("SETTLEMENT_GO_APPROVAL_OUT_OF_ORDER");
+      }
+      const approvers = [
+        decision.requestedBy,
+        decision.financeApprovedBy,
+        decision.managementApprovedBy,
+        decision.legalApprovedBy,
+      ].filter((value): value is string => Boolean(value));
+      if (approvers.includes(input.rejectedBy)) {
+        throw new ConflictError("SETTLEMENT_GO_SEPARATION_OF_DUTIES");
+      }
+      const timestamp = now();
+      decision.status = "REJECTED";
+      decision.rejectedBy = input.rejectedBy;
+      decision.rejectedAt = timestamp;
+      decision.rejectedStage = input.stage;
+      decision.rejectionReason = reason;
+      decision.updatedAt = timestamp;
+      decision.version += 1;
+      this.appendSettlementGoEvent(decision, "REJECTED", input.rejectedBy, input.stage, {
+        stage: input.stage,
+        reason,
+        version: decision.version,
+      });
+      return decision;
+    }
+
     async revokeSettlementGo(input: {
       tenantId: string;
       decisionId: string;
