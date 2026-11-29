@@ -2194,10 +2194,10 @@ export interface TenantPort {
     input: {
       tenantId: string;
       payoutScope: SettlementPayoutScope;
-      currency?: string;
+      currency: string;
       legalEntityRefs?: string[];
       resolveScope?: () => Promise<{
-        currency?: string;
+        currency: string;
         legalEntityRefs?: string[];
       }>;
     },
