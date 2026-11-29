@@ -1713,6 +1713,7 @@ export class PgPlatformStoreBase {
       id: row.id,
       tenantId: row.tenant_id,
       personId: row.person_id,
+      legalEntityRef: row.legal_entity_ref ?? undefined,
       grantCode: row.grant_code,
       grantType: row.grant_type,
       totalUnits: decimalText(String(row.total_units)) ?? "0",
