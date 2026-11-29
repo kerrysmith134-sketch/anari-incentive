@@ -18041,7 +18041,7 @@ components:
             maxLength: 120
         currency:
           type: string
-          pattern: '^[A-Z]{3}
+          pattern: '^[A-Z]{3}$'
       required: [cycleId]
       properties:
         cycleId:
@@ -18338,7 +18338,7 @@ components:
 
         sourceSnapshotHash:
           type: string
-          pattern: '^[0-9a-f]{64}
+          pattern: '^[0-9a-f]{64}$'
       required: [cycleId]
       properties:
         cycleId:
@@ -18635,7 +18635,7 @@ components:
 
         evidenceManifestHash:
           type: string
-          pattern: '^[0-9a-f]{64}
+          pattern: '^[0-9a-f]{64}$'
       required: [cycleId]
       properties:
         cycleId:
@@ -18932,7 +18932,7 @@ components:
 
         acceptanceReportHash:
           type: string
-          pattern: '^[0-9a-f]{64}
+          pattern: '^[0-9a-f]{64}$'
       required: [cycleId]
       properties:
         cycleId:
@@ -19252,7 +19252,7 @@ components:
           enum: [APPROVE, REJECT]
         payloadHash:
           type: string
-          pattern: '^[0-9a-f]{64}
+          pattern: '^[0-9a-f]{64}$'
       required: [cycleId]
       properties:
         cycleId:

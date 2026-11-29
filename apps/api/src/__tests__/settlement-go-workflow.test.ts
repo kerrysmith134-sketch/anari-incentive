@@ -80,6 +80,7 @@ describe("D-07 settlement GO decision workflow", () => {
     expect(created.statusCode).toBe(201);
     const request = created.json().data;
     expect(request.status).toBe("PENDING");
+    expect(request.payloadHash).toMatch(/^[0-9a-f]{64}$/);
     expect(request.approvals).toHaveLength(0);
     expect((await platformStore.getTenant(TENANT)).settings?.settlementGo).toBe(false);
 

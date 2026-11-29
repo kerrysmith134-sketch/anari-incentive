@@ -93,7 +93,7 @@ export function registerSettlementGoRoutes(deps: {
       const created = await platformStore.createSettlementGoRequest({
         tenantId,
         payload,
-        payloadHash: sha256(payload),
+        payloadHash: sha256(payload).replace(/^sha256:/, ""),
         requestedBy: requesterPersonId,
         idempotencyKey: body.idempotencyKey,
         requestExpiresAt: new Date(nowMs + 7 * 24 * 60 * 60 * 1000).toISOString(),
