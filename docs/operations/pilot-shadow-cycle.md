@@ -72,7 +72,7 @@ DATABASE_URL=postgres://... npm run pilot:report -- --cycle <cycleId> [--json]
 |---|---|---|
 | 财务差异 | 本周期明确标注 `payload.cycleId` 的 POSTED 且 `qualityStatus=VALID` 的 `GROSS_PROFIT` 事实按 `orderId` 汇总，与每个订单最新的 FORMAL APPROVED/LOCKED 运行快照 `inputSnapshot.order.grossProfit` 逐单对账；任何 POSTED 的 STALE/CONFLICTED/UNVERIFIED/INVALID/MISSING 事实均阻断；订单集合必须完全一致。POSTED 且 VALID 的 `REVENUE`/`COST`/`REFUND` 仅作桥接披露；DRAFT 排除；1e6 微单位整数运算 | 每单差异 = 0 |
 | 证据覆盖 | 周期窗口内申报中「至少一个 evidenceRefs 可解析到 qualityStatus=VALID 的持久化证据节点，或有明确 claimId 关联的 VALID 证据节点」的比例；总体及样本 ≥3 的角色分层分别核验 | 总体及可测角色均 ≥ 70% |
-| 员工补证 | 申报 `submittedAt` → `evidenceRefs` 引用且 `qualityStatus=VALID`、不早于提交时间的首份证据 `createdAt`；取中位数 | ≤ 30 min，必须有样本 |
+| 员工补证 | 仅使用 `evidenceRefs` 引用且 `qualityStatus=VALID` 的证据；提交前已存在计 0 分钟，提交后补齐则按首份有效证据 `createdAt - submittedAt` 计时 | ≤ 30 min，必须有样本 |
 | 经理复核 | 优先 `reviewStartedAt` → 独立决定 `createdAt`；缺少前者时回退为决定前最近草案 `createdAt`；取中位数 | ≤ 2 h，必须有样本 |
 | 争议率 | 截至报告生成时，所有指向本周期申报的 `ATTRIBUTION` 类型 `AppealCase`，通过 `targetId → AttributionDecision.id → claimId` 关联并按申报去重；兼容历史 `APPEALED` 状态 | < 10%，必须有申报样本 |
 

@@ -703,13 +703,21 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     if (!claim.submittedAt) continue;
     const submittedMs = Date.parse(claim.submittedAt);
     // NP-017：只统计 claim 实际引用的证据（其它工作包证据不算补证）。
-    const candidates = claim.evidenceRefs
+    const referencedEvidence = claim.evidenceRefs
       .map((ref) => evidenceById.get(ref))
       .filter((node): node is PilotEvidenceInput => node !== undefined)
-      .filter((node) => Date.parse(node.createdAt) >= submittedMs)
-      .map((node) => Date.parse(node.createdAt) - submittedMs);
-    if (candidates.length > 0) {
-      supplementSamples.push(Math.round(Math.min(...candidates) / 60_000));
+      .filter((node) => Number.isFinite(Date.parse(node.createdAt)));
+    const submittedEvidenceTimes = referencedEvidence
+      .map((node) => Date.parse(node.createdAt))
+      .filter((createdMs) => createdMs >= submittedMs);
+    if (submittedEvidenceTimes.length > 0) {
+      supplementSamples.push(
+        Math.round((Math.min(...submittedEvidenceTimes) - submittedMs) / 60_000),
+      );
+    } else if (referencedEvidence.some((node) => Date.parse(node.createdAt) < submittedMs)) {
+      // Evidence already valid at claim submission means no supplement was
+      // required; this is a zero-minute completion, not an unmeasurable case.
+      supplementSamples.push(0);
     }
   }
   const supplementMedian = median(supplementSamples);
@@ -827,7 +835,7 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       samples: supplementSamples.length,
       medianMinutes: supplementMedian,
       verdict: supplementVerdict,
-      note: "口径：claim.submittedAt → claim.evidenceRefs 引用且 createdAt 不早于提交时间的首份证据（仅统计可计算样本）。",
+      note: "口径：claim.submittedAt → 首份有效引用证据；证据在提交前已存在计 0 分钟，提交后补齐则计实际等待；没有有效证据不生成样本。",
     },
     review: {
       samples: reviewSamples.length,

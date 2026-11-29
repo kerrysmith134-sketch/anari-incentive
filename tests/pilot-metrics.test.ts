@@ -143,17 +143,18 @@ describe("AUD-022 pilot metrics", () => {
       baseInputs({
         claims: baseInputs().claims.map((claim) => ({
           ...claim,
-          // Evidence was attached before submission: coverage exists, but no
-          // post-submission supplement-duration sample can be measured.
+          // Valid evidence already existed before submission, so no
+          // supplement was necessary and the elapsed time is zero.
           submittedAt: "2026-10-20T00:00:00.000Z",
         })),
       }),
     );
     expect(noSupplement.evidenceCoverage.overall.verdict).toBe("PASS");
-    expect(noSupplement.supplement.verdict).toBe("N/A");
+    expect(noSupplement.supplement.medianMinutes).toBe(0);
+    expect(noSupplement.supplement.verdict).toBe("PASS");
     expect(noSupplement.review.verdict).toBe("PASS");
     expect(noSupplement.dispute.verdict).toBe("PASS");
-    expect(noSupplement.pass).toBe(false);
+    expect(noSupplement.pass).toBe(true);
 
     const cleanSmallSample = computePilotMetrics(baseInputs());
     expect(cleanSmallSample.evidenceCoverage.byRole.OWNER?.verdict).toBe("N/A");
