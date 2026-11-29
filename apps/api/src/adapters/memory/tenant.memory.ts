@@ -260,6 +260,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       inputSnapshot: Record<string, unknown>;
       recordedBy: string;
     }): Promise<PilotAcceptanceRun> {
+      return this.withCommandLock(`settlement-go-execution:${input.tenantId}`, async () => {
       await this.getTenant(input.tenantId);
       const actor = this.persons.get(input.recordedBy);
       if (!actor || actor.tenantId !== input.tenantId) notFound("Person", input.recordedBy);
@@ -294,6 +295,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       };
       this.pilotAcceptanceRuns.set(run.id, run);
       return run;
+      });
     }
 
     async getPilotAcceptanceRun(tenantId: string, runId: string): Promise<PilotAcceptanceRun> {
@@ -312,6 +314,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       expiresAt: string;
       requestedBy: string;
     }): Promise<SettlementGoDecision> {
+      return this.withCommandLock(`settlement-go-execution:${input.tenantId}`, async () => {
       await this.getTenant(input.tenantId);
       const run = await this.getPilotAcceptanceRun(input.tenantId, input.pilotAcceptanceRunId);
       if (run.verdict !== "PASS" || run.report.pass !== true) {
@@ -382,6 +385,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         expiresAt: decision.expiresAt,
       });
       return decision;
+      });
     }
 
     async approveSettlementGo(input: {
@@ -486,6 +490,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       revokedBy: string;
       reason: string;
     }): Promise<SettlementGoDecision> {
+      return this.withCommandLock(`settlement-go-execution:${input.tenantId}`, async () => {
       const decision = this.settlementGoDecisions.get(input.decisionId);
       if (!decision || decision.tenantId !== input.tenantId) notFound("SettlementGoDecision", input.decisionId);
       const actor = this.persons.get(input.revokedBy);
@@ -505,6 +510,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         version: decision.version,
       });
       return decision;
+      });
     }
 
     async getActiveSettlementGo(tenantId: string): Promise<SettlementGoDecision | null> {
@@ -539,9 +545,22 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
           events.length !== expectedTypes.length ||
           events.some((event, index) => event.eventType !== expectedTypes[index]) ||
           events[0]!.actorPersonId !== decision.requestedBy ||
+          events[0]!.actorRole !== "TENANT_ADMIN" ||
           events[1]!.actorPersonId !== decision.financeApprovedBy ||
+          events[1]!.actorRole !== "FINANCE" ||
+          events[1]!.payload.stage !== "FINANCE" ||
+          events[1]!.payload.status !== "FINANCE_APPROVED" ||
+          events[1]!.payload.version !== 2 ||
           events[2]!.actorPersonId !== decision.managementApprovedBy ||
+          events[2]!.actorRole !== "MANAGEMENT" ||
+          events[2]!.payload.stage !== "MANAGEMENT" ||
+          events[2]!.payload.status !== "MANAGEMENT_APPROVED" ||
+          events[2]!.payload.version !== 3 ||
           events[3]!.actorPersonId !== decision.legalApprovedBy ||
+          events[3]!.actorRole !== "LEGAL" ||
+          events[3]!.payload.stage !== "LEGAL" ||
+          events[3]!.payload.status !== "APPROVED" ||
+          events[3]!.payload.version !== 4 ||
           new Set(events.map((event) => event.actorPersonId)).size !== 4 ||
           decision.version !== 4
         ) continue;
@@ -563,6 +582,15 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         return decision;
       }
       return null;
+    }
+
+    async withSettlementGoExecution<T>(
+      tenantId: string,
+      operation: (decision: SettlementGoDecision | null) => Promise<T>,
+    ): Promise<T> {
+      return this.withCommandLock(`settlement-go-execution:${tenantId}`, async () =>
+        operation(await this.getActiveSettlementGo(tenantId)),
+      );
     }
 
     async listSettlementGoDecisions(tenantId: string): Promise<SettlementGoDecision[]> {
