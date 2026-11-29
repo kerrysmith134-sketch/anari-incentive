@@ -210,6 +210,10 @@ function mapSettlementGoEvent(row: QueryResultRow): SettlementGoEvent {
   };
 }
 
+function sha256Hex(value: unknown): string {
+  return sha256(value).replace(/^sha256:/, "");
+}
+
 function verifySettlementGoEventChain(events: SettlementGoEvent[]): boolean {
   let previousHash: string | undefined;
   for (let index = 0; index < events.length; index += 1) {
@@ -229,7 +233,7 @@ function verifySettlementGoEventChain(events: SettlementGoEvent[]): boolean {
       previousHash: event.previousHash,
       createdAt: event.createdAt,
     };
-    if (sha256(core) !== event.eventHash) return false;
+    if (sha256Hex(core) !== event.eventHash) return false;
     previousHash = event.eventHash;
   }
   return events.length > 0 && events[0]!.eventType === "REQUESTED";
@@ -328,7 +332,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
         previousHash: prior?.event_hash ? String(prior.event_hash).trim() : undefined,
         createdAt: now(),
       };
-      const eventHash = sha256(eventCore);
+      const eventHash = sha256Hex(eventCore);
       const { rows } = await client.query(
         `INSERT INTO settlement_go_events
           (id, tenant_id, decision_id, sequence, event_type,
