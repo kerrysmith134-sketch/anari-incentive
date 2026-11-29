@@ -167,6 +167,283 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       return tenant;
     }
     
+    private appendSettlementGoEvent(
+      decision: SettlementGoDecision,
+      eventType: SettlementGoEvent["eventType"],
+      actorPersonId: string,
+      actorRole: string,
+      payload: Record<string, unknown>,
+    ): SettlementGoEvent {
+      const prior = [...this.settlementGoEvents.values()]
+        .filter((event) => event.tenantId === decision.tenantId && event.decisionId === decision.id)
+        .sort((a, b) => b.sequence - a.sequence)[0];
+      const createdAt = now();
+      const eventCore = {
+        tenantId: decision.tenantId,
+        decisionId: decision.id,
+        sequence: (prior?.sequence ?? 0) + 1,
+        eventType,
+        actorPersonId,
+        actorRole,
+        payload,
+        previousHash: prior?.eventHash,
+        createdAt,
+      };
+      const event: SettlementGoEvent = {
+        id: randomUUID(),
+        ...eventCore,
+        eventHash: sha256(eventCore),
+      };
+      this.settlementGoEvents.set(event.id, event);
+      return event;
+    }
+
+    async recordPilotAcceptanceRun(input: {
+      tenantId: string;
+      cycleId: string;
+      verdict: "PASS" | "FAIL";
+      reportHash: string;
+      sourceSnapshotHash: string;
+      evidenceManifestHash: string;
+      report: Record<string, unknown>;
+      inputSnapshot: Record<string, unknown>;
+      recordedBy: string;
+    }): Promise<PilotAcceptanceRun> {
+      await this.getTenant(input.tenantId);
+      const actor = this.persons.get(input.recordedBy);
+      if (!actor || actor.tenantId !== input.tenantId) notFound("Person", input.recordedBy);
+      for (const hash of [input.reportHash, input.sourceSnapshotHash, input.evidenceManifestHash]) {
+        if (!/^[0-9a-f]{64}$/i.test(hash)) throw new ConflictError("PILOT_ACCEPTANCE_HASH_INVALID");
+      }
+      if ((input.report.pass === true) !== (input.verdict === "PASS")) {
+        throw new ConflictError("PILOT_ACCEPTANCE_VERDICT_MISMATCH");
+      }
+      const existing = [...this.pilotAcceptanceRuns.values()].find(
+        (run) => run.tenantId === input.tenantId && run.cycleId === input.cycleId && run.reportHash === input.reportHash,
+      );
+      if (existing) return existing;
+      const run: PilotAcceptanceRun = {
+        id: randomUUID(),
+        tenantId: input.tenantId,
+        cycleId: input.cycleId,
+        verdict: input.verdict,
+        reportHash: input.reportHash,
+        sourceSnapshotHash: input.sourceSnapshotHash,
+        evidenceManifestHash: input.evidenceManifestHash,
+        report: structuredClone(input.report),
+        inputSnapshot: structuredClone(input.inputSnapshot),
+        recordedBy: input.recordedBy,
+        createdAt: now(),
+      };
+      this.pilotAcceptanceRuns.set(run.id, run);
+      return run;
+    }
+
+    async getPilotAcceptanceRun(tenantId: string, runId: string): Promise<PilotAcceptanceRun> {
+      const run = this.pilotAcceptanceRuns.get(runId);
+      if (!run || run.tenantId !== tenantId) notFound("PilotAcceptanceRun", runId);
+      return run;
+    }
+
+    async createSettlementGoRequest(input: {
+      tenantId: string;
+      pilotAcceptanceRunId: string;
+      legalEntityRefs: string[];
+      currencies: string[];
+      payoutScopes: SettlementPayoutScope[];
+      effectiveFrom: string;
+      expiresAt: string;
+      requestedBy: string;
+    }): Promise<SettlementGoDecision> {
+      await this.getTenant(input.tenantId);
+      const run = await this.getPilotAcceptanceRun(input.tenantId, input.pilotAcceptanceRunId);
+      if (run.verdict !== "PASS" || run.report.pass !== true) {
+        throw new ConflictError("SETTLEMENT_GO_REQUIRES_PERSISTED_PILOT_PASS");
+      }
+      if (run.reportHash.length !== 64 || run.sourceSnapshotHash.length !== 64 || run.evidenceManifestHash.length !== 64) {
+        throw new ConflictError("SETTLEMENT_GO_PILOT_EVIDENCE_INVALID");
+      }
+      const requester = this.persons.get(input.requestedBy);
+      if (!requester || requester.tenantId !== input.tenantId) notFound("Person", input.requestedBy);
+      const effective = Date.parse(input.effectiveFrom);
+      const expiry = Date.parse(input.expiresAt);
+      if (!Number.isFinite(effective) || !Number.isFinite(expiry) || expiry <= effective || expiry <= Date.now()) {
+        throw new ConflictError("SETTLEMENT_GO_INVALID_EFFECTIVE_WINDOW");
+      }
+      const legalEntityRefs = [...new Set(input.legalEntityRefs.map((value) => value.trim()).filter(Boolean))];
+      const currencies = [...new Set(input.currencies.map((value) => value.trim().toUpperCase()))];
+      const payoutScopes = [...new Set(input.payoutScopes)];
+      if (legalEntityRefs.length === 0 || legalEntityRefs.length !== input.legalEntityRefs.length) {
+        throw new ConflictError("SETTLEMENT_GO_LEGAL_ENTITY_SCOPE_REQUIRED");
+      }
+      if (currencies.length === 0 || currencies.some((value) => !/^[A-Z]{3}$/.test(value))) {
+        throw new ConflictError("SETTLEMENT_GO_CURRENCY_SCOPE_INVALID");
+      }
+      if (payoutScopes.length === 0 || payoutScopes.length !== input.payoutScopes.length) {
+        throw new ConflictError("SETTLEMENT_GO_PAYOUT_SCOPE_REQUIRED");
+      }
+      const inFlight = [...this.settlementGoDecisions.values()].some(
+        (decision) =>
+          decision.tenantId === input.tenantId &&
+          ["REQUESTED", "FINANCE_APPROVED", "MANAGEMENT_APPROVED"].includes(decision.status),
+      );
+      if (inFlight) throw new ConflictError("SETTLEMENT_GO_REQUEST_ALREADY_IN_PROGRESS");
+      const active = await this.getActiveSettlementGo(input.tenantId);
+      if (active) throw new ConflictError("SETTLEMENT_GO_ALREADY_ACTIVE");
+      const timestamp = now();
+      const decision: SettlementGoDecision = {
+        id: randomUUID(),
+        tenantId: input.tenantId,
+        pilotAcceptanceRunId: run.id,
+        cycleId: run.cycleId,
+        reportHash: run.reportHash,
+        sourceSnapshotHash: run.sourceSnapshotHash,
+        evidenceManifestHash: run.evidenceManifestHash,
+        legalEntityRefs,
+        currencies,
+        payoutScopes,
+        effectiveFrom: new Date(effective).toISOString(),
+        expiresAt: new Date(expiry).toISOString(),
+        status: "REQUESTED",
+        requestedBy: input.requestedBy,
+        requestedAt: timestamp,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        version: 1,
+      };
+      this.settlementGoDecisions.set(decision.id, decision);
+      this.appendSettlementGoEvent(decision, "REQUESTED", input.requestedBy, "TENANT_ADMIN", {
+        pilotAcceptanceRunId: run.id,
+        cycleId: run.cycleId,
+        reportHash: run.reportHash,
+        sourceSnapshotHash: run.sourceSnapshotHash,
+        evidenceManifestHash: run.evidenceManifestHash,
+        legalEntityRefs,
+        currencies,
+        payoutScopes,
+        effectiveFrom: decision.effectiveFrom,
+        expiresAt: decision.expiresAt,
+      });
+      return decision;
+    }
+
+    async approveSettlementGo(input: {
+      tenantId: string;
+      decisionId: string;
+      stage: SettlementGoApprovalStage;
+      approvedBy: string;
+    }): Promise<SettlementGoDecision> {
+      const decision = this.settlementGoDecisions.get(input.decisionId);
+      if (!decision || decision.tenantId !== input.tenantId) notFound("SettlementGoDecision", input.decisionId);
+      const approver = this.persons.get(input.approvedBy);
+      if (!approver || approver.tenantId !== input.tenantId) notFound("Person", input.approvedBy);
+      const priorApprovers = [
+        decision.financeApprovedBy,
+        decision.managementApprovedBy,
+        decision.legalApprovedBy,
+      ].filter((value): value is string => Boolean(value));
+      if (input.approvedBy === decision.requestedBy || priorApprovers.includes(input.approvedBy)) {
+        throw new ConflictError("SETTLEMENT_GO_SEPARATION_OF_DUTIES");
+      }
+      const requiredStatus: Record<SettlementGoApprovalStage, SettlementGoDecision["status"]> = {
+        FINANCE: "REQUESTED",
+        MANAGEMENT: "FINANCE_APPROVED",
+        LEGAL: "MANAGEMENT_APPROVED",
+      };
+      if (decision.status !== requiredStatus[input.stage]) {
+        throw new ConflictError("SETTLEMENT_GO_APPROVAL_OUT_OF_ORDER");
+      }
+      const timestamp = now();
+      if (input.stage === "FINANCE") {
+        decision.financeApprovedBy = input.approvedBy;
+        decision.financeApprovedAt = timestamp;
+        decision.status = "FINANCE_APPROVED";
+      } else if (input.stage === "MANAGEMENT") {
+        decision.managementApprovedBy = input.approvedBy;
+        decision.managementApprovedAt = timestamp;
+        decision.status = "MANAGEMENT_APPROVED";
+      } else {
+        decision.legalApprovedBy = input.approvedBy;
+        decision.legalApprovedAt = timestamp;
+        decision.status = "APPROVED";
+      }
+      decision.updatedAt = timestamp;
+      decision.version += 1;
+      this.appendSettlementGoEvent(decision, `${input.stage}_APPROVED` as SettlementGoEvent["eventType"], input.approvedBy, input.stage, {
+        stage: input.stage,
+        status: decision.status,
+        version: decision.version,
+      });
+      return decision;
+    }
+
+    async revokeSettlementGo(input: {
+      tenantId: string;
+      decisionId: string;
+      revokedBy: string;
+      reason: string;
+    }): Promise<SettlementGoDecision> {
+      const decision = this.settlementGoDecisions.get(input.decisionId);
+      if (!decision || decision.tenantId !== input.tenantId) notFound("SettlementGoDecision", input.decisionId);
+      const actor = this.persons.get(input.revokedBy);
+      if (!actor || actor.tenantId !== input.tenantId) notFound("Person", input.revokedBy);
+      if (decision.status !== "APPROVED") throw new ConflictError("SETTLEMENT_GO_NOT_ACTIVE");
+      const reason = input.reason.trim();
+      if (reason.length < 3) throw new ConflictError("SETTLEMENT_GO_REVOCATION_REASON_REQUIRED");
+      const timestamp = now();
+      decision.status = "REVOKED";
+      decision.revokedBy = input.revokedBy;
+      decision.revokedAt = timestamp;
+      decision.revokeReason = reason;
+      decision.updatedAt = timestamp;
+      decision.version += 1;
+      this.appendSettlementGoEvent(decision, "REVOKED", input.revokedBy, "ADMIN", {
+        reason,
+        version: decision.version,
+      });
+      return decision;
+    }
+
+    async getActiveSettlementGo(tenantId: string): Promise<SettlementGoDecision | null> {
+      const timestamp = Date.now();
+      const candidates = [...this.settlementGoDecisions.values()]
+        .filter((decision) =>
+          decision.tenantId === tenantId &&
+          decision.status === "APPROVED" &&
+          Date.parse(decision.effectiveFrom) <= timestamp &&
+          Date.parse(decision.expiresAt) > timestamp,
+        )
+        .sort((a, b) => b.approvedAt!.localeCompare(a.approvedAt!));
+      for (const decision of candidates) {
+        const run = this.pilotAcceptanceRuns.get(decision.pilotAcceptanceRunId);
+        if (!run || run.tenantId !== tenantId || run.verdict !== "PASS" || run.reportHash !== decision.reportHash) continue;
+        const superseding = [...this.pilotAcceptanceRuns.values()].some(
+          (candidate) =>
+            candidate.tenantId === tenantId &&
+            candidate.cycleId === decision.cycleId &&
+            candidate.createdAt > run.createdAt &&
+            candidate.reportHash !== decision.reportHash,
+        );
+        if (!superseding) return decision;
+      }
+      return null;
+    }
+
+    async listSettlementGoDecisions(tenantId: string): Promise<SettlementGoDecision[]> {
+      await this.getTenant(tenantId);
+      return [...this.settlementGoDecisions.values()]
+        .filter((decision) => decision.tenantId === tenantId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+
+    async listSettlementGoEvents(tenantId: string, decisionId: string): Promise<SettlementGoEvent[]> {
+      const decision = this.settlementGoDecisions.get(decisionId);
+      if (!decision || decision.tenantId !== tenantId) notFound("SettlementGoDecision", decisionId);
+      return [...this.settlementGoEvents.values()]
+        .filter((event) => event.tenantId === tenantId && event.decisionId === decisionId)
+        .sort((a, b) => a.sequence - b.sequence);
+    }
+
     async createSubscriptionPlan(input: {
       code: string;
       name: string;
