@@ -137,6 +137,123 @@ describePg("PgStore vertical slice", () => {
     });
   }
 
+  it("persists settlement GO decisions atomically, enforces RLS, and keeps approval history append-only", async () => {
+    const platform = new PgPlatformStore(platformPool);
+    const tenant = await platform.createTenant({
+      name: "Settlement GO PostgreSQL integration",
+      slug: `settlement-go-${randomUUID()}`,
+      defaultCurrency: "CNY",
+    });
+    const requester = await platform.createPerson({
+      tenantId: tenant.id,
+      employeeCode: `SG-R-${randomUUID().slice(0, 8)}`,
+      displayName: "GO Requester",
+    });
+    const finance = await platform.createPerson({
+      tenantId: tenant.id,
+      employeeCode: `SG-F-${randomUUID().slice(0, 8)}`,
+      displayName: "GO Finance",
+    });
+    const management = await platform.createPerson({
+      tenantId: tenant.id,
+      employeeCode: `SG-M-${randomUUID().slice(0, 8)}`,
+      displayName: "GO Management",
+    });
+    const legal = await platform.createPerson({
+      tenantId: tenant.id,
+      employeeCode: `SG-L-${randomUUID().slice(0, 8)}`,
+      displayName: "GO Legal",
+    });
+    const payload = {
+      scopeMode: "TENANT_WIDE" as const,
+      pilotCycleId: "pg-go-pilot-001",
+      periodStart: "2026-10-01",
+      periodEnd: "2026-10-31",
+      legalEntityIds: ["ANARI-CN", "ANARI-HK"],
+      currency: "CNY",
+      sourceSnapshotHash: "a".repeat(64),
+      evidenceManifestHash: "b".repeat(64),
+      acceptanceReportHash: "c".repeat(64),
+      validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      rationale: "PostgreSQL workflow validates independent shadow pilot approval.",
+    };
+    const payloadHash = sha256(payload);
+    const request = await platform.createSettlementGoRequest({
+      tenantId: tenant.id,
+      payload,
+      payloadHash,
+      requestedBy: requester.id,
+      idempotencyKey: `pg-settlement-go-${randomUUID()}`,
+      requestExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+    expect(request.status).toBe("PENDING");
+    expect(request.events.map((event) => event.eventType)).toEqual(["REQUESTED"]);
+    expect((await platform.getTenant(tenant.id)).settings?.settlementGo).not.toBe(true);
+
+    const approvals = [
+      { role: "FINANCE" as const, approver: finance, actorRoles: ["finance"] },
+      { role: "MANAGEMENT" as const, approver: management, actorRoles: ["manager"] },
+      { role: "LEGAL" as const, approver: legal, actorRoles: ["legal"] },
+    ];
+    for (const [index, seat] of approvals.entries()) {
+      const decided = await platform.decideSettlementGoRequest({
+        tenantId: tenant.id,
+        requestId: request.id,
+        role: seat.role,
+        decision: "APPROVE",
+        approverPersonId: seat.approver.id,
+        payloadHash,
+        reason: `${seat.role} independently accepts the retained pilot evidence.`,
+        actorRoles: seat.actorRoles,
+      });
+      expect(decided.status).toBe(index === 2 ? "ACTIVE" : "PENDING");
+    }
+
+    const active = await platform.getSettlementGoRequest(tenant.id, request.id);
+    expect(active.approvals).toHaveLength(3);
+    expect(active.events.map((event) => event.eventType)).toEqual([
+      "REQUESTED",
+      "APPROVAL_RECORDED",
+      "APPROVAL_RECORDED",
+      "APPROVAL_RECORDED",
+      "ACTIVATED",
+    ]);
+    const enabled = await platform.getTenant(tenant.id);
+    expect(enabled.settings?.settlementGo).toBe(true);
+    expect(enabled.settings?.settlementGoRequestId).toBe(request.id);
+    expect(enabled.settings?.settlementGoExpiresAt).toBe(payload.validUntil);
+
+    await expect(
+      withTenantContext(tenant.id, (client) =>
+        client.query(
+          "UPDATE settlement_go_approvals SET reason='tampered' WHERE tenant_id=$1 AND request_id=$2",
+          [tenant.id, request.id],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "55000" });
+
+    await expect(
+      withTenantContext(tenant.id, (client) =>
+        client.query(
+          "UPDATE settlement_go_requests SET payload='{}'::jsonb WHERE tenant_id=$1 AND id=$2",
+          [tenant.id, request.id],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "55000" });
+
+    const revoked = await platform.revokeSettlementGoRequest({
+      tenantId: tenant.id,
+      requestId: request.id,
+      revokedByActorId: requester.id,
+      reason: "Pilot evidence changed; close the grant pending a new review.",
+    });
+    expect(revoked.status).toBe("REVOKED");
+    expect(revoked.events.at(-1)?.eventType).toBe("REVOKED");
+    const disabled = await platform.getTenant(tenant.id);
+    expect(disabled.settings?.settlementGo).toBe(false);
+    expect(disabled.settings?.settlementGoRevocationReason).toContain("Pilot evidence changed");
+  });
+
   it("appends a locked ledger reversal and keeps the chain valid", async () => {
     const workPackageId = await acceptedWorkPackage();
     await confirmedClaim(workPackageId, OWNER);
