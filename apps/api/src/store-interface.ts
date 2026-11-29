@@ -343,13 +343,21 @@ export interface IncentiveStore {
     body: string;
     sourceType?: string;
     sourceId?: string;
+    idempotencyKey?: string;
   }): Promise<InAppNotification>;
   listNotifications(filter?: {
     recipientPersonId?: string;
     audience?: string;
     status?: string;
+    /** Authenticated viewer: personal notices plus only their role broadcasts. */
+    viewerPersonId?: string;
+    viewerAudiences?: string[];
   }): Promise<InAppNotification[]>;
-  markNotificationRead(id: string): Promise<InAppNotification>;
+  markNotificationRead(
+    id: string,
+    viewerPersonId?: string,
+    viewerAudiences?: string[],
+  ): Promise<InAppNotification>;
 
   advanceEvaluationCycle(
     id: string,

@@ -610,6 +610,11 @@
       "file": "122_decision_subject_unique.sql",
       "bytes": 3603,
       "sha256": "c480d393c210b10fc0991dd3d1f3128d59c8b121934d06f926f0b786ac1f0fc7"
+    },
+    {
+      "file": "123_notification_read_receipts.sql",
+      "bytes": 1078,
+      "sha256": "9ffb2e2a3fe784fdf338733342812a40f9f36116a65ff6b518600463aa51c5f9"
     }
   ]
 }

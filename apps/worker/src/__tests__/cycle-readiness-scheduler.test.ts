@@ -1,8 +1,94 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildCycleReadinessManagerNotification,
   runCycleReadinessSweep,
   selectCycleReadinessTargets,
 } from "../cycle-readiness-scheduler.js";
+
+const baseReport = {
+  cycleId: "11111111-1111-4111-8111-111111111111",
+  ready: false,
+  checks: [
+    {
+      gate: "DATA" as const,
+      status: "PASS" as const,
+      detail: "no blocking data-quality issues",
+      sources: [],
+    },
+    {
+      gate: "POLICY" as const,
+      status: "BLOCKED" as const,
+      detail: "policy version pv-1 is not published",
+      sources: [{ type: "POLICY_VERSION", id: "22222222-2222-4222-8222-222222222222" }],
+    },
+    {
+      gate: "EVALUATION" as const,
+      status: "NOT_MEASURABLE" as const,
+      detail: "no evaluation drafts in this cycle",
+      sources: [],
+    },
+  ],
+};
+
+describe("buildCycleReadinessManagerNotification", () => {
+  it("creates a manager notification with blocking gates and source references", () => {
+    const notification = buildCycleReadinessManagerNotification(baseReport);
+    expect(notification.audience).toBe("MANAGER");
+    expect(notification.sourceType).toBe("EVALUATION_CYCLE");
+    expect(notification.sourceId).toBe(baseReport.cycleId);
+    expect(notification.title).toContain("尚未就绪");
+    expect(notification.body).toContain("[BLOCKED] POLICY");
+    expect(notification.body).toContain("[NOT_MEASURABLE] EVALUATION");
+    expect(notification.body).toContain("POLICY_VERSION:22222222-2222-4222-8222-222222222222");
+    expect(notification.body).not.toContain("no blocking data-quality issues");
+    expect(notification.idempotencyKey.length).toBeLessThanOrEqual(256);
+  });
+
+  it("uses a stable idempotency key regardless of check/source order", () => {
+    const first = buildCycleReadinessManagerNotification(baseReport);
+    const second = buildCycleReadinessManagerNotification({
+      ...baseReport,
+      checks: [
+        {
+          ...baseReport.checks[2]!,
+          sources: [],
+        },
+        {
+          ...baseReport.checks[1]!,
+          sources: [...baseReport.checks[1]!.sources].reverse(),
+        },
+        baseReport.checks[0]!,
+      ],
+    });
+    expect(second.idempotencyKey).toBe(first.idempotencyKey);
+  });
+
+  it("changes the idempotency key when the gate state or evidence changes", () => {
+    const first = buildCycleReadinessManagerNotification(baseReport);
+    const changed = buildCycleReadinessManagerNotification({
+      ...baseReport,
+      checks: baseReport.checks.map((check) =>
+        check.gate === "POLICY"
+          ? { ...check, status: "PASS" as const, detail: "policy is published" }
+          : check,
+      ),
+    });
+    expect(changed.idempotencyKey).not.toBe(first.idempotencyKey);
+  });
+
+  it("announces readiness without implying approval, lock or payment", () => {
+    const ready = buildCycleReadinessManagerNotification({
+      cycleId: baseReport.cycleId,
+      ready: true,
+      checks: baseReport.checks.map((check) => ({
+        ...check,
+        status: "PASS" as const,
+      })),
+    });
+    expect(ready.title).toContain("周期就绪");
+    expect(ready.body).toContain("不得自动批准");
+  });
+});
 
 describe("selectCycleReadinessTargets", () => {
   it("returns every unsettled monthly/quarterly/annual cycle oldest first", () => {
@@ -58,7 +144,7 @@ describe("runCycleReadinessSweep", () => {
       async (cycle) => {
         calls.push(cycle.id);
         if (cycle.id === "broken") throw new Error("malformed cycle");
-        return { ready: cycle.id === "first" };
+        return { ...baseReport, cycleId: cycle.id };
       },
       (cycle) => failures.push(cycle.id),
     );
@@ -66,14 +152,30 @@ describe("runCycleReadinessSweep", () => {
     expect(calls).toEqual(["first", "broken", "later"]);
     expect(failures).toEqual(["broken"]);
     expect(outcomes).toEqual([
-      "readiness:first:READY",
+      "readiness:first:NOT_READY",
       "readiness:broken:FAILED",
       "readiness:later:NOT_READY",
     ]);
   });
 
+  it("retries notification publication on the next sweep if the API write fails", async () => {
+    const onReport = vi.fn(async () => {
+      throw new Error("notification API unavailable");
+    });
+    const failures: string[] = [];
+    const outcomes = await runCycleReadinessSweep(
+      [{ id: "cycle-a", status: "OPEN", startsAt: "2026-01-01T00:00:00.000Z" }],
+      async () => ({ ...baseReport, cycleId: "cycle-a" }),
+      (cycle) => failures.push(cycle.id),
+      onReport,
+    );
+    expect(onReport).toHaveBeenCalledOnce();
+    expect(failures).toEqual(["cycle-a"]);
+    expect(outcomes).toEqual(["readiness:cycle-a:FAILED"]);
+  });
+
   it("reports no open cycle instead of falling back to a settled cycle", async () => {
-    const run = vi.fn(async () => ({ ready: true }));
+    const run = vi.fn(async () => baseReport);
     const outcomes = await runCycleReadinessSweep(
       [{ id: "settled", status: "SETTLED", startsAt: "2025-01-01T00:00:00.000Z" }],
       run,

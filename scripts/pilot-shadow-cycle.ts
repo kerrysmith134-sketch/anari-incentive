@@ -210,24 +210,28 @@ async function runReport(): Promise<void> {
   }
   const cycle = await store.getEvaluationCycle(cycleId);
 
+  // Keep all non-reversed cycle runs: the metric must detect pending FORMAL
+  // runs and compare the latest finalised run for each order, not one cycle-wide run.
   const runs = (await store.listRuns()).filter(
     (run) => run.cycleId === cycleId && run.status !== "REVERSED",
   );
-  const benchmarkRun = [...runs]
-    .filter(
-      (run) =>
-        run.mode === "FORMAL" &&
-        (run.status === "APPROVED" || run.status === "LOCKED"),
-    )
-    .sort((a, b) =>
-      (b.lockedAt ?? b.calculatedAt ?? b.createdAt).localeCompare(
-        a.lockedAt ?? a.calculatedAt ?? a.createdAt,
-      ),
-    )[0];
+  const benchmarkRuns = runs
+    .filter((run) => run.mode === "FORMAL")
+    .map((run) => ({
+      id: run.id,
+      mode: run.mode,
+      status: run.status,
+      orderId: run.inputSnapshot?.order?.id ?? "",
+      orderGrossProfit: run.inputSnapshot?.order?.grossProfit,
+      currency: run.inputSnapshot?.order?.currency ?? "",
+      createdAt: run.createdAt,
+      calculatedAt: run.calculatedAt,
+      lockedAt: run.lockedAt,
+    }));
 
-  const cycleFinancialFacts = (await platformStore.listFinancialFacts(tenantId)).filter(
-    (fact) => fact.payload?.cycleId === cycleId,
-  );
+  // Load all tenant facts once: a reversal may not carry cycleId itself, but
+  // its relatedFactId must be resolved against the cycle's original fact.
+  const cycleFinancialFacts = await platformStore.listFinancialFacts(tenantId);
   const inputs: PilotMetricInputs = {
     cycle: { id: cycle.id, startsAt: cycle.startsAt, endsAt: cycle.endsAt },
     // The pilot report intentionally requires explicit cycle attribution;
@@ -245,16 +249,12 @@ async function runReport(): Promise<void> {
       orderId:
         fact.orderId ??
         (typeof fact.payload?.orderId === "string" ? fact.payload.orderId : ""),
+      relatedFactId: fact.relatedFactId,
+      reversalOf: fact.reversalOf,
+      documentType: fact.documentType,
+      instrumentType: fact.instrumentType,
     })),
-    benchmarkRun: benchmarkRun
-      ? {
-          id: benchmarkRun.id,
-          mode: benchmarkRun.mode,
-          status: benchmarkRun.status,
-          orderGrossProfit: benchmarkRun.inputSnapshot?.order?.grossProfit,
-          currency: benchmarkRun.inputSnapshot?.order?.currency ?? "",
-        }
-      : undefined,
+    benchmarkRuns,
     claims: (await store.listClaims()).map((claim) => ({
       id: claim.id,
       workPackageId: claim.workPackageId,
@@ -276,6 +276,7 @@ async function runReport(): Promise<void> {
       subjectType: node.subjectType,
       subjectId: node.subjectId,
       createdAt: node.createdAt,
+      qualityStatus: node.qualityStatus,
       payload: node.normalizedPayload,
     })),
     drafts: (await store.listEvaluationDrafts({ cycleId })).map((draft) => ({
@@ -293,6 +294,18 @@ async function runReport(): Promise<void> {
         reviewStartedAt: decision.reviewStartedAt,
       }),
     ),
+    // Appeals target an attribution decision ID; resolve that to the claim
+    // before calculating the contribution-dispute rate.
+    attributionDecisions: (await store.listDecisions()).map((decision) => ({
+      id: decision.id,
+      claimId: decision.claimId,
+    })),
+    appeals: (await store.listAppeals()).map((appeal) => ({
+      id: appeal.id,
+      targetType: appeal.targetType,
+      targetId: appeal.targetId,
+      createdAt: appeal.createdAt,
+    })),
   };
 
   const report = computePilotMetrics(inputs);
@@ -309,12 +322,15 @@ async function runReport(): Promise<void> {
     const pct = (value: number | null) =>
       value === null ? "N/A" : `${Math.round(value * 10_000) / 100}%`;
     console.log(`=== 试点影子周期验收（cycle ${cycleId}）===`);
+    const orderVariance = report.financial.byOrder
+      .map((item) => `${item.orderId} ${item.deltaMicros}`)
+      .join("；");
     console.log(
       line(
         1,
         "财务差异",
         report.financial.verdict,
-        `delta=${report.financial.deltaMicros} 微单位（${report.financial.detail}）`,
+        `delta=${report.financial.deltaMicros} 微单位（${report.financial.detail}；逐单：${orderVariance || "无"}）`,
       ),
     );
     const roleDetail = Object.entries(report.evidenceCoverage.byRole)
@@ -353,7 +369,7 @@ async function runReport(): Promise<void> {
         5,
         "争议率",
         report.dispute.verdict,
-        `${report.dispute.disputed}/${report.dispute.total}（${pct(report.dispute.rate)}，阈值 <10%）`,
+`${report.dispute.disputed}/${report.dispute.total}（申诉案件 ${report.dispute.appealCases}，${pct(report.dispute.rate)}，阈值 <10%）`,
       ),
     );
     console.log(`结论：${report.pass ? "PASS" : "FAIL"}`);

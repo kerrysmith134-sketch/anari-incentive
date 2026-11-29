@@ -61,6 +61,7 @@ const primaryAuthenticator =
           .split(",")
           .map((value) => value.trim())
           .filter(Boolean),
+        tenantScopeClaim: process.env.OIDC_TENANT_SCOPE_CLAIM ?? "tenant_ids",
       })
     : new DevHeaderAuthenticator({
         tenantId: defaultTenantId,

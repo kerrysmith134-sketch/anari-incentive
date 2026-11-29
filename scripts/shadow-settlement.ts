@@ -61,19 +61,23 @@ if (!Array.isArray(engineLines)) {
 
 const rows = parseCsv(readFileSync(financePath, "utf8").trim());
 const header = rows[0] ?? [];
-const personColumn = keyColumn(header);
-const amountColumn = header.find(
-  (column) => column.trim().toLowerCase() === "amount",
+const normalizedHeader = header.map((column) => column.trim().toLowerCase());
+if (normalizedHeader.length === 0 || normalizedHeader.every((column) => !column)) {
+  throw new Error("finance CSV is missing its header row");
+}
+const duplicateHeaders = normalizedHeader.filter(
+  (column, index) => column && normalizedHeader.indexOf(column) !== index,
 );
-const currencyColumn = header.find(
-  (column) => column.trim().toLowerCase() === "currency",
-);
-if (!amountColumn || !currencyColumn) {
+if (duplicateHeaders.length > 0) {
+  throw new Error(`finance CSV has duplicate header(s): ${[...new Set(duplicateHeaders)].join(", ")}`);
+}
+const personColumn = keyColumn(normalizedHeader);
+const personIndex = normalizedHeader.indexOf(personColumn);
+const amountIndex = normalizedHeader.indexOf("amount");
+const currencyIndex = normalizedHeader.indexOf("currency");
+if (amountIndex < 0 || currencyIndex < 0) {
   throw new Error("finance CSV needs amount and currency columns");
 }
-const personIndex = header.indexOf(personColumn);
-const amountIndex = header.indexOf(amountColumn);
-const currencyIndex = header.indexOf(currencyColumn);
 
 /** 2026-11-21 审计：多法人/多期间/多订单不得在 person+currency 层净额抵消。 */
 const DIMENSION_COLUMNS: Array<[keyof ShadowSettlementLine, string[]]> = [
@@ -85,8 +89,8 @@ const DIMENSION_COLUMNS: Array<[keyof ShadowSettlementLine, string[]]> = [
   ["incentiveType", ["incentive_type", "incentivetype"]],
 ];
 function optionalIndex(candidates: string[]): number {
-  const index = header.findIndex((column) =>
-    candidates.includes(column.trim().toLowerCase()),
+  const index = normalizedHeader.findIndex((column) =>
+    candidates.includes(column),
   );
   return index >= 0 ? index : -1;
 }
@@ -95,7 +99,11 @@ const dimensionIndexes = DIMENSION_COLUMNS.map(([field, candidates]) => ({
   index: optionalIndex(candidates),
 })).filter((entry) => entry.index >= 0);
 
-const financeLines: ShadowSettlementLine[] = rows.slice(1).map((row) => {
+const financeLines: ShadowSettlementLine[] = rows.slice(1).flatMap((row, rowIndex) => {
+  if (row.every((cell) => !cell.trim())) return [];
+  if (row.length !== header.length) {
+    throw new Error(`finance CSV record ${rowIndex + 2} has ${row.length} field(s); expected ${header.length}`);
+  }
   const line: ShadowSettlementLine = {
     personKey: (row[personIndex] ?? "").trim(),
     amount: (row[amountIndex] ?? "").trim(),
@@ -107,7 +115,7 @@ const financeLines: ShadowSettlementLine[] = rows.slice(1).map((row) => {
       (line as unknown as Record<string, string>)[field] = value;
     }
   }
-  return line;
+  return [line];
 });
 
 const report = compareShadowSettlement(engineLines, financeLines, {

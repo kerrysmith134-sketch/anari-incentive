@@ -28,6 +28,7 @@ import {
   tenantOf,
   requireActor,  requireTenantModule,
   requireActorRequired,
+  requireSettlementGo,
 } from "../../http-helpers.js";
 
 export function registerStrategicPoolRoutes(deps: {
@@ -207,6 +208,7 @@ export function registerStrategicPoolRoutes(deps: {
 
     app.post("/api/v1/strategic-pool-cases/:id/settle", async (request) => {
       requireRoles(request, "finance");
+      await requireSettlementGo(request, platformStore);
       const { record } = await strategicPoolOf(request);
       if (record.status !== "ACTIVE") {
         throw new ConflictError(

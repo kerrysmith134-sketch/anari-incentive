@@ -48,7 +48,36 @@ export function parse<T>(schema: ZodType<T>, value: unknown): T {
 }
 
 export function tenantOf(request: FastifyRequest): string {
-  return request.authContext?.tenantId ?? "tenant-demo";
+  const context = request.authContext;
+  const authenticatedTenantId =
+    context?.authenticatedTenantId ?? context?.tenantId;
+  if (!authenticatedTenantId) return "tenant-demo";
+
+  const requestedTenantId = request.headers["x-tenant-id"];
+  if (requestedTenantId === undefined) return context?.tenantId ?? authenticatedTenantId;
+  if (
+    typeof requestedTenantId !== "string" ||
+    requestedTenantId.length === 0 ||
+    requestedTenantId.trim() !== requestedTenantId
+  ) {
+    throw new ForbiddenError("requested tenant header is invalid");
+  }
+  if (
+    requestedTenantId === authenticatedTenantId ||
+    requestedTenantId === context?.tenantId
+  ) {
+    return requestedTenantId;
+  }
+
+  if (
+    context?.servicePrincipal === true &&
+    context.allowedTenantIds?.includes(requestedTenantId)
+  ) {
+    return requestedTenantId;
+  }
+  throw new ForbiddenError(
+    "requested tenant is outside the authenticated tenant scope",
+  );
 }
 
 /** AUD-017：扩展模块未启用——稳定错误码 FEATURE_DISABLED（403）。 */
@@ -83,12 +112,10 @@ export async function requireSettlementGo(
   request: FastifyRequest,
   platformStore: TenantModulesSource,
 ): Promise<void> {
-  let tenant: { settings?: Record<string, unknown> };
-  try {
-    tenant = await platformStore.getTenant(tenantOf(request));
-  } catch {
-    return;
-  }
+  // Missing tenant records remain 404 (preserving tenant isolation); all
+  // lookup failures abort. Neither a missing row nor infrastructure failure
+  // may be interpreted as implicit GO authorization.
+  const tenant = await platformStore.getTenant(tenantOf(request));
   const flag = (tenant.settings as { settlementGo?: unknown } | undefined)
     ?.settlementGo;
   if (flag !== true) throw new SettlementGoRequiredError();
