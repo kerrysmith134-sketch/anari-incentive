@@ -522,6 +522,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
     async createEquityGrant(input: {
       tenantId: string;
       personId: string;
+      legalEntityRef: string;
       grantCode: string;
       grantType: EquityGrant["grantType"];
       totalUnits: string;
@@ -532,6 +533,10 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       cliffMonths: number;
       vestingMonths: number;
     }): Promise<EquityGrant> {
+      const legalEntityRef = input.legalEntityRef.trim();
+      if (!legalEntityRef) {
+        throw new ConflictError("EQUITY_GRANT_LEGAL_ENTITY_REQUIRED");
+      }
       if (parseDecimal(input.totalUnits) <= 0n) {
         throw new ConflictError("EQ_TOTAL_UNITS_MUST_BE_POSITIVE");
       }
@@ -545,15 +550,16 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       try {
         const { rows } = await this.tenantQuery(input.tenantId,
           `INSERT INTO equity_grants
-            (id, tenant_id, person_id, grant_code, grant_type, total_units,
+            (id, tenant_id, person_id, legal_entity_ref, grant_code, grant_type, total_units,
              strike_price, currency, grant_date, vesting_start, cliff_months,
              vesting_months, status, version)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'ACTIVE',1)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'ACTIVE',1)
            RETURNING *`,
           [
             randomUUID(),
             input.tenantId,
             input.personId,
+            legalEntityRef,
             input.grantCode,
             input.grantType,
             input.totalUnits,
