@@ -719,7 +719,7 @@ describe("incentive award payments: idempotency", () => {
 });
 
 describe("incentive award payments: tenant isolation", () => {
-  it("returns 404 for another tenant's batch on record and reconciliation", async () => {
+  it("denies a foreign-tenant payment before source lookup and hides batch data", async () => {
     const batch = await createBatch("PAY-T-1", [
       { personId: MEMBER, amount: "70" },
     ]);
