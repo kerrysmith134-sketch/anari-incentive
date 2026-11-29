@@ -218,13 +218,30 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     ),
   );
   const directlyAttributedIds = new Set(directlyAttributedById.keys());
+  const isReversalFact = (fact: PilotFactInput) =>
+    factTypeOf(fact) === "REVERSAL" ||
+    String(fact.documentType ?? "").toUpperCase() === "REVERSAL";
   const linkedReversals = input.facts.filter((fact) => {
-    const isReversal =
-      factTypeOf(fact) === "REVERSAL" ||
-      String(fact.documentType ?? "").toUpperCase() === "REVERSAL";
     const originalId = relatedFactIdOf(fact);
-    return isReversal && Boolean(originalId && directlyAttributedIds.has(originalId));
+    return isReversalFact(fact) && Boolean(originalId && directlyAttributedIds.has(originalId));
   });
+  const linkedReversalIds = new Set(
+    linkedReversals.flatMap((fact) => fact.id ? [fact.id] : []),
+  );
+  // The current subledger permits reversal-of-reversal. Until the pilot
+  // verifier can validate arbitrary signed chains, do not silently ignore a
+  // second-level reversal and accidentally reconcile an obsolete net amount.
+  const nestedReversal = input.facts.find((fact) =>
+    isReversalFact(fact) &&
+    Boolean(relatedFactIdOf(fact) && linkedReversalIds.has(relatedFactIdOf(fact)!)),
+  );
+  const inconsistentReversalLink = input.facts.find((fact) =>
+    isReversalFact(fact) &&
+    fact.relatedFactId &&
+    fact.reversalOf &&
+    fact.relatedFactId !== fact.reversalOf &&
+    (directlyAttributedIds.has(fact.relatedFactId) || linkedReversalIds.has(fact.relatedFactId)),
+  );
   const cycleFacts = [
     ...new Map(
       [...directlyAttributedFacts, ...linkedReversals].map((fact, index) => [
@@ -239,6 +256,16 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   let runError: string | undefined;
   if (directlyAttributedFacts.length === 0) {
     factError = "no financial facts explicitly attributed to this cycle";
+  }
+  if (nestedReversal) {
+    factError = [factError, "nested financial reversal chain detected; controlled finance review is required"]
+      .filter(Boolean)
+      .join("; ");
+  }
+  if (inconsistentReversalLink) {
+    factError = [factError, "financial reversal relatedFactId and reversalOf disagree"]
+      .filter(Boolean)
+      .join("; ");
   }
 
   // A reversal explicitly attributed to this cycle must point to an existing
@@ -330,6 +357,13 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     if (isReversal) {
       const originalId = relatedFactIdOf(fact);
       const original = originalId ? directlyAttributedById.get(originalId) : undefined;
+      if (original && isReversalFact(original)) {
+        factError = [
+          factError,
+          "GROSS_PROFIT reversal chain has a reversal as its source; controlled finance review is required",
+        ].filter(Boolean).join("; ");
+        continue;
+      }
       if (original && factTypeOf(original) === "GROSS_PROFIT") {
         if (postingStatus === "DRAFT") {
           draftExcluded += 1;

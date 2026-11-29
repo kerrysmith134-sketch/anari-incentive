@@ -507,6 +507,64 @@ describe("AUD-022 pilot metrics", () => {
     expect(recalculated.financial.byOrder[0]?.verdict).toBe("PASS");
   });
 
+  it("fails closed on reversal-of-reversal chains and conflicting linkage fields", () => {
+    const original = {
+      id: "fact-gp-chain-original",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const firstReversal = {
+      id: "fact-gp-chain-reversal-1",
+      amount: "-100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVERSAL",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      relatedFactId: original.id,
+      reversalOf: original.id,
+      payload: { relatedFactId: original.id },
+    };
+    const secondReversal = {
+      id: "fact-gp-chain-reversal-2",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVERSAL",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      relatedFactId: firstReversal.id,
+      reversalOf: firstReversal.id,
+      payload: { relatedFactId: firstReversal.id },
+    };
+
+    const nested = computePilotMetrics(
+      baseInputs({ facts: [original, firstReversal, secondReversal] }),
+    );
+    expect(nested.financial.verdict).toBe("FAIL");
+    expect(nested.financial.detail).toContain("nested financial reversal chain");
+
+    const mismatch = computePilotMetrics(
+      baseInputs({
+        facts: [
+          original,
+          {
+            ...firstReversal,
+            relatedFactId: original.id,
+            reversalOf: "another-fact",
+          },
+        ],
+      }),
+    );
+    expect(mismatch.financial.verdict).toBe("FAIL");
+    expect(mismatch.financial.detail).toContain("relatedFactId and reversalOf disagree");
+  });
+
   it("discloses reversals of non-GROSS_PROFIT facts without changing gross profit", () => {
     const revenue = {
       id: "fact-revenue-1",
