@@ -145,5 +145,60 @@ export async function seedApprovedSettlementGoFixture(
     stage: "LEGAL",
     approvedBy: legal.id,
   });
+
+  const active = await platformStore.getActiveSettlementGo(input.tenantId);
+  if (active?.id !== requested.id) {
+    const decisions = await platformStore.listSettlementGoDecisions(input.tenantId);
+    const events = await platformStore.listSettlementGoEvents(input.tenantId, requested.id);
+    const stored = decisions.find((item) => item.id === requested.id);
+    const chain = events.map((event, index) => {
+      const core = {
+        tenantId: event.tenantId,
+        decisionId: event.decisionId,
+        sequence: event.sequence,
+        eventType: event.eventType,
+        actorPersonId: event.actorPersonId,
+        actorRole: event.actorRole,
+        payload: event.payload,
+        previousHash: event.previousHash,
+        createdAt: event.createdAt,
+      };
+      return {
+        type: event.eventType,
+        actorMatches: event.actorPersonId === [
+          stored?.requestedBy,
+          stored?.financeApprovedBy,
+          stored?.managementApprovedBy,
+          stored?.legalApprovedBy,
+        ][index],
+        hashValid: sha256Hex(core) === event.eventHash,
+        previousHashValid: event.previousHash === (index === 0 ? undefined : events[index - 1]?.eventHash),
+      };
+    });
+    throw new Error(
+      "SETTLEMENT_GO_FIXTURE_NOT_ACTIVE " +
+      JSON.stringify({
+        expectedDecisionId: requested.id,
+        activeDecisionId: active?.id ?? null,
+        decision: stored && {
+          status: stored.status,
+          version: stored.version,
+          pilotAcceptanceRunId: stored.pilotAcceptanceRunId,
+          cycleId: stored.cycleId,
+          reportHashMatches: stored.reportHash === pilot.reportHash,
+          sourceSnapshotHashMatches: stored.sourceSnapshotHash === pilot.sourceSnapshotHash,
+          evidenceManifestHashMatches: stored.evidenceManifestHash === pilot.evidenceManifestHash,
+          effectiveFrom: stored.effectiveFrom,
+          expiresAt: stored.expiresAt,
+          legalEntityRefs: stored.legalEntityRefs,
+          currencies: stored.currencies,
+          payoutScopes: stored.payoutScopes,
+        },
+        eventTypes: events.map((event) => event.eventType),
+        chain,
+        requestPayload: events[0]?.payload,
+      }),
+    );
+  }
   return { decisionId: requested.id, pilotAcceptanceRunId: pilot.id };
 }

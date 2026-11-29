@@ -18394,3 +18394,57 @@ components:
                 description: Decimal string; null/absent means missing target.
               delta:
                 $ref: "#/components/schemas/Decimal"
+
+    CreateSettlementGoRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - pilotAcceptanceRunId
+        - legalEntityRefs
+        - currencies
+        - payoutScopes
+        - effectiveFrom
+        - expiresAt
+      properties:
+        pilotAcceptanceRunId:
+          $ref: "#/components/schemas/Uuid"
+        legalEntityRefs:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+        currencies:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+            pattern: "^[A-Z]{3}$"
+        payoutScopes:
+          type: array
+          minItems: 1
+          maxItems: 5
+          uniqueItems: true
+          items:
+            type: string
+            enum: [INCENTIVE_AWARD, SETTLEMENT_BATCH, PAYROLL, STRATEGIC_POOL, BOUNTY]
+        effectiveFrom:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: Must be later than effectiveFrom and later than the current time.
+
+    SettlementGoReason:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 2000

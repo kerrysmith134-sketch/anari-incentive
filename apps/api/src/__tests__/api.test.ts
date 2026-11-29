@@ -30,6 +30,7 @@ import {
 } from "../modules/governance/activity-monitoring.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 import { REFERENCE_POLICY_ID } from "../policy-registry.js";
 import { CHARGING_POLICY_ID, EQUIPMENT_POLICY_ID } from "./pack-ids.js";
 
@@ -48,6 +49,11 @@ const TEST_APPLICABILITY = {
 
 let app: FastifyInstance;
 let appStore: Store;
+let platformStore: MemoryPlatformStore;
+
+async function seedTestSettlementGo(): Promise<void> {
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
+}
 
 async function call(
   method: "GET" | "POST" | "PUT",
@@ -226,7 +232,20 @@ async function confirmCalculation(runId: string, personId: string) {
 
 beforeEach(() => {
   appStore = new Store();
-  app = buildApp(appStore);
+  platformStore = new MemoryPlatformStore({
+    demoTenant: {
+      id: "tenant-demo",
+      name: "Demo tenant",
+      slug: "demo-tenant",
+      modules: ["PAYROLL", "EQUITY", "STRATEGIC_POOL"],
+      persons: [
+        { id: OWNER, employeeCode: "E001", displayName: "Sales Lead" },
+        { id: MEMBER, employeeCode: "E002", displayName: "Product Manager" },
+        { id: ADJUDICATOR, employeeCode: "E003", displayName: "Finance Reviewer" },
+      ],
+    },
+  });
+  app = buildApp(appStore, undefined, undefined, platformStore);
 });
 
 describe("authentication", () => {
@@ -2445,6 +2464,7 @@ describe("bounty marketplace", () => {
     expect(selfAccept.body.error.message).toContain(
       "BOUNTY_SELF_ACCEPTANCE",
     );
+    await seedTestSettlementGo();
     const accepted = await call(
       "POST",
       `/api/v1/bounties/${bountyId}/accept`,
@@ -2494,6 +2514,7 @@ describe("payroll", () => {
         employmentType: "FULL_TIME",
         startDate: "2025-01-01T00:00:00Z",
         workLocation: "Shanghai",
+        legalEntity: "ANARI_CN",
         currency: "CNY",
         fixedMonthlySalary: "8000",
         minimumMonthlyWage: "2690",
@@ -2513,6 +2534,7 @@ describe("payroll", () => {
         employmentType: "FULL_TIME",
         startDate: "2025-01-01T00:00:00Z",
         workLocation: "Shanghai",
+        legalEntity: "ANARI_CN",
         currency: "CNY",
         fixedMonthlySalary: "8000",
         minimumMonthlyWage: "2690",
@@ -2555,6 +2577,7 @@ describe("payroll", () => {
     );
     expect(approved.status).toBe(200);
     expect(approved.body.data.status).toBe("APPROVED");
+    await seedTestSettlementGo();
     const paid = await call(
       "POST",
       `/api/v1/payroll-runs/${runId}/pay`,
@@ -5142,6 +5165,7 @@ describe("vertical slice", () => {
       { command: "LOCK" },
     );
     expect(locked.body.data.batch.status).toBe("LOCKED");
+    await seedTestSettlementGo();
 
     const exported = await call(
       "POST",

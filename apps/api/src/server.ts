@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { sha256 } from "@anari/policy-dsl";
 import { assertRuntimeConfig } from "./config.js";
 import { resolveLlmConfigFromEnv } from "./llm.js";
 import {
@@ -139,6 +140,93 @@ const platformStore = platformPool
         ],
       },
     });
+
+/**
+ * Playwright-only authorization fixture.
+ *
+ * This flag is set exclusively by playwright.config.ts, forces STORE=memory,
+ * and is rejected in production or against PostgreSQL. It creates an explicitly
+ * synthetic pilot report and a complete three-person approval chain so E2E can
+ * exercise the successful export path without weakening any runtime GO guard.
+ */
+if (process.env.E2E_SEED_SETTLEMENT_GO === "true") {
+  if (usePostgres || process.env.NODE_ENV === "production") {
+    throw new Error("E2E_SEED_SETTLEMENT_GO is restricted to non-production memory mode");
+  }
+
+  const tenantId = defaultTenantId;
+  const requesterId = "00000000-0000-4000-8000-000000000001";
+  const [finance, management, legal] = await Promise.all([
+    platformStore.createPerson({
+      tenantId,
+      employeeCode: "E2E-D07-FINANCE",
+      displayName: "Synthetic E2E Finance Approver",
+    }),
+    platformStore.createPerson({
+      tenantId,
+      employeeCode: "E2E-D07-MANAGEMENT",
+      displayName: "Synthetic E2E Management Approver",
+    }),
+    platformStore.createPerson({
+      tenantId,
+      employeeCode: "E2E-D07-LEGAL",
+      displayName: "Synthetic E2E Legal Approver",
+    }),
+  ]);
+
+  const report = {
+    acceptanceContractVersion: "NPV2-009-D07-v1",
+    pass: true,
+    financial: {
+      verdict: "PASS",
+      deltaMicros: "0",
+      byOrder: [{ orderId: "E2E-SYNTHETIC-ORDER", verdict: "PASS", deltaMicros: "0" }],
+    },
+    evidenceCoverage: { verdict: "PASS" },
+    supplement: { verdict: "PASS" },
+    review: { verdict: "PASS", pendingDrafts: 0, unmeasurableReviews: 0 },
+    dispute: { verdict: "PASS" },
+    fixtureOnly: true,
+    evidenceNote: "Synthetic Playwright fixture only; never production financial evidence.",
+  };
+  const hash = (value: unknown) => sha256(value).replace(/^sha256:/, "");
+  const cycleId = "00000000-0000-4000-8000-000000000020";
+  const pilot = await platformStore.recordPilotAcceptanceRun({
+    tenantId,
+    cycleId,
+    verdict: "PASS",
+    reportHash: hash(report),
+    sourceSnapshotHash: hash({ fixture: "playwright-only", cycleId }),
+    evidenceManifestHash: hash({ fixture: "playwright-only", evidenceRefs: [] }),
+    report,
+    inputSnapshot: { synthetic: true, fixture: "playwright-only", cycleId },
+    recordedBy: requesterId,
+  });
+  const now = Date.now();
+  const requested = await platformStore.createSettlementGoRequest({
+    tenantId,
+    pilotAcceptanceRunId: pilot.id,
+    legalEntityRefs: ["ANARI_CN", "ANARI_HK", "DEFAULT", "ENTITY-CN-01", "ENTITY-US-01"],
+    currencies: ["CNY", "USD", "EUR", "GBP", "JPY", "KWD", "SGD", "AUD", "HKD", "TZS"],
+    payoutScopes: ["INCENTIVE_AWARD", "SETTLEMENT_BATCH", "PAYROLL", "STRATEGIC_POOL", "BOUNTY"],
+    effectiveFrom: new Date(now - 60_000).toISOString(),
+    expiresAt: new Date(now + 24 * 60 * 60_000).toISOString(),
+    requestedBy: requesterId,
+  });
+  await platformStore.approveSettlementGo({
+    tenantId, decisionId: requested.id, stage: "FINANCE", approvedBy: finance.id,
+  });
+  await platformStore.approveSettlementGo({
+    tenantId, decisionId: requested.id, stage: "MANAGEMENT", approvedBy: management.id,
+  });
+  await platformStore.approveSettlementGo({
+    tenantId, decisionId: requested.id, stage: "LEGAL", approvedBy: legal.id,
+  });
+  const active = await platformStore.getActiveSettlementGo(tenantId);
+  if (active?.id !== requested.id) {
+    throw new Error("Playwright synthetic Settlement GO fixture did not become active");
+  }
+}
 
 // LLM 意图解析（OpenAI 兼容：DeepSeek / GLM / Kimi / custom）。未配置则
 // /agent-chat 返回 501，助手退回纯指令台（无 LLM 路径不受影响）。

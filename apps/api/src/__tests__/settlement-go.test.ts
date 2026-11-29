@@ -3,6 +3,7 @@
  * independent finance -> management -> legal approvals with explicit scope.
  */
 import { describe, expect, it } from "vitest";
+import { sha256 } from "@anari/policy-dsl";
 import { buildApp } from "../app.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
@@ -324,6 +325,23 @@ describe("D-07 auditable settlement GO", () => {
     expect(events[1]?.previousHash).toBe(events[0]?.eventHash);
     expect(events[2]?.previousHash).toBe(events[1]?.eventHash);
     expect(events[3]?.previousHash).toBe(events[2]?.eventHash);
+    expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
+
+    // Scope fields are part of the REQUESTED event commitment. Even if a
+    // storage object is modified in-memory, an old approval cannot authorize it.
+    const activeDecision = (await platformStore.listSettlementGoDecisions(tenant.id))
+      .find((candidate) => candidate.id === decisionId)!;
+    const originalPayoutScopes = [...activeDecision.payoutScopes];
+    activeDecision.payoutScopes = ["BOUNTY"];
+    expect(await platformStore.getActiveSettlementGo(tenant.id)).toBeNull();
+    activeDecision.payoutScopes = originalPayoutScopes;
+    expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
+
+    const requestedEvent = (await platformStore.listSettlementGoEvents(tenant.id, decisionId))[0]!;
+    const originalEntityRefs = [...(requestedEvent.payload.legalEntityRefs as string[])];
+    requestedEvent.payload.legalEntityRefs = ["TAMPERED_ENTITY"];
+    expect(await platformStore.getActiveSettlementGo(tenant.id)).toBeNull();
+    requestedEvent.payload.legalEntityRefs = originalEntityRefs;
     expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
   });
 

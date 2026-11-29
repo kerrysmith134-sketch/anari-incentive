@@ -745,9 +745,12 @@ describePg("PgStore vertical slice", () => {
         independentRationale: "先独立判断：证据覆盖充分",
         evidenceOpened: 1,
         rationale: "Reviewed",
+        reviewStartedAt: "2026-10-10T09:10:00.000Z",
         // D-03：0 分为 ASSESSED 结论（本用例验证乘数下限）。
         dimensionStates: { QUALITY: "ASSESSED" },
       });
+      const persisted = await store.getEvaluationDecision(result.decision!.id);
+      expect(persisted.reviewStartedAt).toBe("2026-10-10T09:10:00.000Z");
       return result.decision!.id;
     }
     const ownerDecision = await decision(OWNER, 5);
@@ -5235,6 +5238,26 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
   const goPool = createPlatformPool(databaseUrl);
   const platformStore = new PgPlatformStore(goPool);
 
+  async function withGoTenantContext<T>(
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await goPool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+        DEMO_TENANT_ID,
+      ]);
+      const result = await operation(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   afterAll(async () => {
     await goPool.end();
   });
@@ -5276,9 +5299,9 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       tenantId: DEMO_TENANT_ID,
       cycleId: CYCLE,
       verdict: "PASS",
-      reportHash: sha256({ report, suffix }),
-      sourceSnapshotHash: sha256({ facts: ["pg-source"], suffix }),
-      evidenceManifestHash: sha256({ evidence: ["pg-evidence"], suffix }),
+      reportHash: sha256({ report, suffix }).replace(/^sha256:/, ""),
+      sourceSnapshotHash: sha256({ facts: ["pg-source"], suffix }).replace(/^sha256:/, ""),
+      evidenceManifestHash: sha256({ evidence: ["pg-evidence"], suffix }).replace(/^sha256:/, ""),
       report,
       inputSnapshot: {
         cycleId: CYCLE,
@@ -5361,18 +5384,70 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     expect(events[2]?.previousHash).toBe(events[1]?.eventHash);
     expect(events[3]?.previousHash).toBe(events[2]?.eventHash);
 
-    await expect(
-      goPool.query(
-        "UPDATE pilot_acceptance_runs SET verdict='FAIL' WHERE tenant_id=$1 AND id=$2",
+    const visiblePilotRows = await withGoTenantContext((client) =>
+      client.query(
+        "SELECT id FROM pilot_acceptance_runs WHERE tenant_id=$1 AND id=$2",
         [DEMO_TENANT_ID, pilotRun.id],
       ),
-    ).rejects.toThrow(/append-only/);
+    );
+    expect(visiblePilotRows.rows).toHaveLength(1);
     await expect(
-      goPool.query(
-        "UPDATE settlement_go_events SET actor_role='TAMPERED' WHERE tenant_id=$1 AND decision_id=$2",
-        [DEMO_TENANT_ID, requested.id],
+      withGoTenantContext((client) =>
+        client.query(
+          "UPDATE pilot_acceptance_runs SET verdict='FAIL' WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, pilotRun.id],
+        ),
       ),
     ).rejects.toThrow(/append-only/);
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          "UPDATE settlement_go_events SET actor_role='TAMPERED' WHERE tenant_id=$1 AND decision_id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
+      ),
+    ).rejects.toThrow(/append-only/);
+
+    // The signed REQUESTED payload is the authorization: no later database
+    // update may widen or move its legal-entity, currency, payout or time scope.
+    const immutableScopeUpdates = [
+      "UPDATE settlement_go_decisions SET legal_entity_refs=ARRAY['TAMPERED_ENTITY']::text[] WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET currencies=ARRAY['USD']::text[] WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET payout_scopes=ARRAY['BOUNTY']::text[] WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET effective_from=effective_from - interval '1 day' WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET expires_at=expires_at + interval '1 day' WHERE tenant_id=$1 AND id=$2",
+    ];
+    for (const statement of immutableScopeUpdates) {
+      await expect(
+        withGoTenantContext((client) =>
+          client.query(statement, [DEMO_TENANT_ID, requested.id]),
+        ),
+      ).rejects.toThrow(/authorization scope is immutable/);
+    }
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          "UPDATE settlement_go_decisions SET status='REQUESTED', version=version+1 WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
+      ),
+    ).rejects.toThrow(/invalid settlement GO decision transition/);
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          "DELETE FROM settlement_go_decisions WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
+      ),
+    ).rejects.toThrow(/cannot be deleted/);
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          "INSERT INTO settlement_go_decisions SELECT * FROM settlement_go_decisions WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
+      ),
+    ).rejects.toThrow(/must be inserted as an unapproved REQUESTED decision/);
 
     const revoked = await platformStore.revokeSettlementGo({
       tenantId: DEMO_TENANT_ID,

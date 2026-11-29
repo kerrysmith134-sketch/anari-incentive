@@ -177,9 +177,10 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/export", async (request, reply) => {
     requireRoles(request, "manager", "finance");
+    // Count authorized export attempts before resource lookup, including 404s.
+    assertExportAllowed(request);
     const rawRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
     await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(rawRun));
-    assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;
       dlpApprovalRequestId?: string;
@@ -232,9 +233,9 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/bank-file", async (request, reply) => {
     requireRoles(request, "finance");
+    assertExportAllowed(request);
     const rawRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
     await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(rawRun));
-    assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;
       dlpApprovalRequestId?: string;
@@ -306,9 +307,9 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/tax-filing", async (request, reply) => {
     requireRoles(request, "finance");
+    assertExportAllowed(request);
     const rawRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
     await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(rawRun));
-    assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;
       dlpApprovalRequestId?: string;

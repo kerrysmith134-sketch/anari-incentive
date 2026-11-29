@@ -17,5 +17,11 @@ export default defineConfig({
     url: "http://127.0.0.1:3000/console/",
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
+    // Explicitly isolate E2E from any configured database and seed a synthetic
+    // GO only in the disposable in-memory test server.
+    env: {
+      STORE: "memory",
+      E2E_SEED_SETTLEMENT_GO: "true",
+    },
   },
 });
