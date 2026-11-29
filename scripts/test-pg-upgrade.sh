@@ -204,7 +204,36 @@ BEGIN
     RAISE EXCEPTION 'guard_equity_grant_legal_entity_ref function missing';
   END IF;
 
-  -- 123/124/125/126/127 audit and authorization tables remain tenant-isolated and forced through RLS.
+  -- 128：Bounty 源义务必须保存稳定的法定实体绑定。
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+     WHERE table_schema='public'
+       AND table_name='bounties'
+       AND column_name='legal_entity_ref'
+  ) THEN
+    RAISE EXCEPTION 'bounties.legal_entity_ref missing after migration 128';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger tg
+      JOIN pg_class c ON c.oid = tg.tgrelid
+     WHERE c.relname = 'bounties'
+       AND NOT tg.tgisinternal
+       AND tg.tgname = 'bounty_legal_entity_guard'
+  ) THEN
+    RAISE EXCEPTION 'bounty_legal_entity_guard trigger missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.proname = 'guard_bounty_legal_entity_ref'
+  ) THEN
+    RAISE EXCEPTION 'guard_bounty_legal_entity_ref function missing';
+  END IF;
+
+  -- 123/124/125/126/127/128 audit and authorization tables remain tenant-isolated and forced through RLS.
   SELECT string_agg(t, ',') INTO missing FROM (
     SELECT t FROM unnest(ARRAY[
       'pilot_acceptance_runs','settlement_go_decisions','settlement_go_events'
