@@ -90,7 +90,8 @@ export function registerSettlementExportRoutes(deps: {
       },
       async () => {
         guardedBatch = await storeFor(request).getSettlementBatch(idOf(request));
-        return { currency: guardedBatch.currency };
+        // SettlementBatch has no authoritative legal-entity binding.
+        return { currency: guardedBatch.currency, legalEntityRefs: [] };
       },
     );
   });
@@ -141,7 +142,8 @@ export function registerSettlementExportRoutes(deps: {
           idOf(request),
         );
         const batch = await storeFor(request).getSettlementBatch(exportRecord.batchId);
-        return { currency: batch.currency };
+        // SettlementBatch has no authoritative legal-entity binding.
+        return { currency: batch.currency, legalEntityRefs: [] };
       },
     );
   });
