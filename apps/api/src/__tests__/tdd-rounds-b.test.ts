@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 /*
  * TDD rounds 20–32: verification rounds. Each round asserts one
  * already-hardened behaviour; any red here means a regression and must be
@@ -31,7 +32,7 @@ async function call(
 const ADMIN = "00000000-0000-4000-8000-000000000003";
 const OWNER = "00000000-0000-4000-8000-000000000001";
 
-beforeEach(() => {
+beforeEach(async () => {
   appStore = new Store();
   platformStore = new MemoryPlatformStore({
     demoTenant: {
@@ -44,6 +45,7 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
   app = buildApp(appStore, undefined, undefined, platformStore);
 });
 
