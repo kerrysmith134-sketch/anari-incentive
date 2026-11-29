@@ -402,6 +402,35 @@ describe("D-07 auditable settlement GO", () => {
     expect(events[3]?.previousHash).toBe(events[2]?.eventHash);
     expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
 
+    let protectedOperationRan = false;
+    const wrongCurrency = await platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: tenant.id,
+        payoutScope: "PAYROLL",
+        resolveScope: async () => ({ currency: "USD" }),
+      },
+      async () => {
+        protectedOperationRan = true;
+        return "must-not-run";
+      },
+    );
+    expect(wrongCurrency).toEqual({ authorized: false });
+    expect(protectedOperationRan).toBe(false);
+
+    const blankCurrency = await platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: tenant.id,
+        payoutScope: "PAYROLL",
+        resolveScope: async () => ({ currency: "   " }),
+      },
+      async () => {
+        protectedOperationRan = true;
+        return "must-not-run";
+      },
+    );
+    expect(blankCurrency).toEqual({ authorized: false });
+    expect(protectedOperationRan).toBe(false);
+
     // Scope fields are part of the REQUESTED event commitment. Even if a
     // storage object is modified in-memory, an old approval cannot authorize it.
     const activeDecision = (await platformStore.listSettlementGoDecisions(tenant.id))
