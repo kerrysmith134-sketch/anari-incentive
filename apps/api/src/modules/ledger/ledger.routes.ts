@@ -210,6 +210,13 @@ export function registerLedgerRoutes(deps: {
         "empno",
       ]),
       amount: columnIndexFor(header, ["amount", "金额", "奖金"]),
+      legalEntityRef: columnIndexFor(header, [
+        "legal_entity_ref",
+        "legalentityref",
+        "法人实体",
+        "法人主体",
+        "法定实体",
+      ]),
       note: columnIndexFor(header, ["note", "备注"]),
       sourceRecordId: columnIndexFor(header, [
         "source_record_id",
@@ -223,10 +230,14 @@ export function registerLedgerRoutes(deps: {
         "来源行标识",
       ]),
     };
-    if (col.amount === -1 || (col.personId === -1 && col.employeeCode === -1)) {
+    if (
+      col.amount === -1 ||
+      col.legalEntityRef === -1 ||
+      (col.personId === -1 && col.employeeCode === -1)
+    ) {
       throw new BadRequestError(
         "CSV_COLUMNS_REQUIRED",
-        "CSV 必须包含「金额」列，以及「工号/员工编号」或「人员ID」列",
+        "CSV 必须包含「金额」和「法人实体」列，以及「工号/员工编号」或「人员ID」列",
       );
     }
     const persons = await platformStore.listPersons(tenantOf(request));
@@ -237,6 +248,7 @@ export function registerLedgerRoutes(deps: {
     const lines: Array<{
       personId: string;
       amount: string;
+      legalEntityRef: string;
       sourceRecordId?: string;
       sourceLineRef?: string;
       note?: string;
@@ -268,6 +280,11 @@ export function registerLedgerRoutes(deps: {
         rowErrors.push(`第 ${lineNumber} 行：缺少人员标识`);
         return;
       }
+      const legalEntityRef = cells[col.legalEntityRef]?.trim() ?? "";
+      if (!legalEntityRef || legalEntityRef.length > 128) {
+        rowErrors.push(`第 ${lineNumber} 行：法人实体不能为空且不能超过 128 个字符`);
+        return;
+      }
       const sourceLineRef =
         col.sourceLineRef >= 0 ? cells[col.sourceLineRef]?.trim() : undefined;
       const sourceRecordId =
@@ -283,6 +300,7 @@ export function registerLedgerRoutes(deps: {
       lines.push({
         personId,
         amount: rawAmount,
+        legalEntityRef,
         sourceRecordId: sourceRecordId || undefined,
         sourceLineRef: sourceLineRef || undefined,
         note: col.note >= 0 ? cells[col.note]?.trim() || undefined : undefined,
@@ -407,9 +425,13 @@ export function registerLedgerRoutes(deps: {
               tenantOf(request),
               idOf(request),
             );
-            // Award batch lines do not persist authoritative legal-entity ownership.
-            // Never treat an omitted source entity as permission to export/ack.
-            return { currency: currentBatch.currency, legalEntityRefs: [] };
+            const legalEntityRefs = [...new Set(
+              currentBatch.lines.map((line) => line.legalEntityRef?.trim() ?? ""),
+            )];
+            if (legalEntityRefs.length === 0 || legalEntityRefs.some((ref) => !ref)) {
+              return { currency: currentBatch.currency, legalEntityRefs: [] };
+            }
+            return { currency: currentBatch.currency, legalEntityRefs };
           },
         );
       }
@@ -448,10 +470,13 @@ export function registerLedgerRoutes(deps: {
           tenantOf(request),
           idOf(request),
         );
-        // The request's payment.legalEntityId is payer-supplied data, not
-        // proof of the award line's legal entity. Award lines currently lack
-        // a persisted legal_entity_ref, so payment is deliberately NO-GO.
-        return { currency: batch.currency, legalEntityRefs: [] };
+        const legalEntityRefs = [...new Set(
+          batch.lines.map((line) => line.legalEntityRef?.trim() ?? ""),
+        )];
+        if (legalEntityRefs.length === 0 || legalEntityRefs.some((ref) => !ref)) {
+          return { currency: batch.currency, legalEntityRefs: [] };
+        }
+        return { currency: batch.currency, legalEntityRefs };
       },
     );
   });
@@ -532,8 +557,13 @@ export function registerLedgerRoutes(deps: {
           tenantOf(request),
           idOf(request),
         );
-        // Award batch lines do not persist authoritative legal-entity ownership.
-        return { currency: guardedBatch.currency, legalEntityRefs: [] };
+        const legalEntityRefs = [...new Set(
+          guardedBatch.lines.map((line) => line.legalEntityRef?.trim() ?? ""),
+        )];
+        if (legalEntityRefs.length === 0 || legalEntityRefs.some((ref) => !ref)) {
+          return { currency: guardedBatch.currency, legalEntityRefs: [] };
+        }
+        return { currency: guardedBatch.currency, legalEntityRefs };
       },
     );
   });
