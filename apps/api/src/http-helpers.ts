@@ -90,10 +90,15 @@ export async function withSettlementGoExecution<T>(
   platformStore: Pick<PlatformStore, "withSettlementGoExecution">,
   payoutScope: SettlementPayoutScope,
   operation: () => Promise<T>,
-  scope?: {
-    currency?: string;
-    legalEntityRefs?: string[];
-  },
+  scope?:
+    | {
+        currency?: string;
+        legalEntityRefs?: string[];
+      }
+    | (() => Promise<{
+        currency?: string;
+        legalEntityRefs?: string[];
+      }>),
 ): Promise<T> {
   return platformStore.withSettlementGoExecution(
     tenantOf(request),
@@ -101,17 +106,20 @@ export async function withSettlementGoExecution<T>(
       if (!decision || !decision.payoutScopes.includes(payoutScope)) {
         throw new SettlementGoRequiredError();
       }
+      // Resolve the business object's scope only after acquiring the execution
+      // lock. This closes the stale-read gap between preflight and payout.
+      const actualScope = typeof scope === "function" ? await scope() : scope;
       if (
-        scope?.currency &&
-        !decision.currencies.includes(scope.currency.trim().toUpperCase())
+        actualScope?.currency &&
+        !decision.currencies.includes(actualScope.currency.trim().toUpperCase())
       ) {
         throw new SettlementGoRequiredError();
       }
       if (
-        scope?.legalEntityRefs &&
+        actualScope?.legalEntityRefs &&
         (
-          scope.legalEntityRefs.length === 0 ||
-          scope.legalEntityRefs.some(
+          actualScope.legalEntityRefs.length === 0 ||
+          actualScope.legalEntityRefs.some(
             (legalEntityRef) =>
               !decision.legalEntityRefs.includes(legalEntityRef.trim()),
           )
