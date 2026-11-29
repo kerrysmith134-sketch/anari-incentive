@@ -241,6 +241,18 @@ describePg("PgStore vertical slice", () => {
       ),
     ).rejects.toMatchObject({ code: "55000" });
 
+    const otherTenant = await platform.createTenant({
+      name: "Other tenant for GO RLS",
+      slug: `settlement-go-other-${randomUUID()}`,
+    });
+    const hidden = await withTenantContext(otherTenant.id, (client) =>
+      client.query(
+        "SELECT count(*)::int AS count FROM settlement_go_requests WHERE tenant_id=$1",
+        [tenant.id],
+      ),
+    );
+    expect(hidden.rows[0]?.count).toBe(0);
+
     const revoked = await platform.revokeSettlementGoRequest({
       tenantId: tenant.id,
       requestId: request.id,
