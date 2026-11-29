@@ -470,8 +470,16 @@ export function registerLedgerRoutes(deps: {
           tenantOf(request),
           idOf(request),
         );
+        const affectedLines = body.payments.map((payment) =>
+          batch.lines.find((line) => line.id === payment.lineId),
+        );
+        // Authorize only source obligations touched by this request; an
+        // unrelated line in a multi-entity batch must not widen this payment's scope.
+        if (affectedLines.some((line) => !line)) {
+          return { currency: batch.currency, legalEntityRefs: [] };
+        }
         const legalEntityRefs = [...new Set(
-          batch.lines.map((line) => line.legalEntityRef?.trim() ?? ""),
+          affectedLines.map((line) => line!.legalEntityRef?.trim() ?? ""),
         )];
         if (legalEntityRefs.length === 0 || legalEntityRefs.some((ref) => !ref)) {
           return { currency: batch.currency, legalEntityRefs: [] };
