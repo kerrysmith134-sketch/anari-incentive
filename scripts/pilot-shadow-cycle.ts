@@ -3,7 +3,7 @@
  *
  * 用法（需 DATABASE_URL，PG 模式）：
  *   npx tsx scripts/pilot-shadow-cycle.ts import --orders <csv> [--tenant <uuid>]
- *   npx tsx scripts/pilot-shadow-cycle.ts report --cycle <cycleId> [--json]
+ *   npx tsx scripts/pilot-shadow-cycle.ts report --cycle <cycleId> [--json] [--persist --recorded-by <personId>]
  *
  * import：把匿名订单 CSV 导入为试点工作包（成员/角色），供人工在 UI 中
  *         走「申报 → 补证 → 归属 → 评价 → 影子计算 → 员工确认」。
@@ -17,6 +17,7 @@
  */
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
+import { sha256 } from "@anari/policy-dsl";
 import { PgStore } from "../apps/api/src/pg-store.js";
 import { PgPlatformStore } from "../apps/api/src/platform-store.js";
 import { createPlatformPool } from "../apps/api/src/platform-pool.js";
@@ -296,8 +297,44 @@ async function runReport(): Promise<void> {
   };
 
   const report = computePilotMetrics(inputs);
+  const acceptanceReport = {
+    ...report,
+    acceptanceContractVersion: "NPV2-009-D07-v1",
+  };
+  let persistedAcceptanceRun: { id: string; reportHash: string } | undefined;
+  if (args.includes("--persist")) {
+    const recordedBy = arg("recorded-by");
+    if (!recordedBy) {
+      throw new Error("--persist requires --recorded-by <tenantPersonId>");
+    }
+    const reportHash = sha256(acceptanceReport);
+    const sourceSnapshotHash = sha256(inputs);
+    const evidenceManifestHash = sha256({
+      facts: inputs.facts,
+      claims: inputs.claims,
+      workPackages: inputs.workPackages,
+      evidence: inputs.evidence,
+      drafts: inputs.drafts,
+      decisions: inputs.decisions,
+    });
+    const saved = await platformStore.recordPilotAcceptanceRun({
+      tenantId,
+      cycleId,
+      verdict: report.pass ? "PASS" : "FAIL",
+      reportHash,
+      sourceSnapshotHash,
+      evidenceManifestHash,
+      report: acceptanceReport,
+      inputSnapshot: inputs as unknown as Record<string, unknown>,
+      recordedBy,
+    });
+    persistedAcceptanceRun = { id: saved.id, reportHash: saved.reportHash };
+  }
   if (json) {
-    console.log(JSON.stringify(report, null, 2));
+    console.log(JSON.stringify({
+      ...acceptanceReport,
+      ...(persistedAcceptanceRun ? { persistedAcceptanceRun } : {}),
+    }, null, 2));
   } else {
     const line = (
       index: number,
@@ -357,6 +394,9 @@ async function runReport(): Promise<void> {
       ),
     );
     console.log(`结论：${report.pass ? "PASS" : "FAIL"}`);
+  }
+  if (persistedAcceptanceRun) {
+    console.log(`Pilot acceptance persisted: ${persistedAcceptanceRun.id} (report ${persistedAcceptanceRun.reportHash})`);
   }
   if (!report.pass) process.exitCode = 1;
 }
