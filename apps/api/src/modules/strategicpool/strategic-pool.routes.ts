@@ -208,8 +208,10 @@ export function registerStrategicPoolRoutes(deps: {
 
     app.post("/api/v1/strategic-pool-cases/:id/settle", async (request) => {
       requireRoles(request, "finance");
-      await requireSettlementGo(request, platformStore, "STRATEGIC_POOL");
       const { record } = await strategicPoolOf(request);
+      await requireSettlementGo(request, platformStore, "STRATEGIC_POOL", {
+        currency: record.currency,
+      });
       if (record.status !== "ACTIVE") {
         throw new ConflictError(
           `STRATEGIC_POOL_NOT_ACTIVE: case is ${record.status}`,
