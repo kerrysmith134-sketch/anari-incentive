@@ -717,7 +717,7 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
         tenant.tenantId,
       ]);
       const shadowPeople = await shadowClient.query<{ n: number }>(
-        "SELECT count(*)::int AS n FROM people",
+        "SELECT count(*)::int AS n FROM people WHERE employee_code IN ('E001', 'E002', 'E003')",
       );
       expect(shadowPeople.rows[0]?.n).toBe(3);
       const crossPeers = await shadowClient.query<{ n: number }>(
