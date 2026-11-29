@@ -4,7 +4,7 @@ BEGIN;
 CREATE OR REPLACE FUNCTION enforce_settlement_go_decision_integrity()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.status <> 'REQUESTED' OR NEW.version <> 1
