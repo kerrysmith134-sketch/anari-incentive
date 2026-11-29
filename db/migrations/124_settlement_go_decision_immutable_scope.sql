@@ -4,8 +4,23 @@ BEGIN;
 CREATE OR REPLACE FUNCTION enforce_settlement_go_decision_integrity()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $$
+AS $
 BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status <> 'REQUESTED' OR NEW.version <> 1
+       OR NEW.finance_approved_by IS NOT NULL OR NEW.finance_approved_at IS NOT NULL
+       OR NEW.management_approved_by IS NOT NULL OR NEW.management_approved_at IS NOT NULL
+       OR NEW.legal_approved_by IS NOT NULL OR NEW.legal_approved_at IS NOT NULL
+       OR NEW.rejected_by IS NOT NULL OR NEW.rejected_at IS NOT NULL
+       OR NEW.rejected_stage IS NOT NULL OR NEW.rejection_reason IS NOT NULL
+       OR NEW.revoked_by IS NOT NULL OR NEW.revoked_at IS NOT NULL
+       OR NEW.revoke_reason IS NOT NULL THEN
+      RAISE EXCEPTION 'settlement GO decisions must be inserted as an unapproved REQUESTED decision'
+        USING ERRCODE = '55000';
+    END IF;
+    RETURN NEW;
+  END IF;
+
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'settlement_go_decisions is an immutable audit record and cannot be deleted'
       USING ERRCODE = '55000';
@@ -145,7 +160,7 @@ END;
 $$;
 
 CREATE TRIGGER settlement_go_decision_integrity
-  BEFORE UPDATE OR DELETE ON settlement_go_decisions
+  BEFORE INSERT OR UPDATE OR DELETE ON settlement_go_decisions
   FOR EACH ROW EXECUTE FUNCTION enforce_settlement_go_decision_integrity();
 
 COMMIT;
