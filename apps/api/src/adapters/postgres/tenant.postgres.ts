@@ -882,9 +882,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
       input: {
         tenantId: string;
         payoutScope: SettlementPayoutScope;
-        currency: string;
-        legalEntityRefs?: string[];
-        resolveScope?: () => Promise<{
+        resolveScope: () => Promise<{
           currency: string;
           legalEntityRefs?: string[];
         }>;
@@ -910,10 +908,10 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
 
         // Resolve source currency/entity only after the authorization and
         // pilot-cycle locks are held; this prevents stale preflight values.
-        const actualScope = input.resolveScope
-          ? await input.resolveScope()
-          : input;
-        const actualCurrency = actualScope.currency.trim().toUpperCase();
+        const actualScope = await input.resolveScope();
+        const actualCurrency = typeof actualScope.currency === "string"
+          ? actualScope.currency.trim().toUpperCase()
+          : "";
         if (!actualCurrency || !decision.currencies.includes(actualCurrency)) {
           await client.query("COMMIT");
           return { authorized: false };
