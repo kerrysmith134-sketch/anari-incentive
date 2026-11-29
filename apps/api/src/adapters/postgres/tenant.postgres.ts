@@ -117,6 +117,31 @@ import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyRepor
 import type { TenantPort } from "../../store-ports.js";
 import type { PgPlatformStoreBase, PgPlatformStoreBaseShape } from "./base.postgres.js";
 
+function assertSettlementGoPilotReport(report: Record<string, unknown>): void {
+  if (report.acceptanceContractVersion !== "NPV2-009-D07-v1" || report.pass !== true) {
+    throw new ConflictError("SETTLEMENT_GO_PILOT_ACCEPTANCE_CONTRACT_REQUIRED");
+  }
+  for (const key of ["financial", "evidenceCoverage", "supplement", "review", "dispute"]) {
+    const metric = report[key] as Record<string, unknown> | undefined;
+    if (!metric || metric.verdict !== "PASS") {
+      throw new ConflictError(`SETTLEMENT_GO_PILOT_GATE_NOT_PASS:${key}`);
+    }
+  }
+  const financial = report.financial as Record<string, unknown>;
+  if (financial.deltaMicros !== "0" || !Array.isArray(financial.byOrder) || financial.byOrder.length === 0) {
+    throw new ConflictError("SETTLEMENT_GO_PER_ORDER_FINANCIAL_EVIDENCE_REQUIRED");
+  }
+  for (const order of financial.byOrder as Array<Record<string, unknown>>) {
+    if (order.verdict !== "PASS" || order.deltaMicros !== "0") {
+      throw new ConflictError("SETTLEMENT_GO_PER_ORDER_FINANCIAL_EVIDENCE_INVALID");
+    }
+  }
+  const review = report.review as Record<string, unknown>;
+  if (review.pendingDrafts !== 0 || review.unmeasurableReviews !== 0) {
+    throw new ConflictError("SETTLEMENT_GO_MANAGER_REVIEW_EVIDENCE_INCOMPLETE");
+  }
+}
+
 function mapPilotAcceptanceRun(row: QueryResultRow): PilotAcceptanceRun {
   return {
     id: row.id,
@@ -347,6 +372,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
       if ((input.report.pass === true) !== (input.verdict === "PASS")) {
         throw new ConflictError("PILOT_ACCEPTANCE_VERDICT_MISMATCH");
       }
+      if (input.verdict === "PASS") assertSettlementGoPilotReport(input.report);
       return this.transactionFor(input.tenantId, async (client) => {
         const { rows: cycleRows } = await client.query(
           "SELECT id FROM evaluation_cycles WHERE tenant_id=$1 AND id=$2 FOR SHARE",
