@@ -3842,6 +3842,8 @@ export const requestSchemaRegistry = {
   CreatePayrollRun: createPayrollRunSchema,
   CreateRetentionPolicy: createRetentionPolicySchema,
   CreateSettlementBatch: createSettlementBatchSchema,
+  CreateSettlementGoRequest: createSettlementGoRequestSchema,
+  SettlementGoReason: settlementGoReasonSchema,
   CreateWorkPackage: createWorkPackageSchema,
   PublishPolicy: publishPolicySchema,
   RecordConfirmation: recordConfirmationSchema,
