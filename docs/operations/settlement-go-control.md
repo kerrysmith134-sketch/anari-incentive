@@ -116,7 +116,7 @@ The following source objects still do not persist a sufficiently authoritative l
 - Strategic pool settlement records (`StrategicPoolCase`).
 - Incentive award batch source lines (`IncentiveAwardBatch.lines`): the line schema currently carries person, amount, currency and source references, but no authoritative `legalEntityRef`. A payment receipt's `legalEntityId` is supplied by the caller and is not independently resolved from its source line. Award-batch export/download and acknowledgement also cannot prove the legal entity.
 
-For these paths the current guard enforces payout category and currency, but cannot independently prove which legal entity owns the underlying obligation. They remain production NO-GO for multi-entity deployment until their schemas and write paths bind a legal-entity reference to the source obligation and the guard passes that exact reference. Do not infer the legal entity from the tenant's list of allowed entities or accept a payment-time assertion as source ownership evidence.
+These paths are now explicitly fail-closed at runtime: their route resolvers return an empty entity list and both Memory and PostgreSQL authorization adapters reject the execution before invoking the operation callback. Payout category and currency approval are necessary but not sufficient. They remain production NO-GO for multi-entity deployment until their schemas and write paths bind a legal-entity reference to the source obligation and the guard passes that exact reference. Do not infer the legal entity from the tenant's list of allowed entities or accept a payment-time assertion as source ownership evidence.
 
 ## Immutable authorization payload
 
