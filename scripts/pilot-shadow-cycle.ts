@@ -202,6 +202,10 @@ async function runImport(): Promise<void> {
   }
 }
 
+function sha256Hex(value: unknown): string {
+  return sha256(value).replace(/^sha256:/, "");
+}
+
 async function runReport(): Promise<void> {
   const cycleId = arg("cycle");
   if (!cycleId) {
@@ -307,9 +311,9 @@ async function runReport(): Promise<void> {
     if (!recordedBy) {
       throw new Error("--persist requires --recorded-by <tenantPersonId>");
     }
-    const reportHash = sha256(acceptanceReport);
-    const sourceSnapshotHash = sha256(inputs);
-    const evidenceManifestHash = sha256({
+    const reportHash = sha256Hex(acceptanceReport);
+    const sourceSnapshotHash = sha256Hex(inputs);
+    const evidenceManifestHash = sha256Hex({
       facts: inputs.facts,
       claims: inputs.claims,
       workPackages: inputs.workPackages,
