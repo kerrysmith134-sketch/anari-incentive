@@ -10,6 +10,10 @@ import type { SettlementPayoutScope } from "@anari/domain";
  *
  * D-07's own tests intentionally do not use this fixture.
  */
+function sha256Hex(value: unknown): string {
+  return sha256(value).replace(/^sha256:/, "");
+}
+
 export async function seedApprovedSettlementGoFixture(
   platformStore: PlatformStore,
   input: {
@@ -58,9 +62,9 @@ export async function seedApprovedSettlementGoFixture(
     tenantId: input.tenantId,
     cycleId,
     verdict: "PASS",
-    reportHash: sha256({ report, suffix }),
-    sourceSnapshotHash: sha256({ snapshot: suffix }),
-    evidenceManifestHash: sha256({ evidence: suffix }),
+    reportHash: sha256Hex({ report, suffix }),
+    sourceSnapshotHash: sha256Hex({ snapshot: suffix }),
+    evidenceManifestHash: sha256Hex({ evidence: suffix }),
     report,
     inputSnapshot: {
       cycleId,
