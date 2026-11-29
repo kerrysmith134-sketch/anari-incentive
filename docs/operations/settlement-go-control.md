@@ -93,7 +93,8 @@ The runtime now resolves the entity dimension where the source record actually c
 
 - Incentive award payment receipts require a non-empty `legalEntityId` on every payment and every ID must be in the approved GO scope.
 - Payroll exports, bank/tax files, payroll payment and reversal resolve each payroll line's employment contract and require every contract's `legalEntity` to be present and approved.
-- All guarded payout paths pass the actual batch/run/bounty/pool currency into the GO check.
+- Equity exercise settlement resolves the exercise's grant and requires a non-empty `legalEntityRef` stored on that grant; legacy grants without this binding remain NO-GO.
+- All guarded payout paths pass the actual batch/run/bounty/pool/equity currency into the GO check.
 
 The following source objects still do not persist a sufficiently authoritative legal-entity reference at the payout object level:
 
