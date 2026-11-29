@@ -575,6 +575,8 @@ export interface StrategicPoolCase {
   poolAmount: DecimalString;
   capAmount: DecimalString;
   currency: string;
+  /** Immutable source-obligation owner; undefined is retained only for legacy rows. */
+  legalEntityRef?: string;
   budgetPoolId?: UUID;
   rationale: string;
   requestedBy: string;
