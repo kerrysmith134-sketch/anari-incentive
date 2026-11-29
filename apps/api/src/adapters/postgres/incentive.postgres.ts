@@ -533,7 +533,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       cliffMonths: number;
       vestingMonths: number;
     }): Promise<EquityGrant> {
-      const legalEntityRef = input.legalEntityRef.trim();
+      const legalEntityRef = input.legalEntityRef?.trim();
       if (!legalEntityRef) {
         throw new ConflictError("EQUITY_GRANT_LEGAL_ENTITY_REQUIRED");
       }
