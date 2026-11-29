@@ -426,6 +426,16 @@ describe("D-07 auditable settlement GO", () => {
         write: (value) => { activeDecision.requestedBy = value as string; },
         tampered: "tampered-requester",
       },
+      {
+        read: () => activeDecision.requestedAt,
+        write: (value) => { activeDecision.requestedAt = value as string; },
+        tampered: new Date(Date.now() - 24 * 60 * 60_000).toISOString(),
+      },
+      {
+        read: () => activeDecision.createdAt,
+        write: (value) => { activeDecision.createdAt = value as string; },
+        tampered: new Date(Date.now() - 24 * 60 * 60_000).toISOString(),
+      },
     ];
     for (const mutation of immutableDecisionMutations) {
       const original = mutation.read();
