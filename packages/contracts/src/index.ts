@@ -2298,7 +2298,7 @@ export const createEmploymentContractSchema = z.object({
   endDate: z.string().datetime().optional(),
   workLocation: z.string().min(1),
   /** Employing legal entity; required for sameLegalEntity field predicates. */
-  legalEntity: z.string().min(1).optional(),
+  legalEntity: z.string().trim().min(1).max(128),
   currency: z.string().length(3),
   fixedMonthlySalary: decimal,
   minimumMonthlyWage: decimal,
