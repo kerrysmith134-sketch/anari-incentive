@@ -232,6 +232,20 @@ describe("D-07 auditable settlement GO", () => {
     ).rejects.toThrow("SETTLEMENT_GO_REQUIRES_PERSISTED_PILOT_PASS");
   });
 
+  it("serializes concurrent in-memory GO requests for the same tenant", async () => {
+    const { app, platformStore, tenant, people } = await setup();
+    const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
+    const responses = await Promise.all([
+      requestGo(app, tenant.id, pilot.id, ["PAYROLL"]),
+      requestGo(app, tenant.id, pilot.id, ["PAYROLL"]),
+    ]);
+    expect(responses.map((response) => response.statusCode).sort()).toEqual([201, 409]);
+    const decisions = await platformStore.listSettlementGoDecisions(tenant.id);
+    expect(decisions).toHaveLength(1);
+    const events = await platformStore.listSettlementGoEvents(tenant.id, decisions[0]!.id);
+    expect(events.map((event) => event.eventType)).toEqual(["REQUESTED"]);
+  });
+
   it("only independent finance, management and legal approvals activate scoped GO", async () => {
     const { app, platformStore, tenant, people, setActor } = await setup();
     const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
@@ -419,6 +433,60 @@ describe("D-07 auditable settlement GO", () => {
       }
       expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
     }
+  });
+
+  it("holds the GO execution lock until the operation finishes before revocation", async () => {
+    const { app, platformStore, tenant, people, setActor } = await setup();
+    const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
+    const request = await requestGo(app, tenant.id, pilot.id, ["PAYROLL"]);
+    const decisionId = request.json().data.id as string;
+    for (const [stage, person, role] of [
+      ["finance", people.finance, "finance"],
+      ["management", people.management, "manager"],
+      ["legal", people.legal, "legal"],
+    ] as const) {
+      setActor(person.id, [role]);
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/v1/platform/tenants/${tenant.id}/settlement-go/${decisionId}/approve/${stage}`,
+        payload: {},
+      });
+      expect(response.statusCode).toBe(200);
+    }
+
+    let entered!: () => void;
+    let release!: () => void;
+    const enteredExecution = new Promise<void>((resolve) => { entered = resolve; });
+    const executionGate = new Promise<void>((resolve) => { release = resolve; });
+    const execution = platformStore.withSettlementGoExecution(
+      tenant.id,
+      async (decision) => {
+        expect(decision?.id).toBe(decisionId);
+        entered();
+        await executionGate;
+        return "payout-completed";
+      },
+    );
+    await enteredExecution;
+
+    setActor(people.revoker.id, ["manager"]);
+    let revokeFinished = false;
+    const revocation = platformStore.revokeSettlementGo({
+      tenantId: tenant.id,
+      decisionId,
+      revokedBy: people.revoker.id,
+      reason: "revocation must wait for payout lock",
+    }).then((decision) => {
+      revokeFinished = true;
+      return decision;
+    });
+    await Promise.resolve();
+    expect(revokeFinished).toBe(false);
+    release();
+    await expect(execution).resolves.toBe("payout-completed");
+    const revoked = await revocation;
+    expect(revoked.status).toBe("REVOKED");
+    expect(await platformStore.getActiveSettlementGo(tenant.id)).toBeNull();
   });
 
   it("a stage rejection is terminal and produces an auditable event", async () => {
