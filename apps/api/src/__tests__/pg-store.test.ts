@@ -5385,6 +5385,35 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     const active = await platformStore.getActiveSettlementGo(DEMO_TENANT_ID);
     expect(active?.id).toBe(requested.id);
     expect(active?.payoutScopes).toEqual(["PAYROLL", "INCENTIVE_AWARD"]);
+
+    let protectedOperationRan = false;
+    const wrongCurrency = await platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: DEMO_TENANT_ID,
+        payoutScope: "PAYROLL",
+        resolveScope: async () => ({ currency: "USD" }),
+      },
+      async () => {
+        protectedOperationRan = true;
+        return "must-not-run";
+      },
+    );
+    expect(wrongCurrency).toEqual({ authorized: false });
+    expect(protectedOperationRan).toBe(false);
+    const blankCurrency = await platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: DEMO_TENANT_ID,
+        payoutScope: "PAYROLL",
+        resolveScope: async () => ({ currency: "  " }),
+      },
+      async () => {
+        protectedOperationRan = true;
+        return "must-not-run";
+      },
+    );
+    expect(blankCurrency).toEqual({ authorized: false });
+    expect(protectedOperationRan).toBe(false);
+
     const events = await platformStore.listSettlementGoEvents(
       DEMO_TENANT_ID,
       requested.id,
