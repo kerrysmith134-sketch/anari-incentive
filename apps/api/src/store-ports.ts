@@ -1071,6 +1071,7 @@ export interface IncentivePort {
     description: string;
     rewardAmount: string;
     currency: string;
+    legalEntityRef: string;
     createdBy: string;
     dueAt?: string;
   }): Promise<Bounty>;
