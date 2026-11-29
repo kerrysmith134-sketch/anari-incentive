@@ -133,23 +133,6 @@ async function requestGo(
   return response;
 }
 
-async function approveGo(
-  app: Awaited<ReturnType<typeof setup>>["app"],
-  tenantId: string,
-  decisionId: string,
-  stage: "finance" | "management" | "legal",
-  personId: string,
-  role: string,
-) {
-  const response = await app.inject({
-    method: "POST",
-    url: `/api/v1/platform/tenants/${tenantId}/settlement-go/${decisionId}/approve/${stage}`,
-    headers: {},
-    payload: {},
-  });
-  return response;
-}
-
 describe("D-07 auditable settlement GO", () => {
   it("tenant settings cannot self-grant GO; internal settlement draft creation remains available", async () => {
     const { app, platformStore, tenant } = await setup();
