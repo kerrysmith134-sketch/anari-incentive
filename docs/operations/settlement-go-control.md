@@ -31,8 +31,11 @@ The current API gate covers these financially operative actions:
 - Payroll CSV, bank-file, and tax-filing exports; payroll payment and reversal.
 - Strategic-pool case settlement.
 - Bounty acceptance when a `paymentRef` is supplied to record the disbursement.
+- Equity exercise settlement (the transition from `APPROVED` to `SETTLED`).
 
 Draft preparation, internal calculation, approval/locking workflows, and read-only reconciliation remain available where their own role, module, approval, and evidence controls permit them.
+
+**Equity exercise evidence remains incomplete.** The current `settleEquityExercise` store operation records only the `SETTLED` state and timestamp; it does not persist the finance operator, an external payment reference, a linked posted financial fact, or share-delivery evidence. The GO guard prevents pre-GO settlement but does not prove that the strike price was received or that the resulting shares were delivered. Do not treat equity exercise settlement as production-ready until that evidence lifecycle is implemented and reconciled.
 
 ## Protecting the control plane
 
