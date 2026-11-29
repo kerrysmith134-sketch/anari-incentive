@@ -233,7 +233,9 @@ export function registerStrategicPoolRoutes(deps: {
         },
         async () => {
           guardedRecord = (await strategicPoolOf(request)).record;
-          return { currency: guardedRecord.currency };
+          // StrategicPoolCase has no persisted legal-entity ownership yet.
+          // Keep settlement NO-GO until the source record is bound to an entity.
+          return { currency: guardedRecord.currency, legalEntityRefs: [] };
         },
       );
     });
