@@ -592,13 +592,46 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       return null;
     }
 
-    async withSettlementGoExecution<T>(
-      tenantId: string,
-      operation: (decision: SettlementGoDecision | null) => Promise<T>,
-    ): Promise<T> {
-      return this.withCommandLock(`settlement-go-execution:${tenantId}`, async () =>
-        operation(await this.getActiveSettlementGo(tenantId)),
-      );
+    async withSettlementGoAuthorization<T>(
+      input: {
+        tenantId: string;
+        payoutScope: SettlementPayoutScope;
+        currency?: string;
+        legalEntityRefs?: string[];
+        resolveScope?: () => Promise<{
+          currency?: string;
+          legalEntityRefs?: string[];
+        }>;
+      },
+      operation: () => Promise<T>,
+    ): Promise<{ authorized: false } | { authorized: true; value: T }> {
+      return this.withCommandLock(`settlement-go-execution:${input.tenantId}`, async () => {
+        const decision = await this.getActiveSettlementGo(input.tenantId);
+        if (!decision || !decision.payoutScopes.includes(input.payoutScope)) {
+          return { authorized: false };
+        }
+        const actualScope = input.resolveScope
+          ? await input.resolveScope()
+          : input;
+        if (
+          actualScope.currency &&
+          !decision.currencies.includes(actualScope.currency.trim().toUpperCase())
+        ) {
+          return { authorized: false };
+        }
+        if (
+          actualScope.legalEntityRefs &&
+          (
+            actualScope.legalEntityRefs.length === 0 ||
+            actualScope.legalEntityRefs.some(
+              (value) => !decision.legalEntityRefs.includes(value.trim()),
+            )
+          )
+        ) {
+          return { authorized: false };
+        }
+        return { authorized: true, value: await operation() };
+      });
     }
 
     async listSettlementGoDecisions(tenantId: string): Promise<SettlementGoDecision[]> {
