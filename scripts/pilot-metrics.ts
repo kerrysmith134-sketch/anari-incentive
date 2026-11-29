@@ -86,6 +86,18 @@ export interface PilotDecisionInput {
   reviewStartedAt?: string;
 }
 
+export interface PilotAttributionDecisionInput {
+  id: string;
+  claimId: string;
+}
+
+export interface PilotAppealInput {
+  id: string;
+  targetType: string;
+  targetId: string;
+  createdAt: string;
+}
+
 export interface PilotMetricInputs {
   cycle: { id: string; startsAt: string; endsAt: string };
   facts: PilotFactInput[];
@@ -96,6 +108,9 @@ export interface PilotMetricInputs {
   evidence: PilotEvidenceInput[];
   drafts: PilotDraftInput[];
   decisions: PilotDecisionInput[];
+  /** AppealCase ATTRIBUTION targets point to attribution-decision IDs, not claim IDs. */
+  attributionDecisions: PilotAttributionDecisionInput[];
+  appeals: PilotAppealInput[];
 }
 
 export type PilotVerdict = "PASS" | "FAIL" | "N/A";
@@ -145,6 +160,7 @@ export interface PilotMetricsReport {
   };
   dispute: {
     disputed: number;
+    appealCases: number;
     total: number;
     rate: number | null;
     verdict: PilotVerdict;
@@ -682,8 +698,30 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
         : "FAIL";
 
   // 5) 争议率。
-  // NP-018：ClaimStatus 无 DISPUTED——争议以 APPEALED 计。
-  const disputed = inCycle.filter((claim) => claim.status === "APPEALED").length;
+  // A real ATTRIBUTION AppealCase targets an AttributionDecision ID, which
+  // must be joined back to its ContributionClaim. The claim itself is not
+  // automatically moved to APPEALED by the independent appeal workflow.
+  // Count each disputed claim once, even when more than one appeal record
+  // exists; retain the raw appeal-case count for audit disclosure.
+  const claimIdsInCycle = new Set(inCycle.map((claim) => claim.id));
+  const claimIdByAttributionDecision = new Map(
+    input.attributionDecisions.map((decision) => [decision.id, decision.claimId]),
+  );
+  const disputedClaimIds = new Set(
+    inCycle.filter((claim) => claim.status === "APPEALED").map((claim) => claim.id),
+  );
+  let appealCases = 0;
+  for (const appeal of input.appeals) {
+    if (
+      appeal.targetType !== "ATTRIBUTION" ||
+      !inWindow(appeal.createdAt, input.cycle.startsAt, input.cycle.endsAt)
+    ) continue;
+    const claimId = claimIdByAttributionDecision.get(appeal.targetId);
+    if (!claimId || !claimIdsInCycle.has(claimId)) continue;
+    appealCases += 1;
+    disputedClaimIds.add(claimId);
+  }
+  const disputed = disputedClaimIds.size;
   const disputeRate = rate(disputed, inCycle.length);
   const disputeVerdict: PilotVerdict =
     disputeRate === null
@@ -740,6 +778,7 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     },
     dispute: {
       disputed,
+      appealCases,
       total: inCycle.length,
       rate: disputeRate,
       verdict: disputeVerdict,

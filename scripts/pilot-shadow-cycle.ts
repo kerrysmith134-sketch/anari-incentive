@@ -292,6 +292,18 @@ async function runReport(): Promise<void> {
         reviewStartedAt: decision.reviewStartedAt,
       }),
     ),
+    // Appeals target an attribution decision ID; resolve that to the claim
+    // before calculating the contribution-dispute rate.
+    attributionDecisions: (await store.listDecisions()).map((decision) => ({
+      id: decision.id,
+      claimId: decision.claimId,
+    })),
+    appeals: (await store.listAppeals()).map((appeal) => ({
+      id: appeal.id,
+      targetType: appeal.targetType,
+      targetId: appeal.targetId,
+      createdAt: appeal.createdAt,
+    })),
   };
 
   const report = computePilotMetrics(inputs);
@@ -355,7 +367,7 @@ async function runReport(): Promise<void> {
         5,
         "争议率",
         report.dispute.verdict,
-        `${report.dispute.disputed}/${report.dispute.total}（${pct(report.dispute.rate)}，阈值 <10%）`,
+`${report.dispute.disputed}/${report.dispute.total}（申诉案件 ${report.dispute.appealCases}，${pct(report.dispute.rate)}，阈值 <10%）`,
       ),
     );
     console.log(`结论：${report.pass ? "PASS" : "FAIL"}`);

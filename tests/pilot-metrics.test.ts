@@ -90,6 +90,8 @@ function baseInputs(overrides: Partial<PilotMetricInputs> = {}): PilotMetricInpu
       { id: "dec1", personId: OWNER, cycleId: CYCLE.id, createdAt: "2026-10-10T09:30:00.000Z" },
       { id: "dec2", personId: MEMBER, cycleId: CYCLE.id, createdAt: "2026-10-10T10:00:00.000Z" },
     ],
+    attributionDecisions: [],
+    appeals: [],
     ...overrides,
   };
 }
@@ -238,6 +240,58 @@ describe("AUD-022 pilot metrics", () => {
     expect(report.evidenceCoverage.overall.total).toBe(2);
     expect(report.evidenceCoverage.overall.rate).toBe(0);
     expect(report.evidenceCoverage.overall.verdict).toBe("FAIL");
+    expect(report.pass).toBe(false);
+  });
+
+  it("counts real ATTRIBUTION AppealCases by joining target decisions back to cycle claims", () => {
+    const base = baseInputs();
+    const firstClaimId = base.claims[0]!.id;
+    const secondClaimId = base.claims[1]!.id;
+    const report = computePilotMetrics(
+      baseInputs({
+        attributionDecisions: [
+          { id: "attr-decision-1", claimId: firstClaimId },
+          { id: "attr-decision-2", claimId: secondClaimId },
+        ],
+        appeals: [
+          {
+            id: "appeal-open",
+            targetType: "ATTRIBUTION",
+            targetId: "attr-decision-1",
+            createdAt: "2026-10-15T00:00:00.000Z",
+          },
+          {
+            id: "appeal-duplicate",
+            targetType: "ATTRIBUTION",
+            targetId: "attr-decision-1",
+            createdAt: "2026-10-16T00:00:00.000Z",
+          },
+          {
+            id: "appeal-evaluation",
+            targetType: "EVALUATION",
+            targetId: "attr-decision-2",
+            createdAt: "2026-10-17T00:00:00.000Z",
+          },
+          {
+            id: "appeal-outside-window",
+            targetType: "ATTRIBUTION",
+            targetId: "attr-decision-2",
+            createdAt: "2026-11-15T00:00:00.000Z",
+          },
+          {
+            id: "appeal-unmapped",
+            targetType: "ATTRIBUTION",
+            targetId: "unknown-decision",
+            createdAt: "2026-10-18T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    expect(report.dispute.appealCases).toBe(2);
+    expect(report.dispute.disputed).toBe(1);
+    expect(report.dispute.total).toBe(2);
+    expect(report.dispute.rate).toBe(0.5);
+    expect(report.dispute.verdict).toBe("FAIL");
     expect(report.pass).toBe(false);
   });
 

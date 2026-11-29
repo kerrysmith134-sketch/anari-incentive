@@ -74,12 +74,12 @@ DATABASE_URL=postgres://... npm run pilot:report -- --cycle <cycleId> [--json]
 | 证据覆盖 | 周期窗口内申报中「至少一个 evidenceRefs 可解析到持久化证据节点，或有明确 claimId 关联证据节点」的比例；总体及样本 ≥3 的角色分层分别核验 | 总体及可测角色均 ≥ 70% |
 | 员工补证 | 申报 `submittedAt` → `evidenceRefs` 引用且不早于提交时间的首份证据 `createdAt`；取中位数 | ≤ 30 min，必须有样本 |
 | 经理复核 | 优先 `reviewStartedAt` → 独立决定 `createdAt`；缺少前者时回退为决定前最近草案 `createdAt`；取中位数 | ≤ 2 h，必须有样本 |
-| 争议率 | 周期窗口内 `APPEALED` 申报 / 申报总数（当前 ClaimStatus 的争议状态） | < 10%，必须有申报样本 |
+| 争议率 | 周期窗口内 `ATTRIBUTION` 类型 `AppealCase`，通过 `targetId → AttributionDecision.id → claimId` 关联申报并按申报去重；兼容历史 `APPEALED` 状态 | < 10%，必须有申报样本 |
 
 试点 CLI 只把 `payload.cycleId` 精确等于目标周期的财务事实送入指标计算；
 不会用“期间重叠”兜底纳入同月其它订单。缺少周期归属的事实不会参与本次报告。
 申报按 `createdAt` 落在周期窗口 `[startsAt, endsAt]` 内计数（申报本身不带
-cycleId）。总体五项中任一指标为 N/A，说明该业务环节尚未被本轮试点证明，不能据此判定 GO；角色分层的小样本 N/A 不同，此项仅披露，整体覆盖率及可测角色分层必须达标。
+cycleId）。争议率统计本周期内创建的 ATTRIBUTION AppealCase；申诉记录以 targetId 关联归属决定，再回连申报，不依赖 claim.status 自动变更。一个申报有多个申诉案件时，分子只计一次，并另行披露案件数量。总体五项中任一指标为 N/A，说明该业务环节尚未被本轮试点证明，不能据此判定 GO；角色分层的小样本 N/A 不同，此项仅披露，整体覆盖率及可测角色分层必须达标。
 
 试点财务门禁明确针对**毛利**：只有 `qualityStatus=VALID` 且 `recognitionStatus=POSTED` 的事实参与逐单汇总；任一 POSTED 的质量状态不是 VALID 都会阻断，不会因为它未被计入金额而被静默忽略。
 `GROSS_PROFIT` 与计算运行逐订单核对；财务子账的 `REVERSAL` 若通过 `relatedFactId/reversalOf` 指向本周期毛利事实，必须按负数纳入该订单净毛利；冲销金额、订单或币种关联不完整时 FAIL。冲销其他类型财务事实只作桥接披露。`REVENUE`
