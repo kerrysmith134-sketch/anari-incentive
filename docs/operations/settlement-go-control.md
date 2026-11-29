@@ -23,6 +23,19 @@ Each guarded route must satisfy all of the following:
 
 A missing decision, expired or revoked decision, stale pilot snapshot, incomplete approvals, hash-chain mismatch, currency mismatch, missing entity key, or scope mismatch returns `403 SETTLEMENT_GO_REQUIRED`. Database and infrastructure errors propagate; they are never interpreted as authorization.
 
+## Execution locking and transaction boundary
+
+Authorization is held for the complete financially operative operation; a preflight `getActiveSettlementGo()` followed by a later unprotected write is not sufficient.
+
+- PostgreSQL opens a short-lived transaction from a dedicated `settlementExecutionPool`. It sets the tenant RLS context with transaction-local `set_config('app.tenant_id', ..., true)`, locks the active approved decision row `FOR SHARE`, and locks the decision's evaluation-cycle row `FOR SHARE` while it revalidates the pilot run and event chain.
+- Revocation updates the decision row under `FOR UPDATE`; recording a newer pilot acceptance locks the evaluation-cycle row `FOR UPDATE`. Both therefore wait for an already-authorized operation to complete. New operations cannot acquire an active GO after the revocation commits or after a superseding pilot snapshot is committed.
+- Multiple PostgreSQL payout operations can hold compatible shared locks concurrently. The dedicated lock pool prevents a callback from holding a lock connection while waiting for a business write connection from that same pool. Its maximum size is configurable via `SETTLEMENT_EXECUTION_POOL_MAX` (default `4`).
+- The Memory adapter uses a tenant-scoped command mutex for execution, request, approval, rejection, revocation and pilot-snapshot writes. This is deliberately more conservative: memory-mode operations for a tenant serialize rather than use a reader/writer lock.
+- The route resolves the actual source object's currency and, where supported, legal-entity scope only after acquiring the execution lock. It then performs the export/payment/acknowledgement while the lock remains held.
+- Tenant transactions always begin with `BEGIN` and a transaction-local tenant context. A failed operation attempts `ROLLBACK`; if rollback itself fails, the PostgreSQL client is released with the failure so the pool discards it. The original operation error remains the surfaced error. Platform-wide elevation is likewise transaction-local and is never stored on a pooled session.
+
+The execution lock does not replace the business operation's own transaction, idempotency key, payment receipt uniqueness, audit append, or bank reconciliation. The protected operation must still commit those records atomically through its domain store.
+
 ## Pilot acceptance evidence
 
 The report command can persist a report as an immutable acceptance candidate:
