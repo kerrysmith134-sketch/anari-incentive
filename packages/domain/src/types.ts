@@ -1865,6 +1865,8 @@ export interface EquityGrant {
   id: UUID;
   tenantId: UUID;
   personId: UUID;
+  /** Authoritative legal entity for new grants; undefined is retained only for legacy rows. */
+  legalEntityRef?: string;
   grantCode: string;
   grantType: EquityGrantType;
   totalUnits: DecimalString;
