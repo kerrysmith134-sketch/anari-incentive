@@ -11341,6 +11341,233 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/v1/platform/tenants/{id}/settlement-go:
+    get:
+      tags: [Platform]
+      summary: Read tenant settlement GO decisions and active authorization
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "200":
+          description: Active decision and decision history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [Platform]
+      summary: Request a scoped D-07 settlement GO decision
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pilotAcceptanceRunId, legalEntityRefs, currencies, payoutScopes, effectiveFrom, expiresAt]
+              properties:
+                pilotAcceptanceRunId:
+                  type: string
+                  format: uuid
+                legalEntityRefs:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                currencies:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                    pattern: "^[A-Z]{3}$"
+                payoutScopes:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                    enum: [INCENTIVE_AWARD, SETTLEMENT_BATCH, PAYROLL, STRATEGIC_POOL, BOUNTY]
+                effectiveFrom:
+                  type: string
+                  format: date-time
+                expiresAt:
+                  type: string
+                  format: date-time
+      responses:
+        "201":
+          description: Requested GO decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/StateConflict"
+
+  /api/v1/platform/tenants/{id}/settlement-go/{decisionId}/approve/{stage}:
+    post:
+      tags: [Platform]
+      summary: Approve one D-07 stage as the authenticated finance, management or legal reviewer
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+        - name: decisionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: stage
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [finance, management, legal]
+      responses:
+        "200":
+          description: Updated GO decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/StateConflict"
+
+  /api/v1/platform/tenants/{id}/settlement-go/{decisionId}/reject/{stage}:
+    post:
+      tags: [Platform]
+      summary: Reject a pending D-07 approval stage with a recorded reason
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+        - name: decisionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: stage
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [finance, management, legal]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 2000
+      responses:
+        "200":
+          description: Rejected GO decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/StateConflict"
+
+  /api/v1/platform/tenants/{id}/settlement-go/{decisionId}/revoke:
+    post:
+      tags: [Platform]
+      summary: Revoke an approved settlement GO decision with a recorded reason
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+        - name: decisionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 2000
+      responses:
+        "200":
+          description: Revoked GO decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/StateConflict"
+
+  /api/v1/platform/tenants/{id}/settlement-go/{decisionId}/events:
+    get:
+      tags: [Platform]
+      summary: Read the append-only hash-chained audit events for a settlement GO decision
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+        - name: decisionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Settlement GO audit events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/platform/users:
     get:
       tags: [Platform]
