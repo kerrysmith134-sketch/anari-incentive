@@ -21,11 +21,6 @@ import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
 
-const tenantTransactionContext = new AsyncLocalStorage<{
-  pool: Pool;
-  tenantId: string;
-  client: PoolClient;
-}>();
 import {
   divRound,
   formatDecimal,
@@ -140,6 +135,12 @@ import { adverseActionTransitions, assertTransition } from "@anari/domain";
 import { ConflictError, NotFoundError } from "../../store.js";
 import type { PlatformStore } from "../../platform-store.js";
 import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyReport, iso, isoDate, optionalCount, decimalText, addUtcMonths, computeEquityVesting, money } from "../shared.js";
+
+const tenantTransactionContext = new AsyncLocalStorage<{
+  pool: Pool;
+  tenantId: string;
+  client: PoolClient;
+}>();
 
 export class PgPlatformStoreBase {
 
