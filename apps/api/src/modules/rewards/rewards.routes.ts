@@ -368,7 +368,9 @@ export function registerRewardsRoutes(deps: {
           async () => data(await accept(), request),
           async () => {
             const bounty = await platformStore.getBounty(tenantOf(request), idOf(request));
-            return { currency: bounty.currency };
+            // Bounty has no persisted legal-entity ownership yet; do not infer it
+            // from the tenant or accept the payment request as an assertion.
+            return { currency: bounty.currency, legalEntityRefs: [] };
           },
         );
       }
