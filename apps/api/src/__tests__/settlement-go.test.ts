@@ -3,6 +3,7 @@
  * independent finance -> management -> legal approvals with explicit scope.
  */
 import { describe, expect, it } from "vitest";
+import { sha256 } from "@anari/policy-dsl";
 import { buildApp } from "../app.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
