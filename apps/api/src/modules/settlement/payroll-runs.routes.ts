@@ -162,6 +162,7 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/export", async (request, reply) => {
     requireRoles(request, "manager", "finance");
+    await requireSettlementGo(request, platformStore);
     assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;
@@ -215,6 +216,7 @@ export function registerPayrollRunRoutes(deps: {
 
   app.get("/api/v1/payroll-runs/:id/bank-file", async (request, reply) => {
     requireRoles(request, "finance");
+    await requireSettlementGo(request, platformStore);
     assertExportAllowed(request);
     const query = request.query as {
       approvalRequestId?: string;
@@ -606,6 +608,7 @@ export function registerPayrollRunRoutes(deps: {
 
   app.post("/api/v1/payroll-runs/:id/reverse", async (request) => {
     requireRoles(request, "finance", "admin");
+    await requireSettlementGo(request, platformStore);
     const body = parse(reversePayrollRunSchema, request.body);
     const reversedBy = requireActorRequired(
       request,

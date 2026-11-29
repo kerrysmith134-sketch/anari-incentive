@@ -6,6 +6,7 @@ import type { ZodType } from "zod/v3";
 import type { FastifyRequest } from "fastify";
 import type { PlatformStore } from "./platform-store.js";
 import { ForbiddenError } from "@anari/auth";
+import { NotFoundError } from "./store.js";
 
 /** 与 app.ts 中的 BadRequestError 同语义（协议层 400）。 */
 class BadRequestError extends Error {
@@ -86,8 +87,14 @@ export async function requireSettlementGo(
   let tenant: { settings?: Record<string, unknown> };
   try {
     tenant = await platformStore.getTenant(tenantOf(request));
-  } catch {
-    return;
+  } catch (error) {
+    // An unregistered tenant is never implicitly authorized. Only the
+    // explicit demo seed carries settlementGo=true; infrastructure errors
+    // must propagate instead of being treated as a development bypass.
+    if (error instanceof NotFoundError) {
+      throw new SettlementGoRequiredError();
+    }
+    throw error;
   }
   const flag = (tenant.settings as { settlementGo?: unknown } | undefined)
     ?.settlementGo;

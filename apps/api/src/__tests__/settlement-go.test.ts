@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
+import { requireSettlementGo } from "../http-helpers.js";
 
 const ADMIN = "00000000-0000-4000-8000-000000000001";
 
@@ -93,8 +94,111 @@ describe("D-07 settlement GO gate", () => {
     expect(payRes.statusCode).toBe(404);
   });
 
-  it("演示租户（seed 已开启 GO）不被闸门拦截", async () => {
+  it("新租户：奖励批次导出、确认与支付回执均被 GO 闸门拦住", async () => {
+    const { app } = await setup();
+    const batchId = "00000000-0000-4000-8000-0000000000cc";
+
+    const exportState = await app.inject({
+      method: "POST",
+      url: `/api/v1/incentive-award-batches/${batchId}/commands`,
+      payload: { command: "EXPORT" },
+    });
+    expect(exportState.statusCode).toBe(403);
+    expect(exportState.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    const exportFile = await app.inject({
+      method: "GET",
+      url: `/api/v1/incentive-award-batches/${batchId}/export`,
+    });
+    expect(exportFile.statusCode).toBe(403);
+    expect(exportFile.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    const acknowledge = await app.inject({
+      method: "POST",
+      url: `/api/v1/incentive-award-batches/${batchId}/commands`,
+      payload: { command: "ACKNOWLEDGE", paymentRef: "BANK-ACK" },
+    });
+    expect(acknowledge.statusCode).toBe(403);
+    expect(acknowledge.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    const paymentReceipt = await app.inject({
+      method: "POST",
+      url: `/api/v1/incentive-award-batches/${batchId}/payments`,
+      payload: {},
+    });
+    expect(paymentReceipt.statusCode).toBe(403);
+    expect(paymentReceipt.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+  });
+
+  it("新租户：工资单导出、银行文件和工资反转均受 GO 闸门保护", async () => {
+    const { app } = await setup();
+    const runId = "00000000-0000-4000-8000-0000000000dd";
+    for (const [method, suffix, payload] of [
+      ["GET", "export", undefined],
+      ["GET", "bank-file", undefined],
+      ["POST", "reverse", { reason: "test reversal", reversedBy: ADMIN }],
+    ] as const) {
+      const response = await app.inject({
+        method,
+        url: `/api/v1/payroll-runs/${runId}/${suffix}`,
+        payload,
+      });
+      expect(response.statusCode).toBe(403);
+      expect(response.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+    }
+  });
+
+  it("未注册租户不能通过缺失租户记录获得隐式 GO", async () => {
     const platformStore = new MemoryPlatformStore();
+    const app = buildApp(
+      () => new Store("unregistered-tenant"),
+      undefined,
+      {
+        async authenticate() {
+          return {
+            tenantId: "unregistered-tenant",
+            userId: "finance-1",
+            roles: ["admin", "finance"],
+            personId: ADMIN,
+          };
+        },
+      },
+      platformStore,
+    );
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/settlement-batches",
+      payload: {
+        cycleId: "00000000-0000-4000-8000-000000000020",
+        batchNo: "UNREGISTERED-GO",
+        kind: "STANDARD",
+        currency: "CNY",
+      },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+  });
+
+  it("租户配置存储故障不能被当作 GO 授权", async () => {
+    const request = { authContext: { tenantId: "tenant-demo" } } as never;
+    await expect(
+      requireSettlementGo(request, {
+        async getTenant() {
+          throw new Error("TENANT_STORE_UNAVAILABLE");
+        },
+      }),
+    ).rejects.toThrow("TENANT_STORE_UNAVAILABLE");
+  });
+
+  it("演示租户（seed 已开启 GO）不被闸门拦截", async () => {
+    const platformStore = new MemoryPlatformStore({
+      demoTenant: {
+        id: "tenant-demo",
+        name: "Demo tenant",
+        slug: "demo-tenant",
+        settlementGo: true,
+      },
+    });
     const app = buildApp(
       () => new Store("tenant-demo"),
       undefined,
