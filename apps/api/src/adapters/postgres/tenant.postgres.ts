@@ -342,7 +342,9 @@ async function activeSettlementGoForClient(
       JSON.stringify(requestPayload.currencies) !== JSON.stringify(decision.currencies) ||
       JSON.stringify(requestPayload.payoutScopes) !== JSON.stringify(decision.payoutScopes) ||
       requestPayload.effectiveFrom !== decision.effectiveFrom ||
-      requestPayload.expiresAt !== decision.expiresAt
+      requestPayload.expiresAt !== decision.expiresAt ||
+      requestPayload.requestedAt !== decision.requestedAt ||
+      requestPayload.createdAt !== decision.createdAt
     ) continue;
     return decision;
   }
@@ -682,6 +684,8 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
             payoutScopes,
             effectiveFrom: decision.effectiveFrom,
             expiresAt: decision.expiresAt,
+            requestedAt: decision.requestedAt,
+            createdAt: decision.createdAt,
           },
         });
         return decision;
