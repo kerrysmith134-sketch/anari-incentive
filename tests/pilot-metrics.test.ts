@@ -1043,7 +1043,7 @@ describe("AUD-022 pilot metrics", () => {
       baseInputs({ facts: [original, firstReversal, secondReversal] }),
     );
     expect(nested.financial.verdict).toBe("FAIL");
-    expect(nested.financial.detail).toContain("nested financial reversal chain");
+    expect(nested.financial.detail).toContain("nested financial adjustment chain");
 
     const mismatch = computePilotMetrics(
       baseInputs({
