@@ -492,6 +492,41 @@ describe("D-07 auditable settlement GO", () => {
     expect((await platformStore.getEquityExercise(tenant.id, exercise.id)).status).toBe("APPROVED");
   });
 
+  it("rejects a changed authorization scope when verifying the request hash chain", async () => {
+    const { platformStore, tenant, people } = await setup();
+    const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
+    const request = await platformStore.createSettlementGoRequest({
+      tenantId: tenant.id,
+      pilotAcceptanceRunId: pilot.id,
+      legalEntityRefs: ["ANARI_CN"],
+      currencies: ["CNY"],
+      payoutScopes: ["PAYROLL"],
+      effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+      requestedBy: people.requester.id,
+    });
+    for (const [stage, person] of [
+      ["FINANCE", people.finance],
+      ["MANAGEMENT", people.management],
+      ["LEGAL", people.legal],
+    ] as const) {
+      await platformStore.approveSettlementGo({
+        tenantId: tenant.id,
+        decisionId: request.id,
+        stage,
+        approvedBy: person.id,
+      });
+    }
+    expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
+
+    // Simulate a privileged storage mutation that bypasses the application
+    // command path. The immutable REQUESTED event must detect the changed scope.
+    const stored = await platformStore.getActiveSettlementGo(tenant.id);
+    expect(stored).not.toBeNull();
+    stored!.payoutScopes = ["PAYROLL", "EQUITY_EXERCISE"];
+    expect(await platformStore.getActiveSettlementGo(tenant.id)).toBeNull();
+  });
+
   it("a stage rejection is terminal and produces an auditable event", async () => {
     const { app, platformStore, tenant, people, setActor } = await setup();
     const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
