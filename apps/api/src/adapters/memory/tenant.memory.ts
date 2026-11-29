@@ -598,7 +598,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         payoutScope: SettlementPayoutScope;
         resolveScope: () => Promise<{
           currency: string;
-          legalEntityRefs?: string[];
+          legalEntityRefs: string[];
         }>;
       },
       operation: () => Promise<T>,
@@ -615,13 +615,17 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         if (!actualCurrency || !decision.currencies.includes(actualCurrency)) {
           return { authorized: false };
         }
-        if (
-          actualScope.legalEntityRefs &&
-          (
-            actualScope.legalEntityRefs.length === 0 ||
-            actualScope.legalEntityRefs.some(
-              (value) => !decision.legalEntityRefs.includes(value.trim()),
+        const actualLegalEntityRefs = Array.isArray(actualScope.legalEntityRefs)
+          ? actualScope.legalEntityRefs.map((value) =>
+              typeof value === "string" ? value.trim() : "",
             )
+          : [];
+        // D-07 must prove legal-entity ownership for every execution. Missing,
+        // empty or blank values are NO-GO, never an omitted optional check.
+        if (
+          actualLegalEntityRefs.length === 0 ||
+          actualLegalEntityRefs.some(
+            (value) => !value || !decision.legalEntityRefs.includes(value),
           )
         ) {
           return { authorized: false };
