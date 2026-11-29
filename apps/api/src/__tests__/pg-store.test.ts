@@ -190,6 +190,16 @@ describePg("PgStore vertical slice", () => {
     expect(request.events.map((event) => event.eventType)).toEqual(["REQUESTED"]);
     expect((await platform.getTenant(tenant.id)).settings?.settlementGo).not.toBe(true);
 
+    // A direct SQL status mutation must not bypass the three-role evidence gate.
+    await expect(
+      withTenantContext(tenant.id, (client) =>
+        client.query(
+          "UPDATE settlement_go_requests SET status='ACTIVE', version=version+1 WHERE tenant_id=$1 AND id=$2",
+          [tenant.id, request.id],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "55000" });
+
     const approvals = [
       { role: "FINANCE" as const, approver: finance, actorRoles: ["finance"] },
       { role: "MANAGEMENT" as const, approver: management, actorRoles: ["manager"] },
