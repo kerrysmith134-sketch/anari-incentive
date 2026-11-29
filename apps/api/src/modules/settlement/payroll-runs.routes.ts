@@ -30,6 +30,7 @@ import {
   requireActor,
   requireActorRequired,  requireTenantModule,
   requireSettlementGo,
+  withSettlementGoExecution,
   SettlementGoRequiredError,
 } from "../../http-helpers.js";
 
@@ -618,10 +619,16 @@ export function registerPayrollRunRoutes(deps: {
     // D-07：向员工实际支付属正式结算动作，需租户 GO。
     const currentRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
     await requireSettlementGo(request, platformStore, "PAYROLL", await payrollGoScope(currentRun));
-    const run = await platformStore.payPayrollRun({
-      tenantId: tenantOf(request),
-      runId: idOf(request),
-    });
+    const run = await withSettlementGoExecution(
+      request,
+      platformStore,
+      "PAYROLL",
+      () => platformStore.payPayrollRun({
+        tenantId: tenantOf(request),
+        runId: idOf(request),
+      }),
+      await payrollGoScope(currentRun),
+    );
     countEvent("payroll_run_paid");
     return data(run, request);
   });
@@ -636,12 +643,18 @@ export function registerPayrollRunRoutes(deps: {
       body.reversedBy,
       "reversing a payroll run",
     );
-    const run = await platformStore.reversePayrollRun({
-      tenantId: tenantOf(request),
-      runId: idOf(request),
-      reason: body.reason,
-      reversedBy,
-    });
+    const run = await withSettlementGoExecution(
+      request,
+      platformStore,
+      "PAYROLL",
+      () => platformStore.reversePayrollRun({
+        tenantId: tenantOf(request),
+        runId: idOf(request),
+        reason: body.reason,
+        reversedBy,
+      }),
+      await payrollGoScope(currentRun),
+    );
     countEvent("payroll_run_reversed");
     return data(run, request);
   });
