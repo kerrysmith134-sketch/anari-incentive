@@ -16,7 +16,10 @@ import {
 } from "@anari/auth";
 import { buildApp, type AgentRuntimeFactory } from "./app.js";
 import { createAgentContext } from "./agent-context.js";
-import { createPlatformPool } from "./platform-pool.js";
+import {
+  createPlatformPool,
+  createSettlementExecutionPool,
+} from "./platform-pool.js";
 import { OtlpHttpTraceExporter } from "./tracing.js";
 import { Store } from "./store.js";
 import { PgStore } from "./pg-store.js";
@@ -37,6 +40,9 @@ const pool = usePostgres
   : undefined;
 const platformPool = usePostgres
   ? createPlatformPool(process.env.DATABASE_URL)
+  : undefined;
+const settlementExecutionPool = usePostgres
+  ? createSettlementExecutionPool(process.env.DATABASE_URL)
   : undefined;
 
 const resolveStore = (tenantId: string) =>
@@ -115,7 +121,7 @@ const createRuntime: AgentRuntimeFactory | undefined = pool
   : undefined;
 
 const platformStore = platformPool
-  ? new PgPlatformStore(platformPool)
+  ? new PgPlatformStore(platformPool, settlementExecutionPool!)
   : new MemoryPlatformStore({
       demoTenant: {
         id: defaultTenantId,
@@ -373,6 +379,7 @@ async function shutdown(signal: string): Promise<void> {
   }
   if (pool) await pool.end();
   if (platformPool) await platformPool.end();
+  if (settlementExecutionPool) await settlementExecutionPool.end();
   process.exit(0);
 }
 process.on("SIGINT", () => void shutdown("SIGINT"));
