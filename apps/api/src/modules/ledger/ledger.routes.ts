@@ -28,6 +28,7 @@ import {
   requireActor,
   requireActorRequired,
   requireSettlementGo,
+  SettlementGoRequiredError,
 } from "../../http-helpers.js";
 
 /** 与 app.ts 中的 BadRequestError 同语义（协议层 400）。 */
@@ -373,9 +374,15 @@ export function registerLedgerRoutes(deps: {
         throw new BadRequestError("INVALID_COMMAND", `不支持的命令 ${command}`);
       }
       // EXPORT and ACKNOWLEDGE cross the boundary from draft workflow into
-      // formal disbursement; both require an explicit tenant settlement GO.
+      // formal disbursement; authorize against the actual batch currency.
       if (command === "EXPORT" || command === "ACKNOWLEDGE") {
-        await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD");
+        const currentBatch = await platformStore.getIncentiveAwardBatch(
+          tenantOf(request),
+          idOf(request),
+        );
+        await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD", {
+          currency: currentBatch.currency,
+        });
       }
       const batch = await platformStore.commandIncentiveAwardBatch({
         tenantId: tenantOf(request),
@@ -409,8 +416,19 @@ export function registerLedgerRoutes(deps: {
   // ------------------------------------------------------------------
   app.post("/api/v1/incentive-award-batches/:id/payments", async (request, reply) => {
     requireRoles(request, "finance");
-    await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD");
     const body = parse(recordIncentiveAwardPaymentsSchema, request.body);
+    const batch = await platformStore.getIncentiveAwardBatch(
+      tenantOf(request),
+      idOf(request),
+    );
+    const paymentLegalEntities = body.payments.map((payment) => payment.legalEntityId ?? "");
+    if (paymentLegalEntities.some((value) => !value.trim())) {
+      throw new SettlementGoRequiredError();
+    }
+    await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD", {
+      currency: batch.currency,
+      legalEntityRefs: paymentLegalEntities,
+    });
     const result = await platformStore.recordIncentiveAwardPayments({
       tenantId: tenantOf(request),
       batchId: idOf(request),
@@ -440,11 +458,13 @@ export function registerLedgerRoutes(deps: {
 
   app.get("/api/v1/incentive-award-batches/:id/export", async (request, reply) => {
     requireRoles(request, "finance");
-    await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD");
     const batch = await platformStore.getIncentiveAwardBatch(
       tenantOf(request),
       idOf(request),
     );
+    await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD", {
+      currency: batch.currency,
+    });
     if (!["EXPORTED", "ACKNOWLEDGED"].includes(batch.status)) {
       throw new ConflictError(
         `award batch must be EXPORTED before downloading (current ${batch.status})`,
