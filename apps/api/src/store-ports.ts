@@ -110,6 +110,12 @@ import type {
   RuleChangeOrder,
   SettlementAcknowledgement,
   SettlementExport,
+  SettlementGoApproval,
+  SettlementGoApprovalDecision,
+  SettlementGoApprovalRole,
+  SettlementGoEvent,
+  SettlementGoRequest,
+  SettlementGoRequestPayload,
   ExternalObjectIdentity,
   QuarantineRecord,
   RawSourceRecord,
@@ -2136,6 +2142,32 @@ export interface TenantPort {
     tenantId: string;
     settings: Record<string, unknown>;
   }): Promise<PlatformTenant>;
+  createSettlementGoRequest(input: {
+    tenantId: string;
+    payload: SettlementGoRequestPayload;
+    payloadHash: string;
+    requestedBy: string;
+    idempotencyKey: string;
+    requestExpiresAt: string;
+  }): Promise<SettlementGoRequest>;
+  listSettlementGoRequests(tenantId: string): Promise<SettlementGoRequest[]>;
+  getSettlementGoRequest(tenantId: string, requestId: string): Promise<SettlementGoRequest>;
+  decideSettlementGoRequest(input: {
+    tenantId: string;
+    requestId: string;
+    role: SettlementGoApprovalRole;
+    decision: SettlementGoApprovalDecision;
+    approverPersonId: string;
+    payloadHash: string;
+    reason: string;
+    actorRoles: string[];
+  }): Promise<SettlementGoRequest>;
+  revokeSettlementGoRequest(input: {
+    tenantId: string;
+    requestId: string;
+    revokedByActorId: string;
+    reason: string;
+  }): Promise<SettlementGoRequest>;
   createSubscriptionPlan(input: {
     code: string;
     name: string;

@@ -844,6 +844,64 @@ export interface ApprovalDecision {
   authContext: Record<string, unknown>;
 }
 
+export type SettlementGoRequestStatus = "PENDING" | "ACTIVE" | "REJECTED" | "REVOKED" | "EXPIRED";
+export type SettlementGoApprovalRole = "FINANCE" | "MANAGEMENT" | "LEGAL";
+export type SettlementGoApprovalDecision = "APPROVE" | "REJECT";
+export interface SettlementGoRequestPayload {
+  scopeMode: "TENANT_WIDE";
+  pilotCycleId: string;
+  periodStart: string;
+  periodEnd: string;
+  legalEntityIds: string[];
+  currency: string;
+  sourceSnapshotHash: string;
+  evidenceManifestHash: string;
+  acceptanceReportHash: string;
+  validUntil: string;
+  rationale: string;
+}
+export interface SettlementGoApproval {
+  id: UUID;
+  tenantId: UUID;
+  requestId: UUID;
+  role: SettlementGoApprovalRole;
+  decision: SettlementGoApprovalDecision;
+  approverPersonId: UUID;
+  payloadHash: string;
+  reason: string;
+  actorRoles: string[];
+  decidedAt: string;
+}
+export type SettlementGoEventType = "REQUESTED" | "APPROVAL_RECORDED" | "REJECTED" | "ACTIVATED" | "REVOKED" | "EXPIRED";
+export interface SettlementGoEvent {
+  id: UUID;
+  tenantId: UUID;
+  requestId: UUID;
+  eventType: SettlementGoEventType;
+  actorId: string;
+  reason?: string;
+  eventData: Record<string, unknown>;
+  occurredAt: string;
+}
+export interface SettlementGoRequest {
+  id: UUID;
+  tenantId: UUID;
+  payload: SettlementGoRequestPayload;
+  payloadHash: string;
+  status: SettlementGoRequestStatus;
+  requestedBy: UUID;
+  idempotencyKey: string;
+  requestExpiresAt: string;
+  requestedAt: string;
+  activatedAt?: string;
+  revokedAt?: string;
+  revokedByActorId?: string;
+  revocationReason?: string;
+  version: number;
+  approvals: SettlementGoApproval[];
+  events: SettlementGoEvent[];
+}
+
 export type BudgetPoolStatus = "DRAFT" | "APPROVED" | "CLOSED";
 
 export interface BudgetPool {

@@ -119,6 +119,9 @@ import type {
   RuleChangeOrder,
   SettlementAcknowledgement,
   SettlementExport,
+  SettlementGoApproval,
+  SettlementGoEvent,
+  SettlementGoRequest,
   ExternalObjectIdentity,
   QuarantineRecord,
   RawSourceRecord,
@@ -219,6 +222,9 @@ export class MemoryPlatformStoreBase {
     string,
     SettlementAcknowledgement
   >();
+    protected readonly settlementGoRequests = new Map<string, SettlementGoRequest>();
+    protected readonly settlementGoApprovals = new Map<string, SettlementGoApproval>();
+    protected readonly settlementGoEvents = new Map<string, SettlementGoEvent>();
     protected readonly budgetPools = new Map<string, BudgetPool>();
     protected readonly budgetAllocations = new Map<string, BudgetAllocation>();
     protected readonly cashGateInputs = new Map<string, CashGateInput>();
