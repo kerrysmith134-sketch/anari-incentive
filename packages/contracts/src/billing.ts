@@ -236,6 +236,7 @@ export const createIncentiveAwardBatchSchema = z.object({
       z.object({
         personId: uuidSchema,
         amount: awardMoney,
+        legalEntityRef: z.string().trim().min(1).max(128),
         sourceRecordId: z.string().min(1).max(200).optional(),
         sourceLineRef: z.string().min(1).max(200).optional(),
         note: z.string().max(500).optional(),
