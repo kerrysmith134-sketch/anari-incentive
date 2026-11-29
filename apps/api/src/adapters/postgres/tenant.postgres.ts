@@ -389,8 +389,8 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
           `INSERT INTO pilot_acceptance_runs
             (id, tenant_id, cycle_id, verdict, report_hash,
              source_snapshot_hash, evidence_manifest_hash, report,
-             input_snapshot, recorded_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10)
+             input_snapshot, recorded_by, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,clock_timestamp())
            ON CONFLICT (tenant_id, cycle_id, report_hash) DO NOTHING
            RETURNING *`,
           [
