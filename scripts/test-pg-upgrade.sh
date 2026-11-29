@@ -165,7 +165,46 @@ BEGIN
     RAISE EXCEPTION 'enforce_settlement_go_decision_integrity function missing';
   END IF;
 
-  -- 123/124/125/126 audit and authorization tables remain tenant-isolated and forced through RLS.
+  -- 127：工资合同与股权授予的来源法人绑定在入库后不可漂移。
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger tg
+      JOIN pg_class c ON c.oid = tg.tgrelid
+     WHERE c.relname = 'employment_contracts'
+       AND NOT tg.tgisinternal
+       AND tg.tgname = 'employment_contract_legal_entity_guard'
+  ) THEN
+    RAISE EXCEPTION 'employment_contract_legal_entity_guard trigger missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger tg
+      JOIN pg_class c ON c.oid = tg.tgrelid
+     WHERE c.relname = 'equity_grants'
+       AND NOT tg.tgisinternal
+       AND tg.tgname = 'equity_grant_legal_entity_guard'
+  ) THEN
+    RAISE EXCEPTION 'equity_grant_legal_entity_guard trigger missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.proname = 'guard_employment_contract_legal_entity'
+  ) THEN
+    RAISE EXCEPTION 'guard_employment_contract_legal_entity function missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.proname = 'guard_equity_grant_legal_entity_ref'
+  ) THEN
+    RAISE EXCEPTION 'guard_equity_grant_legal_entity_ref function missing';
+  END IF;
+
+  -- 123/124/125/126/127 audit and authorization tables remain tenant-isolated and forced through RLS.
   SELECT string_agg(t, ',') INTO missing FROM (
     SELECT t FROM unnest(ARRAY[
       'pilot_acceptance_runs','settlement_go_decisions','settlement_go_events'
