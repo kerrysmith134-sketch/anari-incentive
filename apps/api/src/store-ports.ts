@@ -2187,7 +2187,7 @@ export interface TenantPort {
   /**
    * Canonical D-07 execution contract. Hold a shared lock on the approved
    * decision and pilot cycle through the complete financially operative action.
-   * resolveScope, when supplied, runs only after the lock is held so currency
+   * resolveScope is required and runs only after the lock is held so currency
    * and legal-entity ownership are read from the current source object.
    */
   withSettlementGoAuthorization<T>(
@@ -2196,7 +2196,7 @@ export interface TenantPort {
       payoutScope: SettlementPayoutScope;
       resolveScope: () => Promise<{
         currency: string;
-        legalEntityRefs?: string[];
+        legalEntityRefs: string[];
       }>;
     },
     operation: () => Promise<T>,
