@@ -395,6 +395,57 @@ describe("incentive award payments: partial → reconciled", () => {
     expect(paid.body.data.reconciliation.status).toBe("RECONCILED");
   });
 
+  it("authorizes only affected award lines but requires the full entity set for export", async () => {
+    const batch = await createBatch("PAY-MULTI-ENTITY-SCOPE", [
+      { personId: MEMBER, amount: "100", legalEntityRef: "ANARI_CN" },
+      { personId: ADMIN, amount: "200", legalEntityRef: "UNAPPROVED_AWARD_ENTITY" },
+    ]);
+    await promote(batch.id);
+
+    const first = await call(
+      "POST",
+      `/api/v1/incentive-award-batches/${batch.id}/payments`,
+      {
+        payments: [{
+          lineId: batch.lines[0]!.id,
+          paymentRef: "PAY-APPROVED-LINE",
+          status: "PAID",
+          amount: "100",
+          currency: "CNY",
+        }],
+      },
+    );
+    expect(first.status).toBe(201);
+    expect(first.body.data.payments[0].legalEntityId).toBe("ANARI_CN");
+
+    const second = await call(
+      "POST",
+      `/api/v1/incentive-award-batches/${batch.id}/payments`,
+      {
+        payments: [{
+          lineId: batch.lines[1]!.id,
+          paymentRef: "PAY-UNAPPROVED-LINE",
+          status: "PAID",
+          amount: "200",
+          currency: "CNY",
+        }],
+      },
+    );
+    expect(second.status).toBe(403);
+    expect(second.body.error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    // Export acts on the whole batch and therefore needs both legal entities in GO.
+    const exported = await call(
+      "GET",
+      `/api/v1/incentive-award-batches/${batch.id}/export`,
+    );
+    expect(exported.status).toBe(403);
+
+    const reconciliation = await reconcile(batch.id);
+    expect(reconciliation.paidAmount).toBe("100");
+    expect(reconciliation.payments).toHaveLength(1);
+  });
+
   it("rejects a caller entity that conflicts with the persisted line in the Memory adapter", async () => {
     const batch = await createBatch("PAY-ENTITY-MISMATCH-ADAPTER", [
       { personId: MEMBER, amount: "100" },
