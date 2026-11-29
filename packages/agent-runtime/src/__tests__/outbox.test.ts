@@ -40,7 +40,11 @@ describe("OutboxPoller tenant-scoped claims", () => {
     });
     expect(schedulerFor).toHaveBeenCalledWith("tenant-b");
     expect(source.markPublished).toHaveBeenCalledWith(
-      { id: event.id, tenantId: event.tenantId },
+      {
+        id: event.id,
+        tenantId: event.tenantId,
+        claimAttempt: event.claimAttempt,
+      },
       scope,
     );
   });
