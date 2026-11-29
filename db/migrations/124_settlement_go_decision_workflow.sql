@@ -138,13 +138,40 @@ BEGIN
     RAISE EXCEPTION 'settlement GO request evidence is immutable'
       USING ERRCODE = '55000';
   END IF;
-  IF NEW.version <> OLD.version + 1 OR NEW.status = OLD.status THEN
-    RAISE EXCEPTION 'settlement GO state transition must increment version exactly once'
+  IF NEW.version <> OLD.version + 1 THEN
+    RAISE EXCEPTION 'settlement GO version must increment exactly once'
       USING ERRCODE = '55000';
   END IF;
   IF OLD.status IN ('REJECTED','REVOKED','EXPIRED') THEN
     RAISE EXCEPTION 'terminal settlement GO request cannot be changed'
       USING ERRCODE = '55000';
+  END IF;
+  IF NEW.status = OLD.status THEN
+    IF OLD.status <> 'PENDING' THEN
+      RAISE EXCEPTION 'only pending GO requests may record same-state approval versions'
+        USING ERRCODE = '55000';
+    END IF;
+    SELECT COUNT(*),
+           COUNT(DISTINCT approver_role),
+           COUNT(DISTINCT approver_person_id),
+           COUNT(*) FILTER (
+             WHERE decision <> 'APPROVE' OR payload_hash <> NEW.payload_hash
+           )
+      INTO approval_count, role_count, approver_count, invalid_approval_count
+      FROM settlement_go_approvals
+     WHERE tenant_id=NEW.tenant_id AND request_id=NEW.id;
+    IF approval_count <> NEW.version - 1
+       OR approval_count NOT BETWEEN 1 AND 3
+       OR role_count <> approval_count
+       OR approver_count <> approval_count
+       OR invalid_approval_count <> 0
+       OR (SELECT COUNT(*) FROM settlement_go_events
+            WHERE tenant_id=NEW.tenant_id AND request_id=NEW.id
+              AND event_type='APPROVAL_RECORDED') <> approval_count THEN
+      RAISE EXCEPTION 'SETTLEMENT_GO_PENDING_VERSION_REQUIRES_NEW_VALID_APPROVAL'
+        USING ERRCODE = '55000';
+    END IF;
+    RETURN NEW;
   END IF;
 
   IF OLD.status = 'PENDING' AND NEW.status = 'ACTIVE' THEN
