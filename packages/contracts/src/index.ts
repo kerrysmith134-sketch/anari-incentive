@@ -2216,6 +2216,7 @@ export const createBountySchema = z.object({
   description: z.string().min(1),
   rewardAmount: decimal,
   currency: z.string().length(3),
+  legalEntityRef: z.string().trim().min(1).max(128),
   createdBy: uuidSchema,
   dueAt: z.string().datetime().optional(),
 });
