@@ -712,10 +712,7 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   );
   let appealCases = 0;
   for (const appeal of input.appeals) {
-    if (
-      appeal.targetType !== "ATTRIBUTION" ||
-      !inWindow(appeal.createdAt, input.cycle.startsAt, input.cycle.endsAt)
-    ) continue;
+    if (appeal.targetType !== "ATTRIBUTION") continue;
     const claimId = claimIdByAttributionDecision.get(appeal.targetId);
     if (!claimId || !claimIdsInCycle.has(claimId)) continue;
     appealCases += 1;
