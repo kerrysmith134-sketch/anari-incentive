@@ -2194,9 +2194,7 @@ export interface TenantPort {
     input: {
       tenantId: string;
       payoutScope: SettlementPayoutScope;
-      currency: string;
-      legalEntityRefs?: string[];
-      resolveScope?: () => Promise<{
+      resolveScope: () => Promise<{
         currency: string;
         legalEntityRefs?: string[];
       }>;
