@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-29T18:30:00.000Z",
+  "generatedAt": "2026-11-29T19:04:00.000Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -620,6 +620,11 @@
       "file": "124_equity_exercise_settlement_go.sql",
       "bytes": 1452,
       "sha256": "cdadb024a4e14abdcb909059bc5767032b02a1479177b9e752713646f0e07d8c"
+    },
+    {
+      "file": "125_settlement_go_authorization_immutable.sql",
+      "bytes": 1916,
+      "sha256": "0b005af96881d15c8079fe61ecb5585849efd844d52710b597fe3c00b0a53c71"
     }
   ]
 }
