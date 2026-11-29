@@ -900,9 +900,14 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       description: string;
       rewardAmount: string;
       currency: string;
+      legalEntityRef: string;
       createdBy: string;
       dueAt?: string;
     }): Promise<Bounty> {
+      const legalEntityRef = input.legalEntityRef?.trim();
+      if (!legalEntityRef || legalEntityRef.length > 128) {
+        throw new ConflictError("BOUNTY_LEGAL_ENTITY_REQUIRED");
+      }
       if (parseDecimal(input.rewardAmount) <= 0n) {
         throw new ConflictError("BOUNTY_REWARD_MUST_BE_POSITIVE");
       }
@@ -910,8 +915,8 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         const { rows } = await this.tenantQuery(input.tenantId,
           `INSERT INTO bounties
             (id, tenant_id, title, description, reward_amount, currency,
-             status, created_by, due_at, version)
-           VALUES ($1,$2,$3,$4,$5,$6,'OPEN',$7,$8,1)
+             legal_entity_ref, status, created_by, due_at, version)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,'OPEN',$8,$9,1)
            RETURNING *`,
           [
             randomUUID(),
@@ -920,6 +925,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             input.description,
             input.rewardAmount,
             input.currency,
+            legalEntityRef,
             input.createdBy,
             input.dueAt ?? null,
           ],
