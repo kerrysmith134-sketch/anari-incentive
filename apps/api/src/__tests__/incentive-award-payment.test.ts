@@ -868,6 +868,7 @@ async function journalsByType(
 describe("migration 119: payment + GL + audit are atomic", () => {
   it("rolls the payment back when the GL voucher cannot be written", async () => {
     const store = storeWith(FailingGlMemoryStore);
+    await seedApprovedSettlementGoFixture(store, { tenantId: TENANT });
     const custom = memoryApp(store);
     const batch = await createBatchOn(custom, "ATOMIC-GL", [
       { personId: MEMBER, amount: "100" },
@@ -891,6 +892,7 @@ describe("migration 119: payment + GL + audit are atomic", () => {
 
   it("rolls the payment back when the audit event cannot be written", async () => {
     const store = storeWith(FailingAuditMemoryStore);
+    await seedApprovedSettlementGoFixture(store, { tenantId: TENANT });
     const custom = memoryApp(store);
     const batch = await createBatchOn(custom, "ATOMIC-AUDIT", [
       { personId: MEMBER, amount: "80" },
@@ -986,6 +988,7 @@ describe("migration 119: acknowledgement gate", () => {
 
   it("refuses ACK when a PAID receipt has no balanced GL voucher", async () => {
     const store = storeWith(MissingGlMemoryStore);
+    await seedApprovedSettlementGoFixture(store, { tenantId: TENANT });
     const custom = memoryApp(store);
     const batch = await createBatchOn(custom, "ACK-NO-GL", [
       { personId: MEMBER, amount: "40" },
