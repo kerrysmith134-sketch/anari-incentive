@@ -571,13 +571,18 @@ describe("D-07 auditable settlement GO", () => {
     let release!: () => void;
     const enteredExecution = new Promise<void>((resolve) => { entered = resolve; });
     const executionGate = new Promise<void>((resolve) => { release = resolve; });
+    let scopeResolved = false;
     const execution = platformStore.withSettlementGoAuthorization(
       {
         tenantId: tenant.id,
         payoutScope: "PAYROLL",
-        resolveScope: async () => ({ currency: "CNY" }),
+        resolveScope: async () => {
+          scopeResolved = true;
+          return { currency: "CNY" };
+        },
       },
       async () => {
+        expect(scopeResolved).toBe(true);
         entered();
         await executionGate;
         return "payout-completed";
