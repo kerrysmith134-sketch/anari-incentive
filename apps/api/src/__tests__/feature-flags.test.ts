@@ -64,16 +64,30 @@ describe("AUD-017: 租户模块 feature flags", () => {
   });
 
   it("管理员开启 PAYROLL/EQUITY 后可用；变更写审计；未知模块键 400", async () => {
-    const { app } = setupP0Only();
+    const { app, appStore, platformStore } = setupP0Only();
+    const platformAdminApp = buildApp(
+      () => appStore,
+      undefined,
+      authFor(["platform_admin"]),
+      platformStore,
+    );
 
-    const invalid = await app.inject({
+    // Tenant-level admin is deliberately not an entitlement administrator.
+    const tenantAdminAttempt = await app.inject({
+      method: "PUT",
+      url: `/api/v1/platform/tenants/${TENANT}/modules`,
+      payload: { modules: ["PAYROLL"] },
+    });
+    expect(tenantAdminAttempt.statusCode).toBe(403);
+
+    const invalid = await platformAdminApp.inject({
       method: "PUT",
       url: `/api/v1/platform/tenants/${TENANT}/modules`,
       payload: { modules: ["TELEPORT"] },
     });
     expect(invalid.statusCode).toBe(400);
 
-    const enable = await app.inject({
+    const enable = await platformAdminApp.inject({
       method: "PUT",
       url: `/api/v1/platform/tenants/${TENANT}/modules`,
       payload: { modules: ["PAYROLL", "EQUITY"] },
@@ -106,7 +120,7 @@ describe("AUD-017: 租户模块 feature flags", () => {
     expect(flagEvent?.reason).toContain("PAYROLL");
 
     // 关闭后再次 403
-    const disable = await app.inject({
+    const disable = await platformAdminApp.inject({
       method: "PUT",
       url: `/api/v1/platform/tenants/${TENANT}/modules`,
       payload: { modules: [] },
