@@ -1574,6 +1574,7 @@ evidenceOpened: 1,rationale: "Self",
 
     const dispatcher = new MultiTenantAgentDispatcher({
       pool,
+      tenantIdsProvider: async () => [DEMO_TENANT_ID, tenantB],
       workerId: "dispatch-worker",
       leaseMs: 60_000,
       perTenantBatch: 1,
@@ -1640,6 +1641,7 @@ evidenceOpened: 1,rationale: "Self",
 
     const dispatcher = new MultiTenantAgentDispatcher({
       pool,
+      tenantIdsProvider: async () => [DEMO_TENANT_ID, tenantB],
       workerId: "fair-worker",
       leaseMs: 60_000,
       perTenantBatch: 1,
@@ -1732,7 +1734,11 @@ evidenceOpened: 1,rationale: "Self",
         [new Date(Date.now() - 60_000).toISOString(), crashId],
       ),
     );
-    const recovered = await outbox.recoverExpiredClaims();
+    const recovered = await outbox.recoverExpiredClaims({
+      workerId: "poller-recovery",
+      leaseMs: 60_000,
+      tenantId: DEMO_TENANT_ID,
+    });
     expect(recovered).toBeGreaterThanOrEqual(1);
     const reclaimed = await outbox.claimBatchAtomic({
       workerId: "poller-c",
@@ -1756,13 +1762,14 @@ evidenceOpened: 1,rationale: "Self",
       ...batchB.map((event) => event.id),
     ];
     for (const id of allRemaining) {
-      await outbox.markPublished(id);
+      await outbox.markPublished({ id, tenantId: DEMO_TENANT_ID });
     }
-    await outbox.markPublished(foreignEventId);
+    // Foreign events remain outside this poller's authorization; do not ack them.
     const after = await outbox.claimBatchAtomic({
       workerId: "poller-d",
       leaseMs: 60_000,
       limit: 10,
+      tenantId: DEMO_TENANT_ID,
     });
     expect(after.map((event) => event.id)).not.toContain(crashId);
   });
