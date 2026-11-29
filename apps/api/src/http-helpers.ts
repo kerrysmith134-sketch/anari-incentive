@@ -90,23 +90,16 @@ export async function withSettlementGoExecution<T>(
   platformStore: Pick<PlatformStore, "withSettlementGoAuthorization">,
   payoutScope: SettlementPayoutScope,
   operation: () => Promise<T>,
-  scope:
-    | {
-        currency: string;
-        legalEntityRefs?: string[];
-      }
-    | (() => Promise<{
-        currency: string;
-        legalEntityRefs?: string[];
-      }>),
+  resolveScope: () => Promise<{
+    currency: string;
+    legalEntityRefs?: string[];
+  }>,
 ): Promise<T> {
   const authorization = await platformStore.withSettlementGoAuthorization(
     {
       tenantId: tenantOf(request),
       payoutScope,
-      ...(typeof scope === "function"
-        ? { resolveScope: scope }
-        : scope ?? {}),
+      resolveScope,
     },
     operation,
   );
