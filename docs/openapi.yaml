@@ -11391,6 +11391,7 @@ paths:
                 payoutScopes:
                   type: array
                   minItems: 1
+                  maxItems: 6
                   items:
                     type: string
                     enum: [INCENTIVE_AWARD, SETTLEMENT_BATCH, PAYROLL, STRATEGIC_POOL, BOUNTY, EQUITY_EXERCISE]
@@ -18430,7 +18431,7 @@ components:
         payoutScopes:
           type: array
           minItems: 1
-          maxItems: 5
+          maxItems: 6
           uniqueItems: true
           items:
             type: string
