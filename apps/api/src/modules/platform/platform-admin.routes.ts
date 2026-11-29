@@ -83,7 +83,17 @@ export function registerPlatformAdminRoutes(deps: {
     // These capability switches have dedicated, auditable control paths.
     // Generic tenant settings are intentionally not allowed to self-grant
     // payroll/strategic-pool modules or formal settlement GO.
-    const protectedSettings = ["settlementGo", "modules"] as const;
+    const protectedSettings = [
+      "settlementGo",
+      "settlementGoDemo",
+      "settlementGoRequestId",
+      "settlementGoScope",
+      "settlementGoExpiresAt",
+      "settlementGoActivatedAt",
+      "settlementGoRevokedAt",
+      "settlementGoRevocationReason",
+      "modules",
+    ] as const;
     const attemptedProtectedSettings = protectedSettings.filter((key) =>
       Object.prototype.hasOwnProperty.call(body, key),
     );

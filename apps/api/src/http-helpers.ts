@@ -116,9 +116,21 @@ export async function requireSettlementGo(
   // lookup failures abort. Neither a missing row nor infrastructure failure
   // may be interpreted as implicit GO authorization.
   const tenant = await platformStore.getTenant(tenantOf(request));
-  const flag = (tenant.settings as { settlementGo?: unknown } | undefined)
-    ?.settlementGo;
+  const settings = tenant.settings ?? {};
+  const flag = settings.settlementGo;
   if (flag !== true) throw new SettlementGoRequiredError();
+  const decisionId = settings.settlementGoRequestId;
+  const validUntil = settings.settlementGoExpiresAt;
+  if (typeof decisionId === "string" && decisionId.length > 0) {
+    const expiryMs = typeof validUntil === "string" ? Date.parse(validUntil) : Number.NaN;
+    if (!Number.isFinite(expiryMs) || expiryMs <= Date.now()) {
+      throw new SettlementGoRequiredError();
+    }
+  } else if (settings.settlementGoDemo !== true) {
+    // Only an explicit demo seed may carry an unbounded legacy GO flag.
+    // All real tenant grants must reference a decision and a future expiry.
+    throw new SettlementGoRequiredError();
+  }
 }
 
 /** 租户 settings.modules（缺省 = P0-only，扩展模块全部关闭）。 */

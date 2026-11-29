@@ -8,7 +8,7 @@ import {
   revokeSettlementGoRequestSchema,
 } from "@anari/contracts";
 import { sha256 } from "@anari/policy-dsl";
-import { NotFoundError } from "../../store.js";
+import { ConflictError, NotFoundError } from "../../store.js";
 import {
   data,
   idOf,
@@ -26,6 +26,11 @@ const APPROVER_ROLE: Record<"FINANCE" | "MANAGEMENT" | "LEGAL", string> = {
 
 function trustedRoles(request: Parameters<typeof ownPersonId>[0]): string[] {
   return request.authContext?.roles ?? [];
+}
+
+class SettlementGoValidationError extends Error {
+  readonly statusCode = 400;
+  readonly code = "SETTLEMENT_GO_INVALID";
 }
 
 export function registerSettlementGoRoutes(deps: {
@@ -48,10 +53,18 @@ export function registerSettlementGoRoutes(deps: {
       const validUntilMs = Date.parse(body.validUntil);
       const maxValidityMs = 90 * 24 * 60 * 60 * 1000;
       if (!Number.isFinite(validUntilMs) || validUntilMs <= nowMs || validUntilMs > nowMs + maxValidityMs) {
-        throw new Error("SETTLEMENT_GO_VALIDITY_INVALID: validUntil must be within the next 90 days");
+        throw new SettlementGoValidationError("validUntil must be within the next 90 days");
       }
-      if (body.periodEnd < body.periodStart) {
-        throw new Error("SETTLEMENT_GO_PERIOD_INVALID: periodEnd precedes periodStart");
+      const validDate = (value: string): boolean => {
+        const parsed = new Date(`${value}T00:00:00.000Z`);
+        return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+      };
+      if (
+        !validDate(body.periodStart) ||
+        !validDate(body.periodEnd) ||
+        body.periodEnd < body.periodStart
+      ) {
+        throw new SettlementGoValidationError("period dates are invalid or reversed");
       }
       const tenantId = tenantOf(request);
       const persons = await platformStore.listPersons(tenantId);
@@ -131,7 +144,7 @@ export function registerSettlementGoRoutes(deps: {
         actorRoles: roles,
       });
       if (decided.status === "EXPIRED") {
-        throw new Error("SETTLEMENT_GO_REQUEST_EXPIRED");
+        throw new ConflictError("SETTLEMENT_GO_REQUEST_EXPIRED");
       }
       countEvent(body.decision === "APPROVE" ? "settlement_go_approval_recorded" : "settlement_go_rejected");
       if (decided.status === "ACTIVE") countEvent("settlement_go_activated");
