@@ -283,13 +283,16 @@ async function runReport(): Promise<void> {
       id: draft.id,
       personId: draft.personId,
       cycleId: draft.cycleId,
+      status: draft.status,
       createdAt: draft.createdAt,
+      updatedAt: draft.updatedAt,
     })),
     decisions: (await store.listEvaluationDecisions({ cycleId })).map(
       (decision) => ({
         id: decision.id,
         personId: decision.personId,
         cycleId: decision.cycleId,
+        status: decision.status,
         createdAt: decision.createdAt,
         reviewStartedAt: decision.reviewStartedAt,
       }),
