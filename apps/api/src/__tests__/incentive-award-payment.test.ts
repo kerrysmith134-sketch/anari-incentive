@@ -101,7 +101,10 @@ async function createBatchOn(
       period: "2026-11",
       currency: options.currency ?? "CNY",
       createdBy: options.createdBy ?? ADMIN,
-      lines,
+      lines: lines.map((line) => ({
+        ...line,
+        legalEntityRef: "ANARI_CN",
+      })),
     },
     target,
   );
@@ -314,48 +317,49 @@ interface HistoricalPayment {
 }
 
 describe("incentive award payments: partial → reconciled", () => {
-  it("HTTP D-07 denies caller-asserted entity when the award source line has no entity binding", async () => {
-    const batch = await createBatch("PAY-ENTITY-NO-GO", [
+  it("rejects payment-time entity spoofing and derives the booked entity from the source line", async () => {
+    const batch = await createBatch("PAY-ENTITY-SOURCE", [
       { personId: MEMBER, amount: "100" },
     ]);
-    // Exercise the internal batch state machine independently; the HTTP
-    // export/ack/payment paths remain subject to the source-entity GO guard.
     await promote(batch.id);
 
-    const payload = {
-      payments: [payment(batch.lines[0]!.id, "UNTRUSTED-ENTITY", "100", {
-        legalEntityId: "ANARI_CN",
-      })],
-    };
+    const mismatched = await call(
+      "POST",
+      `/api/v1/incentive-award-batches/${batch.id}/payments`,
+      {
+        payments: [payment(batch.lines[0]!.id, "MISMATCH-ENTITY", "100", {
+          legalEntityId: "ANARI_HK",
+        })],
+      },
+    );
+    expect(mismatched.status).toBe(409);
+
+    const afterMismatch = await reconcile(batch.id);
+    expect(afterMismatch.paidAmount).toBe("0");
+    expect(afterMismatch.payments).toHaveLength(0);
+    expect(await platformStore.listIncentiveAwardPaymentAudits(TENANT, batch.id)).toEqual([]);
+
+    // No legalEntityId is sent. The persisted award line is the accounting source of truth.
     const paid = await call(
       "POST",
       `/api/v1/incentive-award-batches/${batch.id}/payments`,
-      payload,
+      {
+        payments: [{
+          lineId: batch.lines[0]!.id,
+          paymentRef: "SOURCE-DERIVED-ENTITY",
+          status: "PAID",
+          amount: "100",
+          currency: "CNY",
+        }],
+      },
     );
-    expect(paid.status).toBe(403);
-    expect(paid.body.error.code).toBe("SETTLEMENT_GO_REQUIRED");
-
-    const exported = await call(
-      "GET",
-      `/api/v1/incentive-award-batches/${batch.id}/export`,
-    );
-    expect(exported.status).toBe(403);
-
-    const acknowledged = await call(
-      "POST",
-      `/api/v1/incentive-award-batches/${batch.id}/commands`,
-      { command: "ACKNOWLEDGE", paymentRef: "BANK-NO-GO" },
-    );
-    expect(acknowledged.status).toBe(403);
-
-    const reconciliation = await reconcile(batch.id);
-    expect(reconciliation.paidAmount).toBe("0");
-    expect(reconciliation.payments).toHaveLength(0);
-    expect(await platformStore.listIncentiveAwardPaymentAudits(TENANT, batch.id)).toEqual([]);
+    expect(paid.status).toBe(201);
+    expect(paid.body.data.payments[0].legalEntityId).toBe("ANARI_CN");
+    expect(paid.body.data.reconciliation.status).toBe("RECONCILED");
   });
 
-  it("fails closed in the Memory adapter when a direct store caller omits legalEntityId", async () => {
-    const batch = await createBatch("PAY-ENTITY-REQUIRED", [
+  it("rejects a caller entity that conflicts with the persisted line in the Memory adapter", async () => {
+    const batch = await createBatch("PAY-ENTITY-MISMATCH-ADAPTER", [
       { personId: MEMBER, amount: "100" },
     ]);
     await promote(batch.id);
@@ -367,13 +371,14 @@ describe("incentive award payments: partial → reconciled", () => {
         actorPersonId: OWNER,
         payments: [{
           lineId: batch.lines[0]!.id,
-          paymentRef: "MISSING-LEGAL-ENTITY",
+          paymentRef: "MISMATCH-LEGAL-ENTITY",
           status: "PAID",
           amount: "100",
           currency: "CNY",
+          legalEntityId: "ANARI_HK",
         }],
       }),
-    ).rejects.toThrow(/AWARD_PAYMENT_LEGAL_ENTITY_REQUIRED/);
+    ).rejects.toThrow(/AWARD_PAYMENT_LEGAL_ENTITY_MISMATCH/);
 
     const reconciliation = await reconcile(batch.id);
     expect(reconciliation.payments).toHaveLength(0);
