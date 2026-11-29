@@ -2903,7 +2903,8 @@ export const createSettlementGoRequestSchema = z.object({
     "PAYROLL",
     "STRATEGIC_POOL",
     "BOUNTY",
-  ])).min(1).max(5),
+    "EQUITY_EXERCISE",
+  ])).min(1).max(6),
   effectiveFrom: z.string().datetime({ offset: true }),
   expiresAt: z.string().datetime({ offset: true }),
 }).strict().superRefine((value, context) => {
