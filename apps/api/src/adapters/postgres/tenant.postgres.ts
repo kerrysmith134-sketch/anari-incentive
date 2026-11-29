@@ -239,6 +239,116 @@ function verifySettlementGoEventChain(events: SettlementGoEvent[]): boolean {
   return events.length > 0 && events[0]!.eventType === "REQUESTED";
 }
 
+
+async function activeSettlementGoForClient(
+  client: PoolClient,
+  tenantId: string,
+  lockForExecution = false,
+): Promise<SettlementGoDecision | null> {
+  const { rows } = await client.query(
+    `SELECT * FROM settlement_go_decisions
+      WHERE tenant_id=$1 AND status='APPROVED'
+        AND effective_from <= now() AND expires_at > now()
+      ORDER BY legal_approved_at DESC, id DESC${lockForExecution ? " FOR SHARE" : ""}`,
+    [tenantId],
+  );
+  for (const row of rows) {
+    const decision = mapSettlementGoDecision(row);
+    if (lockForExecution) {
+      // Keep the "latest pilot run" invariant stable for the full execution.
+      // recordPilotAcceptanceRun takes FOR UPDATE on the same cycle row.
+      const { rows: cycleRows } = await client.query(
+        "SELECT id FROM evaluation_cycles WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+        [tenantId, decision.cycleId],
+      );
+      if (!cycleRows[0]) continue;
+    }
+    const { rows: runRows } = await client.query(
+      `SELECT * FROM pilot_acceptance_runs
+        WHERE tenant_id=$1 AND id=$2 AND cycle_id=$3`,
+      [tenantId, decision.pilotAcceptanceRunId, decision.cycleId],
+    );
+    if (!runRows[0]) continue;
+    const run = mapPilotAcceptanceRun(runRows[0]);
+    if (
+      run.verdict !== "PASS" ||
+      run.report.pass !== true ||
+      run.reportHash !== decision.reportHash ||
+      run.sourceSnapshotHash !== decision.sourceSnapshotHash ||
+      run.evidenceManifestHash !== decision.evidenceManifestHash
+    ) continue;
+    const { rows: latestRows } = await client.query(
+      `SELECT * FROM pilot_acceptance_runs
+        WHERE tenant_id=$1 AND cycle_id=$2
+        ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [tenantId, decision.cycleId],
+    );
+    if (!latestRows[0]) continue;
+    const latest = mapPilotAcceptanceRun(latestRows[0]);
+    if (
+      latest.id !== run.id ||
+      latest.reportHash !== decision.reportHash ||
+      latest.sourceSnapshotHash !== decision.sourceSnapshotHash ||
+      latest.evidenceManifestHash !== decision.evidenceManifestHash
+    ) continue;
+
+    const { rows: eventRows } = await client.query(
+      `SELECT * FROM settlement_go_events
+        WHERE tenant_id=$1 AND decision_id=$2 ORDER BY sequence`,
+      [tenantId, decision.id],
+    );
+    const events = eventRows.map(mapSettlementGoEvent);
+    if (!verifySettlementGoEventChain(events)) continue;
+    const expectedTypes = [
+      "REQUESTED",
+      "FINANCE_APPROVED",
+      "MANAGEMENT_APPROVED",
+      "LEGAL_APPROVED",
+    ];
+    if (
+      events.length !== expectedTypes.length ||
+      events.some((event, index) => event.eventType !== expectedTypes[index])
+    ) continue;
+    if (
+      events[0]!.actorPersonId !== decision.requestedBy ||
+      events[0]!.actorRole !== "TENANT_ADMIN" ||
+      events[1]!.actorPersonId !== decision.financeApprovedBy ||
+      events[1]!.actorRole !== "FINANCE" ||
+      events[1]!.payload.stage !== "FINANCE" ||
+      events[1]!.payload.status !== "FINANCE_APPROVED" ||
+      events[1]!.payload.version !== 2 ||
+      events[2]!.actorPersonId !== decision.managementApprovedBy ||
+      events[2]!.actorRole !== "MANAGEMENT" ||
+      events[2]!.payload.stage !== "MANAGEMENT" ||
+      events[2]!.payload.status !== "MANAGEMENT_APPROVED" ||
+      events[2]!.payload.version !== 3 ||
+      events[3]!.actorPersonId !== decision.legalApprovedBy ||
+      events[3]!.actorRole !== "LEGAL" ||
+      events[3]!.payload.stage !== "LEGAL" ||
+      events[3]!.payload.status !== "APPROVED" ||
+      events[3]!.payload.version !== 4 ||
+      new Set(events.map((event) => event.actorPersonId)).size !== 4 ||
+      decision.version !== 4
+    ) continue;
+
+    const requestPayload = events[0]!.payload;
+    if (
+      requestPayload.pilotAcceptanceRunId !== decision.pilotAcceptanceRunId ||
+      requestPayload.cycleId !== decision.cycleId ||
+      requestPayload.reportHash !== decision.reportHash ||
+      requestPayload.sourceSnapshotHash !== decision.sourceSnapshotHash ||
+      requestPayload.evidenceManifestHash !== decision.evidenceManifestHash ||
+      JSON.stringify(requestPayload.legalEntityRefs) !== JSON.stringify(decision.legalEntityRefs) ||
+      JSON.stringify(requestPayload.currencies) !== JSON.stringify(decision.currencies) ||
+      JSON.stringify(requestPayload.payoutScopes) !== JSON.stringify(decision.payoutScopes) ||
+      requestPayload.effectiveFrom !== decision.effectiveFrom ||
+      requestPayload.expiresAt !== decision.expiresAt
+    ) continue;
+    return decision;
+  }
+  return null;
+}
+
 export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters<typeof PgPlatformStoreBase>) => PgPlatformStoreBaseShape) {
   return class extends Base implements TenantPort {
     
@@ -759,85 +869,42 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
     }
 
     async getActiveSettlementGo(tenantId: string): Promise<SettlementGoDecision | null> {
-      return this.transactionFor(tenantId, async (client) => {
-        const { rows } = await client.query(
-          `SELECT * FROM settlement_go_decisions
-            WHERE tenant_id=$1 AND status='APPROVED'
-              AND effective_from <= now() AND expires_at > now()
-            ORDER BY legal_approved_at DESC, id DESC`,
-          [tenantId],
-        );
-        for (const row of rows) {
-          const decision = mapSettlementGoDecision(row);
-          const { rows: runRows } = await client.query(
-            `SELECT * FROM pilot_acceptance_runs
-              WHERE tenant_id=$1 AND id=$2 AND cycle_id=$3`,
-            [tenantId, decision.pilotAcceptanceRunId, decision.cycleId],
-          );
-          if (!runRows[0]) continue;
-          const run = mapPilotAcceptanceRun(runRows[0]);
-          if (
-            run.verdict !== "PASS" ||
-            run.report.pass !== true ||
-            run.reportHash !== decision.reportHash ||
-            run.sourceSnapshotHash !== decision.sourceSnapshotHash ||
-            run.evidenceManifestHash !== decision.evidenceManifestHash
-          ) continue;
-          const { rows: latestRows } = await client.query(
-            `SELECT * FROM pilot_acceptance_runs
-              WHERE tenant_id=$1 AND cycle_id=$2
-              ORDER BY created_at DESC, id DESC LIMIT 1`,
-            [tenantId, decision.cycleId],
-          );
-          if (!latestRows[0]) continue;
-          const latest = mapPilotAcceptanceRun(latestRows[0]);
-          if (
-            latest.id !== run.id ||
-            latest.reportHash !== decision.reportHash ||
-            latest.sourceSnapshotHash !== decision.sourceSnapshotHash ||
-            latest.evidenceManifestHash !== decision.evidenceManifestHash
-          ) continue;
+      return this.transactionFor(tenantId, (client) =>
+        activeSettlementGoForClient(client, tenantId),
+      );
+    }
 
-          const { rows: eventRows } = await client.query(
-            `SELECT * FROM settlement_go_events
-              WHERE tenant_id=$1 AND decision_id=$2 ORDER BY sequence`,
-            [tenantId, decision.id],
-          );
-          const events = eventRows.map(mapSettlementGoEvent);
-          if (!verifySettlementGoEventChain(events)) continue;
-          const expectedTypes = ["REQUESTED", "FINANCE_APPROVED", "MANAGEMENT_APPROVED", "LEGAL_APPROVED"];
-          if (
-            events.length !== expectedTypes.length ||
-            events.some((event, index) => event.eventType !== expectedTypes[index])
-          ) continue;
-          if (
-            events[0]!.actorPersonId !== decision.requestedBy ||
-            events[1]!.actorPersonId !== decision.financeApprovedBy ||
-            events[2]!.actorPersonId !== decision.managementApprovedBy ||
-            events[3]!.actorPersonId !== decision.legalApprovedBy ||
-            new Set(events.map((event) => event.actorPersonId)).size !== 4 ||
-            decision.version !== 4
-          ) continue;
-          const requestPayload = events[0]!.payload;
-          // The REQUESTED event hash commits to the authorization scope, not
-          // merely to the pilot hashes. Re-read every operative field before
-          // granting access so a modified scope can never inherit old approvals.
-          if (
-            requestPayload.pilotAcceptanceRunId !== decision.pilotAcceptanceRunId ||
-            requestPayload.cycleId !== decision.cycleId ||
-            requestPayload.reportHash !== decision.reportHash ||
-            requestPayload.sourceSnapshotHash !== decision.sourceSnapshotHash ||
-            requestPayload.evidenceManifestHash !== decision.evidenceManifestHash ||
-            JSON.stringify(requestPayload.legalEntityRefs) !== JSON.stringify(decision.legalEntityRefs) ||
-            JSON.stringify(requestPayload.currencies) !== JSON.stringify(decision.currencies) ||
-            JSON.stringify(requestPayload.payoutScopes) !== JSON.stringify(decision.payoutScopes) ||
-            requestPayload.effectiveFrom !== decision.effectiveFrom ||
-            requestPayload.expiresAt !== decision.expiresAt
-          ) continue;
-          return decision;
+    async withSettlementGoExecution<T>(
+      tenantId: string,
+      operation: (decision: SettlementGoDecision | null) => Promise<T>,
+    ): Promise<T> {
+      const client = await this.settlementExecutionPool.connect();
+      let releaseError: Error | undefined;
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+          tenantId,
+        ]);
+        const decision = await activeSettlementGoForClient(
+          client,
+          tenantId,
+          true,
+        );
+        const result = await operation(decision);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        try {
+          await client.query("ROLLBACK");
+        } catch (rollbackError) {
+          releaseError = rollbackError instanceof Error
+            ? rollbackError
+            : new Error("settlement execution rollback failed");
         }
-        return null;
-      });
+        throw error;
+      } finally {
+        client.release(releaseError);
+      }
     }
 
     async listSettlementGoDecisions(tenantId: string): Promise<SettlementGoDecision[]> {
