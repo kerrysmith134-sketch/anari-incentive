@@ -113,6 +113,34 @@ export async function requireSettlementGo(
   }
 }
 
+/**
+ * Run a financially operative action while the D-07 decision and pilot cycle
+ * remain locked against revocation or a newer pilot acceptance snapshot.
+ * Use this wrapper for every durable payout/settlement state transition.
+ */
+export async function withSettlementGoExecution<T>(
+  request: FastifyRequest,
+  platformStore: Pick<PlatformStore, "withSettlementGoAuthorization">,
+  payoutScope: SettlementPayoutScope,
+  operation: () => Promise<T>,
+  scope?: {
+    currency?: string;
+    legalEntityRefs?: string[];
+  },
+): Promise<T> {
+  const result = await platformStore.withSettlementGoAuthorization(
+    {
+      tenantId: tenantOf(request),
+      payoutScope,
+      currency: scope?.currency,
+      legalEntityRefs: scope?.legalEntityRefs,
+    },
+    operation,
+  );
+  if (!result.authorized) throw new SettlementGoRequiredError();
+  return result.value;
+}
+
 /** 租户 settings.modules（缺省 = P0-only，扩展模块全部关闭）。 */
 /** 守卫只依赖 getTenant——模块路由可传窄化的端口组合（不必是完整 PlatformStore）。 */
 export interface TenantModulesSource {
