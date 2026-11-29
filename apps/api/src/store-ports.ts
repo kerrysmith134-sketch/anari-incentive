@@ -2188,6 +2188,20 @@ export interface TenantPort {
     reason: string;
   }): Promise<SettlementGoDecision>;
   getActiveSettlementGo(tenantId: string): Promise<SettlementGoDecision | null>;
+  /**
+   * Hold a shared lock on the approved D-07 decision and its pilot cycle for
+   * the full duration of a financially operative action. Revocation and a
+   * newer pilot run serialize behind this lock.
+   */
+  withSettlementGoAuthorization<T>(
+    input: {
+      tenantId: string;
+      payoutScope: SettlementPayoutScope;
+      currency?: string;
+      legalEntityRefs?: string[];
+    },
+    operation: () => Promise<T>,
+  ): Promise<{ authorized: false } | { authorized: true; value: T }>;
   listSettlementGoDecisions(tenantId: string): Promise<SettlementGoDecision[]>;
   listSettlementGoEvents(tenantId: string, decisionId: string): Promise<SettlementGoEvent[]>;
   createSubscriptionPlan(input: {
