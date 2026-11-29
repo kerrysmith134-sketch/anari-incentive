@@ -779,6 +779,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
           if (
             run.verdict !== "PASS" ||
             run.report.pass !== true ||
+            run.cycleId !== decision.cycleId ||
             run.reportHash !== decision.reportHash ||
             run.sourceSnapshotHash !== decision.sourceSnapshotHash ||
             run.evidenceManifestHash !== decision.evidenceManifestHash
