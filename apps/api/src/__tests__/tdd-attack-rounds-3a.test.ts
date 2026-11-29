@@ -45,7 +45,7 @@ function tenantHeaders(tenantId = TENANT) {
   return { ...H, "x-tenant-id": tenantId, "x-user-id": "tdd3", "x-person-id": ADMIN };
 }
 
-async function makeConnection(app: Awaited<ReturnType<typeof buildApp>>) {
+async function makeConnection(\n  app: Awaited<ReturnType<typeof buildApp>>,\n  tenantId = TENANT,\n) {
   const res = await app.inject({
     method: "POST",
     url: "/api/v1/integration-connections",
@@ -55,7 +55,7 @@ async function makeConnection(app: Awaited<ReturnType<typeof buildApp>>) {
       credentialRef: "vault/tdd3",
       config: {},
     }),
-    headers: tenantHeaders(),
+    headers: tenantHeaders(tenantId),
   });
   return (JSON.parse(res.payload) as { data: { id: string } }).data.id;
 }
@@ -286,7 +286,7 @@ describe("R01-R10: store 层语义", () => {
       [appA, TENANT],
       [appB, OTHER],
     ] as const) {
-      const connectionId = await makeConnection(app);
+      const connectionId = await makeConnection(app, tenant);
       const key = await app.inject({
         method: "POST",
         url: `/api/v1/integration-connections/${connectionId}/webhook-routing-key`,
