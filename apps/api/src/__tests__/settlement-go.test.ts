@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { sha256 } from "@anari/policy-dsl";
+import type { SettlementGoEvent } from "@anari/domain";
 import { buildApp } from "../app.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
@@ -13,6 +14,26 @@ const CYCLE_ID = "00000000-0000-4000-8000-000000000020";
 
 function sha256Hex(value: unknown): string {
   return sha256(value).replace(/^sha256:/, "");
+}
+
+function rehashEvents(events: SettlementGoEvent[]): void {
+  let previousHash: string | undefined;
+  for (const event of events) {
+    event.previousHash = previousHash;
+    const core = {
+      tenantId: event.tenantId,
+      decisionId: event.decisionId,
+      sequence: event.sequence,
+      eventType: event.eventType,
+      actorPersonId: event.actorPersonId,
+      actorRole: event.actorRole,
+      payload: event.payload,
+      previousHash: event.previousHash,
+      createdAt: event.createdAt,
+    };
+    event.eventHash = sha256Hex(core);
+    previousHash = event.eventHash;
+  }
 }
 
 const acceptedReport = {
@@ -343,6 +364,61 @@ describe("D-07 auditable settlement GO", () => {
     expect(await platformStore.getActiveSettlementGo(tenant.id)).toBeNull();
     requestedEvent.payload.legalEntityRefs = originalEntityRefs;
     expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
+  });
+
+  it("rejects a rehashed but semantically invalid approval-event chain", async () => {
+    const { app, platformStore, tenant, people, setActor } = await setup();
+    const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
+    const request = await requestGo(app, tenant.id, pilot.id, ["PAYROLL"]);
+    const decisionId = request.json().data.id as string;
+
+    for (const [stage, person, role] of [
+      ["finance", people.finance, "finance"],
+      ["management", people.management, "manager"],
+      ["legal", people.legal, "legal"],
+    ] as const) {
+      setActor(person.id, [role]);
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/v1/platform/tenants/${tenant.id}/settlement-go/${decisionId}/approve/${stage}`,
+        payload: {},
+      });
+      expect(response.statusCode).toBe(200);
+    }
+    expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
+
+    const events = await platformStore.listSettlementGoEvents(tenant.id, decisionId);
+    const cases: Array<{
+      index: number;
+      mutate: (event: SettlementGoEvent) => void;
+    }> = [
+      { index: 0, mutate: (event) => { event.actorRole = "FINANCE"; } },
+      { index: 1, mutate: (event) => { event.actorRole = "MANAGEMENT"; } },
+      { index: 1, mutate: (event) => { event.payload.stage = "MANAGEMENT"; } },
+      { index: 1, mutate: (event) => { event.payload.status = "APPROVED"; } },
+      { index: 1, mutate: (event) => { event.payload.version = 4; } },
+      { index: 2, mutate: (event) => { event.actorRole = "FINANCE"; } },
+      { index: 2, mutate: (event) => { event.payload.stage = "LEGAL"; } },
+      { index: 2, mutate: (event) => { event.payload.status = "APPROVED"; } },
+      { index: 2, mutate: (event) => { event.payload.version = 4; } },
+      { index: 3, mutate: (event) => { event.actorRole = "MANAGEMENT"; } },
+      { index: 3, mutate: (event) => { event.payload.stage = "MANAGEMENT"; } },
+      { index: 3, mutate: (event) => { event.payload.status = "MANAGEMENT_APPROVED"; } },
+      { index: 3, mutate: (event) => { event.payload.version = 3; } },
+    ];
+
+    for (const testCase of cases) {
+      const snapshots = events.map((event) => structuredClone(event));
+      testCase.mutate(events[testCase.index]!);
+      // Recompute the entire chain to prove the runtime checks the event
+      // contract itself, not only whether the stored hash became stale.
+      rehashEvents(events);
+      expect(await platformStore.getActiveSettlementGo(tenant.id)).toBeNull();
+      for (let index = 0; index < events.length; index += 1) {
+        Object.assign(events[index]!, snapshots[index]);
+      }
+      expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
+    }
   });
 
   it("a stage rejection is terminal and produces an auditable event", async () => {
