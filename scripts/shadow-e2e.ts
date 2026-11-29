@@ -1782,7 +1782,7 @@ export async function runShadowE2E(
         rec.equal("policy.d07.eventCount", 4, d07Events.length);
         rec.equal("policy.d07.eventTypes", ["REQUESTED", "FINANCE_APPROVED", "MANAGEMENT_APPROVED", "LEGAL_APPROVED"], d07Events.map((event) => event.eventType));
         rec.equal("policy.d07.eventHashes", d07Events.map(() => true), d07EventHashChecks.map((item) => item.hashValid));
-        rec.equal("policy.d07.previousHashes", d07Events.map((_, index) => index === 0), d07EventHashChecks.map((item) => item.previousHashValid));
+        rec.equal("policy.d07.previousHashes", d07Events.map(() => true), d07EventHashChecks.map((item) => item.previousHashValid));
         rec.equal("policy.d07.version", 4, d07Stored?.version);
         rec.equal("policy.d07.status", "APPROVED", d07Stored?.status);
         rec.equal("policy.d07.requestedPayload.pilotRunId", d07Stored?.pilotAcceptanceRunId, d07RequestedPayload.pilotAcceptanceRunId);
