@@ -268,7 +268,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
         if (settings.settlementGo === true) {
           if (typeof grantRequestId === "string" && Number.isFinite(expiryMs) && expiryMs <= Date.now()) {
             const { rows: expiredGrant } = await client.query(
-              "UPDATE settlement_go_requests SET status='EXPIRED', version=version+1 WHERE tenant_id=$1 AND id=$2 AND status='ACTIVE' RETURNING id, payload",
+              "SELECT id, payload FROM settlement_go_requests WHERE tenant_id=$1 AND id=$2 AND status='ACTIVE' FOR UPDATE",
               [input.tenantId, grantRequestId],
             );
             if (expiredGrant[0]) {
@@ -277,6 +277,10 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
                   (id, tenant_id, request_id, event_type, actor_id, reason, event_data)
                  VALUES ($1,$2,$3,'EXPIRED','system','settlement GO validity window expired',$4::jsonb)`,
                 [randomUUID(), input.tenantId, grantRequestId, { validUntil: expiredGrant[0].payload?.validUntil }],
+              );
+              await client.query(
+                "UPDATE settlement_go_requests SET status='EXPIRED', version=version+1 WHERE tenant_id=$1 AND id=$2",
+                [input.tenantId, grantRequestId],
               );
             }
             await client.query(
@@ -298,11 +302,6 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
         );
         for (const expired of expiredPendingRows) {
           await client.query(
-            `UPDATE settlement_go_requests SET status='EXPIRED', version=version+1
-              WHERE tenant_id=$1 AND id=$2`,
-            [input.tenantId, expired.id],
-          );
-          await client.query(
             `INSERT INTO settlement_go_events
               (id, tenant_id, request_id, event_type, actor_id, reason, event_data)
              VALUES ($1,$2,$3,'EXPIRED','system','approval window expired',$4::jsonb)`,
@@ -312,6 +311,11 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
               expired.id,
               { requestExpiresAt: expired.request_expires_at },
             ],
+          );
+          await client.query(
+            `UPDATE settlement_go_requests SET status='EXPIRED', version=version+1
+              WHERE tenant_id=$1 AND id=$2`,
+            [input.tenantId, expired.id],
           );
         }
         const { rows: activeRows } = await client.query(
@@ -440,14 +444,14 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
         }
         if (new Date(request.request_expires_at).getTime() <= Date.now()) {
           await client.query(
-            "UPDATE settlement_go_requests SET status='EXPIRED', version=version+1 WHERE tenant_id=$1 AND id=$2",
-            [input.tenantId, input.requestId],
-          );
-          await client.query(
             `INSERT INTO settlement_go_events
               (id, tenant_id, request_id, event_type, actor_id, reason, event_data)
              VALUES ($1,$2,$3,'EXPIRED','system','approval window expired',$4::jsonb)`,
             [randomUUID(), input.tenantId, input.requestId, { requestExpiresAt: request.request_expires_at }],
+          );
+          await client.query(
+            "UPDATE settlement_go_requests SET status='EXPIRED', version=version+1 WHERE tenant_id=$1 AND id=$2",
+            [input.tenantId, input.requestId],
           );
           return this.loadSettlementGoRequest(client, input.tenantId, input.requestId);
         }
@@ -543,10 +547,6 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
               [input.tenantId, input.requestId, payload, payload.validUntil],
             );
             await client.query(
-              "UPDATE settlement_go_requests SET status='ACTIVE', activated_at=now(), version=version+1 WHERE tenant_id=$1 AND id=$2",
-              [input.tenantId, input.requestId],
-            );
-            await client.query(
               `INSERT INTO settlement_go_events
                 (id, tenant_id, request_id, event_type, actor_id, event_data)
                VALUES ($1,$2,$3,'ACTIVATED',$4,$5::jsonb)`,
@@ -557,6 +557,10 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
                 input.approverPersonId,
                 { payloadHash: request.payload_hash, validUntil: payload.validUntil },
               ],
+            );
+            await client.query(
+              "UPDATE settlement_go_requests SET status='ACTIVE', activated_at=now(), version=version+1 WHERE tenant_id=$1 AND id=$2",
+              [input.tenantId, input.requestId],
             );
           }
         }
@@ -592,17 +596,17 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
           [input.tenantId, input.requestId, input.reason],
         );
         await client.query(
+          `INSERT INTO settlement_go_events
+            (id, tenant_id, request_id, event_type, actor_id, reason, event_data)
+           VALUES ($1,$2,$3,'REVOKED',$4,$5,$6::jsonb)`,
+          [randomUUID(), input.tenantId, input.requestId, input.revokedByActorId, input.reason, { previousStatus: "ACTIVE" }],
+        );
+        await client.query(
           `UPDATE settlement_go_requests
               SET status='REVOKED', revoked_at=now(), revoked_by_actor_id=$3,
                   revocation_reason=$4, version=version+1
             WHERE tenant_id=$1 AND id=$2`,
           [input.tenantId, input.requestId, input.revokedByActorId, input.reason],
-        );
-        await client.query(
-          `INSERT INTO settlement_go_events
-            (id, tenant_id, request_id, event_type, actor_id, reason, event_data)
-           VALUES ($1,$2,$3,'REVOKED',$4,$5,$6::jsonb)`,
-          [randomUUID(), input.tenantId, input.requestId, input.revokedByActorId, input.reason, { previousStatus: "ACTIVE" }],
         );
         return this.loadSettlementGoRequest(client, input.tenantId, input.requestId);
       });
