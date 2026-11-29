@@ -362,7 +362,7 @@ export function PgSettlementMixin(Base: abstract new (...args: ConstructorParame
       startDate: string;
       endDate?: string;
       workLocation: string;
-      legalEntity?: string;
+      legalEntity: string;
       currency: string;
       fixedMonthlySalary: string;
       minimumMonthlyWage: string;
@@ -381,6 +381,12 @@ export function PgSettlementMixin(Base: abstract new (...args: ConstructorParame
       consentSignatureRef: string;
       consentSignedAt?: string;
     }): Promise<EmploymentContract> {
+      const legalEntity = typeof input.legalEntity === "string"
+        ? input.legalEntity.trim()
+        : "";
+      if (!legalEntity) {
+        throw new ConflictError("CONTRACT_LEGAL_ENTITY_REQUIRED");
+      }
       if (parseDecimal(input.fixedMonthlySalary) < 0n) {
         throw new ConflictError("CONTRACT_FIXED_SALARY_NEGATIVE");
       }
@@ -441,7 +447,7 @@ export function PgSettlementMixin(Base: abstract new (...args: ConstructorParame
             input.startDate,
             input.endDate ?? null,
             input.workLocation,
-            input.legalEntity ?? null,
+            legalEntity,
             input.currency,
             input.fixedMonthlySalary,
             input.minimumMonthlyWage,
