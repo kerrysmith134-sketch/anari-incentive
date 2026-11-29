@@ -2169,6 +2169,13 @@ export interface TenantPort {
     stage: SettlementGoApprovalStage;
     approvedBy: string;
   }): Promise<SettlementGoDecision>;
+  rejectSettlementGo(input: {
+    tenantId: string;
+    decisionId: string;
+    stage: SettlementGoApprovalStage;
+    rejectedBy: string;
+    reason: string;
+  }): Promise<SettlementGoDecision>;
   revokeSettlementGo(input: {
     tenantId: string;
     decisionId: string;
