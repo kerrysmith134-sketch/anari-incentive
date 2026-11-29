@@ -3335,6 +3335,14 @@ evidenceOpened: 1,rationale: "Self",
     });
     expect(bounty.status).toBe("OPEN");
     expect(bounty.legalEntityRef).toBe("ANARI_PG_TEST_ENTITY");
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          "UPDATE bounties SET legal_entity_ref=$3 WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, bounty.id, "ANARI_OTHER_ENTITY"],
+        ),
+      ),
+    ).rejects.toThrow(/BOUNTY_LEGAL_ENTITY_IMMUTABLE/);
     const claimed = await platform.claimBounty({
       tenantId: DEMO_TENANT_ID,
       bountyId: bounty.id,
