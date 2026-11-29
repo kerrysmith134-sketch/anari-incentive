@@ -798,8 +798,10 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
           ],
         },
       } as never);
-      expect(response.statusCode).toBe(409);
-      expect(response.body).toContain("AWARD_BATCH_ALREADY_ACKNOWLEDGED");
+      // The batch has no persisted source legal-entity binding. D-07 rejects
+      // the HTTP request before it reaches the post-ACK payment state guard.
+      expect(response.statusCode).toBe(403);
+      expect(response.body).toContain("SETTLEMENT_GO_REQUIRED");
     } finally {
       await app.close();
     }
