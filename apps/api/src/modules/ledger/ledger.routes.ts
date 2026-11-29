@@ -375,7 +375,7 @@ export function registerLedgerRoutes(deps: {
       // EXPORT and ACKNOWLEDGE cross the boundary from draft workflow into
       // formal disbursement; both require an explicit tenant settlement GO.
       if (command === "EXPORT" || command === "ACKNOWLEDGE") {
-        await requireSettlementGo(request, platformStore);
+        await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD");
       }
       const batch = await platformStore.commandIncentiveAwardBatch({
         tenantId: tenantOf(request),
@@ -409,7 +409,7 @@ export function registerLedgerRoutes(deps: {
   // ------------------------------------------------------------------
   app.post("/api/v1/incentive-award-batches/:id/payments", async (request, reply) => {
     requireRoles(request, "finance");
-    await requireSettlementGo(request, platformStore);
+    await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD");
     const body = parse(recordIncentiveAwardPaymentsSchema, request.body);
     const result = await platformStore.recordIncentiveAwardPayments({
       tenantId: tenantOf(request),
@@ -440,7 +440,7 @@ export function registerLedgerRoutes(deps: {
 
   app.get("/api/v1/incentive-award-batches/:id/export", async (request, reply) => {
     requireRoles(request, "finance");
-    await requireSettlementGo(request, platformStore);
+    await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD");
     const batch = await platformStore.getIncentiveAwardBatch(
       tenantOf(request),
       idOf(request),
