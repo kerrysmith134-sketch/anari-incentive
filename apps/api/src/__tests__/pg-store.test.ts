@@ -3244,6 +3244,7 @@ evidenceOpened: 1,rationale: "Self",
     const grant = await platform.createEquityGrant({
       tenantId: DEMO_TENANT_ID,
       personId: OWNER,
+      legalEntityRef: "ANARI_CN",
       grantCode: `PG-EQ-${Date.now()}`,
       grantType: "OPTION",
       totalUnits: "10000",
@@ -3254,6 +3255,12 @@ evidenceOpened: 1,rationale: "Self",
       cliffMonths: 12,
       vestingMonths: 48,
     });
+    expect(grant.legalEntityRef).toBe("ANARI_CN");
+    const persistedExerciseLookupBeforeCreate = await platform.listEquityExercises(
+      DEMO_TENANT_ID,
+      grant.id,
+    );
+    expect(persistedExerciseLookupBeforeCreate).toEqual([]);
     const vesting = await platform.getEquityVesting(
       DEMO_TENANT_ID,
       grant.id,
@@ -3268,6 +3275,7 @@ evidenceOpened: 1,rationale: "Self",
       requestedBy: OWNER,
     });
     expect(exercise.totalCost).toBe("1500");
+    expect((await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id)).id).toBe(exercise.id);
     await expect(
       platform.approveEquityExercise({
         tenantId: DEMO_TENANT_ID,
