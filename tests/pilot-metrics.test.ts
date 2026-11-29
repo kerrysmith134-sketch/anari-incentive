@@ -321,7 +321,9 @@ describe("AUD-022 pilot metrics", () => {
         ],
       }),
     );
-    expect(report.dispute.appealCases).toBe(2);
+    // All three ATTRIBUTION cases count, including the appeal filed after
+    // cycle end; the claim numerator remains de-duplicated at one.
+    expect(report.dispute.appealCases).toBe(3);
     expect(report.dispute.disputed).toBe(1);
     expect(report.dispute.total).toBe(2);
     expect(report.dispute.rate).toBe(0.5);
