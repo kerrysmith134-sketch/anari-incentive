@@ -45,7 +45,7 @@ import {
   requireActor,
   requireActorRequired,
   requireTenantModule,
-  requireSettlementGo,
+  withSettlementGoExecution,
   SettlementGoRequiredError,
 } from "../../http-helpers.js";
 
@@ -239,15 +239,20 @@ export function registerRewardsRoutes(deps: {
     // Historical grants without an authoritative entity stay NO-GO. Never
     // infer ownership from the tenant's broader list of approved entities.
     if (!legalEntityRef) throw new SettlementGoRequiredError();
-    await requireSettlementGo(request, platformStore, "EQUITY_EXERCISE", {
-      currency: exercise.currency,
-      legalEntityRefs: [legalEntityRef],
-    });
     return data(
-      await platformStore.settleEquityExercise({
-        tenantId,
-        exerciseId: exercise.id,
-      }),
+      await withSettlementGoExecution(
+        request,
+        platformStore,
+        "EQUITY_EXERCISE",
+        () => platformStore.settleEquityExercise({
+          tenantId,
+          exerciseId: exercise.id,
+        }),
+        {
+          currency: exercise.currency,
+          legalEntityRefs: [legalEntityRef],
+        },
+      ),
       request,
     );
   });
@@ -335,12 +340,6 @@ export function registerRewardsRoutes(deps: {
       // A payment reference records a real disbursement. Bind GO to the
       // actual bounty currency; this legacy bounty record has no legal-entity
       // field, so entity-level assignment remains a separate schema gap.
-      if (body.paymentRef) {
-        const bounty = await platformStore.getBounty(tenantOf(request), idOf(request));
-        await requireSettlementGo(request, platformStore, "BOUNTY", {
-          currency: bounty.currency,
-        });
-      }
       // NPV2-003：验收人必须是会话主体（平台管理员除外）。
       const bountyOwn = ownPersonId(request);
       if (bountyOwn && !isPlatformAdmin(request) && body.reviewerPersonId !== bountyOwn) {
@@ -348,15 +347,26 @@ export function registerRewardsRoutes(deps: {
           "bounty acceptance must use the authenticated identity",
         );
       }
-      return data(
-        await platformStore.acceptBounty({
-          tenantId: tenantOf(request),
-          bountyId: idOf(request),
-          reviewerPersonId: body.reviewerPersonId,
-          paymentRef: body.paymentRef,
-        }),
-        request,
-      );
+      const acceptInput = {
+        tenantId: tenantOf(request),
+        bountyId: idOf(request),
+        reviewerPersonId: body.reviewerPersonId,
+        paymentRef: body.paymentRef,
+      };
+      if (body.paymentRef) {
+        const bounty = await platformStore.getBounty(tenantOf(request), idOf(request));
+        return data(
+          await withSettlementGoExecution(
+            request,
+            platformStore,
+            "BOUNTY",
+            () => platformStore.acceptBounty(acceptInput),
+            { currency: bounty.currency },
+          ),
+          request,
+        );
+      }
+      return data(await platformStore.acceptBounty(acceptInput), request);
     });
 
     app.post("/api/v1/bounties/:id/cancel", async (request) => {
