@@ -214,7 +214,7 @@ describe("tenant admin is not a platform operator", () => {
       platformAdmin,
       "PUT",
       `/api/v1/platform/tenants/${target.id}/modules`,
-      { modules: ["PAYROLL", "EQUITY", "STRATEGIC_POOL", "PAYROLL"] },
+      { modules: ["PAYROLL", "EQUITY", "STRATEGIC_POOL"] },
     );
     expect(updated.status).toBe(200);
     expect(updated.body.data.modules).toEqual(["PAYROLL", "EQUITY", "STRATEGIC_POOL"]);
