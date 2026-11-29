@@ -80,6 +80,7 @@ export const createStrategicPoolCaseSchema = z.object({
   poolAmount: z.string().regex(/^\d+(\.\d{1,2})?$/),
   capAmount: z.string().regex(/^\d+(\.\d{1,2})?$/),
   currency: z.string().length(3),
+  legalEntityRef: z.string().trim().min(1).max(128),
   budgetPoolId: z.string().optional(),
   requestedBy: z.string().min(1),
   rationale: z.string().min(1),
