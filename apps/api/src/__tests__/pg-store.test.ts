@@ -5383,6 +5383,23 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     expect(events[1]?.previousHash).toBe(events[0]?.eventHash);
     expect(events[2]?.previousHash).toBe(events[1]?.eventHash);
     expect(events[3]?.previousHash).toBe(events[2]?.eventHash);
+    expect(events.map((event) => event.actorRole)).toEqual([
+      "TENANT_ADMIN",
+      "FINANCE",
+      "MANAGEMENT",
+      "LEGAL",
+    ]);
+    expect(events.slice(1).map((event) => ({
+      stage: event.payload.stage,
+      status: event.payload.status,
+      version: event.payload.version,
+    }))).toEqual([
+      { stage: "FINANCE", status: "FINANCE_APPROVED", version: 2 },
+      { stage: "MANAGEMENT", status: "MANAGEMENT_APPROVED", version: 3 },
+      { stage: "LEGAL", status: "APPROVED", version: 4 },
+    ]);
+    expect(events[0]?.payload.requestedAt).toBe(requested.requestedAt);
+    expect(events[0]?.payload.createdAt).toBe(requested.createdAt);
 
     const visiblePilotRows = await withGoTenantContext((client) =>
       client.query(
