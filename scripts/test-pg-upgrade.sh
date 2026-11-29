@@ -262,7 +262,26 @@ BEGIN
     RAISE EXCEPTION 'guard_incentive_award_line_legal_entity_ref function missing';
   END IF;
 
-  -- 123/124/125/126/127/128/129 audit and authorization tables remain tenant-isolated and forced through RLS.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger tg
+      JOIN pg_class c ON c.oid = tg.tgrelid
+     WHERE c.relname = 'incentive_award_lines'
+       AND NOT tg.tgisinternal
+       AND tg.tgname = 'incentive_award_line_batch_mutation_guard'
+  ) THEN
+    RAISE EXCEPTION 'incentive_award_line_batch_mutation_guard trigger missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.proname = 'guard_incentive_award_line_batch_mutation'
+  ) THEN
+    RAISE EXCEPTION 'guard_incentive_award_line_batch_mutation function missing';
+  END IF;
+
+  -- 123/124/125/126/127/128/129/130 audit and authorization tables remain tenant-isolated and forced through RLS.
   SELECT string_agg(t, ',') INTO missing FROM (
     SELECT t FROM unnest(ARRAY[
       'pilot_acceptance_runs','settlement_go_decisions','settlement_go_events'
