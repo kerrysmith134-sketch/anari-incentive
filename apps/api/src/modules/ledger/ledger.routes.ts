@@ -27,7 +27,7 @@ import {
   requireString,
   requireActor,
   requireActorRequired,
-  requireSettlementGo,
+  withSettlementGoExecution,
   SettlementGoRequiredError,
 } from "../../http-helpers.js";
 
@@ -373,38 +373,44 @@ export function registerLedgerRoutes(deps: {
       ) {
         throw new BadRequestError("INVALID_COMMAND", `不支持的命令 ${command}`);
       }
-      // EXPORT and ACKNOWLEDGE cross the boundary from draft workflow into
-      // formal disbursement; authorize against the actual batch currency.
+      const executeCommand = async () => {
+        const batch = await platformStore.commandIncentiveAwardBatch({
+          tenantId: tenantOf(request),
+          batchId: idOf(request),
+          command,
+          actorPersonId: ownPersonId(request) ?? "system",
+          paymentRef:
+            typeof body.paymentRef === "string" ? body.paymentRef : undefined,
+        });
+        try {
+          await storeFor(request).recordAuditEvent({
+            actorType: "USER",
+            actorId: ownPersonId(request),
+            action: `INCENTIVE_AWARD_BATCH_${command}`,
+            objectType: "INCENTIVE_AWARD_BATCH",
+            objectId: batch.id,
+            reason: `${batch.batchNo}:${batch.status}`,
+          });
+        } catch {
+          /* audit is best-effort */
+        }
+        return data(batch, request);
+      };
+      // EXPORT and ACKNOWLEDGE are held under the same execution lock as GO revocation.
       if (command === "EXPORT" || command === "ACKNOWLEDGE") {
         const currentBatch = await platformStore.getIncentiveAwardBatch(
           tenantOf(request),
           idOf(request),
         );
-        await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD", {
-          currency: currentBatch.currency,
-        });
+        return withSettlementGoExecution(
+          request,
+          platformStore,
+          "INCENTIVE_AWARD",
+          executeCommand,
+          { currency: currentBatch.currency },
+        );
       }
-      const batch = await platformStore.commandIncentiveAwardBatch({
-        tenantId: tenantOf(request),
-        batchId: idOf(request),
-        command,
-        actorPersonId: ownPersonId(request) ?? "system",
-        paymentRef:
-          typeof body.paymentRef === "string" ? body.paymentRef : undefined,
-      });
-      try {
-        await storeFor(request).recordAuditEvent({
-          actorType: "USER",
-          actorId: ownPersonId(request),
-          action: `INCENTIVE_AWARD_BATCH_${command}`,
-          objectType: "INCENTIVE_AWARD_BATCH",
-          objectId: batch.id,
-          reason: `${batch.batchNo}:${batch.status}`,
-        });
-      } catch {
-        /* audit is best-effort */
-      }
-      return data(batch, request);
+      return executeCommand();
     },
   );
 
@@ -425,21 +431,28 @@ export function registerLedgerRoutes(deps: {
     if (paymentLegalEntities.some((value) => !value.trim())) {
       throw new SettlementGoRequiredError();
     }
-    await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD", {
-      currency: batch.currency,
-      legalEntityRefs: paymentLegalEntities,
-    });
-    const result = await platformStore.recordIncentiveAwardPayments({
-      tenantId: tenantOf(request),
-      batchId: idOf(request),
-      actorPersonId: ownPersonId(request) ?? "system",
-      payments: body.payments,
-    });
-    countEvent("award_payments_recorded");
-    // 纯幂等重放（没有任何新回执）返回 200，新落库返回 201。
-    return reply
-      .status(result.createdPaymentIds.length > 0 ? 201 : 200)
-      .send(data(result, request));
+    return withSettlementGoExecution(
+      request,
+      platformStore,
+      "INCENTIVE_AWARD",
+      async () => {
+        const result = await platformStore.recordIncentiveAwardPayments({
+          tenantId: tenantOf(request),
+          batchId: idOf(request),
+          actorPersonId: ownPersonId(request) ?? "system",
+          payments: body.payments,
+        });
+        countEvent("award_payments_recorded");
+        // 纯幂等重放（没有任何新回执）返回 200，新落库返回 201。
+        return reply
+          .status(result.createdPaymentIds.length > 0 ? 201 : 200)
+          .send(data(result, request));
+      },
+      {
+        currency: batch.currency,
+        legalEntityRefs: paymentLegalEntities,
+      },
+    );
   });
 
   // 对账响应 = 行级已付/未付/差异 + GL 完整性 + 历史支付回执 payments。
@@ -462,59 +475,58 @@ export function registerLedgerRoutes(deps: {
       tenantOf(request),
       idOf(request),
     );
-    await requireSettlementGo(request, platformStore, "INCENTIVE_AWARD", {
-      currency: batch.currency,
-    });
-    if (!["EXPORTED", "ACKNOWLEDGED"].includes(batch.status)) {
-      throw new ConflictError(
-        `award batch must be EXPORTED before downloading (current ${batch.status})`,
-      );
-    }
     assertExportAllowed(request);
-    const escape = (value: unknown): string => {
-      const text = String(value ?? "");
-      const guarded = /^[=+\-@]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text)
-        ? `'${text}`
-        : text;
-      return `"${guarded.replace(/"/g, '""')}"`;
-    };
-    const rows = [
-      ["批次号", "奖项类型", "周期", "币种", "人员ID", "金额", "来源记录", "来源行", "备注"],
-      ...batch.lines.map((line) => [
-        batch.batchNo,
-        batch.awardType,
-        batch.period,
-        batch.currency,
-        line.personId,
-        line.amount,
-        line.sourceRecordId ?? "",
-        line.sourceLineRef ?? "",
-        line.note ?? "",
-      ]),
-    ];
-    const csv = `\uFEFF${rows
-      .map((row) => row.map(escape).join(","))
-      .join("\r\n")}\r\n`;
-    const query = request.query as { approvalRequestId?: string };
-    await assertExportDlp(
+    return withSettlementGoExecution(
       request,
-      csv,
-      "INCENTIVE_AWARD_BATCH",
-      batch.id,
-      query.approvalRequestId,
+      platformStore,
+      "INCENTIVE_AWARD",
+      async () => {
+        if (!["EXPORTED", "ACKNOWLEDGED"].includes(batch.status)) {
+          throw new ConflictError(
+            `award batch must be EXPORTED before downloading (current ${batch.status})`,
+          );
+        }
+        const escape = (value: unknown): string => {
+          const text = String(value ?? "");
+          const guarded = /^[=+\\-@]/.test(text) && !/^-?\\d+(\\.\\d+)?$/.test(text)
+            ? `'${text}`
+            : text;
+          return `"${guarded.replace(/"/g, '""')}"`;
+        };
+        const rows = [
+          ["批次号", "奖项类型", "周期", "币种", "人员ID", "金额", "来源记录", "来源行", "备注"],
+          ...batch.lines.map((line) => [
+            batch.batchNo,
+            batch.awardType,
+            batch.period,
+            batch.currency,
+            line.personId,
+            line.amount,
+            line.sourceRecordId ?? "",
+            line.sourceLineRef ?? "",
+            line.note ?? "",
+          ]),
+        ];
+        const csv = `\\uFEFF${rows
+          .map((row) => row.map(escape).join(","))
+          .join("\\r\\n")}\\r\\n`;
+        const query = request.query as { approvalRequestId?: string };
+        await assertExportDlp(request, csv, "INCENTIVE_AWARD_BATCH", batch.id, query.approvalRequestId);
+        await auditExport(
+          request,
+          "AWARD_BATCH_EXPORTED",
+          "INCENTIVE_AWARD_BATCH",
+          batch.id,
+          `lines=${batch.lineCount}`,
+        );
+        return reply
+          .header("content-type", "text/csv; charset=utf-8")
+          .header("content-disposition", `attachment; filename="${batch.batchNo}.csv"`)
+          .headers(exportHeaders(request, csv, "CONFIDENTIAL_PAYROLL"))
+          .send(csv);
+      },
+      { currency: batch.currency },
     );
-    await auditExport(
-      request,
-      "AWARD_BATCH_EXPORTED",
-      "INCENTIVE_AWARD_BATCH",
-      batch.id,
-      `lines=${batch.lineCount}`,
-    );
-    return reply
-      .header("content-type", "text/csv; charset=utf-8")
-      .header("content-disposition", `attachment; filename="${batch.batchNo}.csv"`)
-      .headers(exportHeaders(request, csv, "CONFIDENTIAL_PAYROLL"))
-      .send(csv);
   });
   };
 }
