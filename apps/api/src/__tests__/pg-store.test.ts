@@ -3244,9 +3244,26 @@ evidenceOpened: 1,rationale: "Self",
 
   it("tracks equity vesting and exercises", async () => {
     const platform = new PgPlatformStore(platformPool);
+    await expect(
+      platform.createEquityGrant({
+        tenantId: DEMO_TENANT_ID,
+        personId: OWNER,
+        grantCode: `PG-EQ-MISSING-ENTITY-${Date.now()}`,
+        grantType: "OPTION",
+        totalUnits: "1000",
+        strikePrice: "1",
+        currency: "CNY",
+        grantDate: "2025-01-01T00:00:00Z",
+        vestingStart: "2025-01-01T00:00:00Z",
+        cliffMonths: 0,
+        vestingMonths: 12,
+      } as never),
+    ).rejects.toThrow("EQUITY_GRANT_LEGAL_ENTITY_REQUIRED");
+
     const grant = await platform.createEquityGrant({
       tenantId: DEMO_TENANT_ID,
       personId: OWNER,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
       grantCode: `PG-EQ-${Date.now()}`,
       grantType: "OPTION",
       totalUnits: "10000",
