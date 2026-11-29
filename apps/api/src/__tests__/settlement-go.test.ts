@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
+import { requireSettlementGo } from "../http-helpers.js";
 
 const CYCLE_ID = "00000000-0000-4000-8000-000000000020";
 
@@ -267,13 +268,44 @@ describe("D-07 auditable settlement GO", () => {
     expect(pay.json().error?.code).not.toBe("SETTLEMENT_GO_REQUIRED");
     expect(pay.statusCode).toBe(404);
 
+    const awardBatch = await platformStore.createIncentiveAwardBatch({
+      tenantId: tenant.id,
+      batchNo: `D07-WRONG-SCOPE-${Date.now()}`,
+      awardType: "MANUAL",
+      period: "2026-11",
+      currency: "CNY",
+      createdBy: people.requester.id,
+      lines: [{ personId: people.requester.id, amount: "100.00" }],
+    });
     const award = await app.inject({
       method: "POST",
-      url: "/api/v1/incentive-award-batches/00000000-0000-4000-8000-0000000000cc/payments",
-      payload: {},
+      url: `/api/v1/incentive-award-batches/${awardBatch.id}/payments`,
+      payload: {
+        payments: [{
+          lineId: awardBatch.lines[0]!.id,
+          paymentRef: "D07-WRONG-SCOPE",
+          status: "PAID",
+          amount: "100.00",
+          currency: "CNY",
+          legalEntityId: "ANARI_CN",
+          accountingPeriod: "2026-11",
+          creditAccount: "CASH",
+        }],
+      },
     });
     expect(award.statusCode).toBe(403);
     expect(award.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    // A valid scope is still exact: the same active GO cannot authorize USD
+    // or a different legal entity even when the payout category matches.
+    await expect(
+      requireSettlementGo(
+        { authContext: { tenantId: tenant.id } } as never,
+        platformStore,
+        "PAYROLL",
+        { currency: "USD", legalEntityRefs: ["OTHER_ENTITY"] },
+      ),
+    ).rejects.toThrow("SETTLEMENT_GO_REQUIRED");
 
     const events = await platformStore.listSettlementGoEvents(tenant.id, decisionId);
     expect(events.map((event) => event.eventType)).toEqual([
