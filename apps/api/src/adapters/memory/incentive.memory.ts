@@ -263,10 +263,15 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       poolAmount: string;
       capAmount: string;
       currency: string;
+      legalEntityRef: string;
       budgetPoolId?: string;
       rationale: string;
       requestedBy: string;
     }): Promise<StrategicPoolCase> {
+      const legalEntityRef = input.legalEntityRef?.trim();
+      if (!legalEntityRef || legalEntityRef.length > 128) {
+        throw new ConflictError("STRATEGIC_POOL_LEGAL_ENTITY_REQUIRED");
+      }
       const record: StrategicPoolCase = {
         id: randomUUID(),
         tenantId: input.tenantId,
@@ -274,6 +279,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         poolAmount: input.poolAmount,
         capAmount: input.capAmount,
         currency: input.currency,
+        legalEntityRef,
         budgetPoolId: input.budgetPoolId,
         rationale: input.rationale,
         requestedBy: input.requestedBy,
@@ -303,9 +309,21 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       if (!record || record.tenantId !== input.tenantId) {
         notFound("StrategicPoolCase", input.caseId);
       }
+      if (Object.prototype.hasOwnProperty.call(input.patch, "legalEntityRef")) {
+        const nextEntity = input.patch.legalEntityRef?.trim();
+        if (!nextEntity || nextEntity.length > 128) {
+          throw new ConflictError("STRATEGIC_POOL_LEGAL_ENTITY_REQUIRED");
+        }
+        if (record.legalEntityRef?.trim() && nextEntity !== record.legalEntityRef) {
+          throw new ConflictError("STRATEGIC_POOL_LEGAL_ENTITY_IMMUTABLE");
+        }
+      }
       const updated: StrategicPoolCase = {
         ...record,
         ...input.patch,
+        ...(input.patch.legalEntityRef !== undefined
+          ? { legalEntityRef: input.patch.legalEntityRef.trim() }
+          : {}),
         updatedAt: now(),
       };
       this.strategicPoolCases.set(record.id, updated);
