@@ -366,11 +366,74 @@ describe("D-07 auditable settlement GO", () => {
     // storage object is modified in-memory, an old approval cannot authorize it.
     const activeDecision = (await platformStore.listSettlementGoDecisions(tenant.id))
       .find((candidate) => candidate.id === decisionId)!;
-    const originalPayoutScopes = [...activeDecision.payoutScopes];
-    activeDecision.payoutScopes = ["BOUNTY"];
-    expect(await platformStore.getActiveSettlementGo(tenant.id)).toBeNull();
-    activeDecision.payoutScopes = originalPayoutScopes;
-    expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
+    const immutableDecisionMutations: Array<{
+      read: () => unknown;
+      write: (value: unknown) => void;
+      tampered: unknown;
+    }> = [
+      {
+        read: () => activeDecision.pilotAcceptanceRunId,
+        write: (value) => { activeDecision.pilotAcceptanceRunId = value as string; },
+        tampered: "tampered-pilot-run",
+      },
+      {
+        read: () => activeDecision.cycleId,
+        write: (value) => { activeDecision.cycleId = value as string; },
+        tampered: "tampered-cycle",
+      },
+      {
+        read: () => activeDecision.reportHash,
+        write: (value) => { activeDecision.reportHash = value as string; },
+        tampered: "0".repeat(64),
+      },
+      {
+        read: () => activeDecision.sourceSnapshotHash,
+        write: (value) => { activeDecision.sourceSnapshotHash = value as string; },
+        tampered: "0".repeat(64),
+      },
+      {
+        read: () => activeDecision.evidenceManifestHash,
+        write: (value) => { activeDecision.evidenceManifestHash = value as string; },
+        tampered: "0".repeat(64),
+      },
+      {
+        read: () => activeDecision.legalEntityRefs,
+        write: (value) => { activeDecision.legalEntityRefs = value as string[]; },
+        tampered: ["TAMPERED_ENTITY"],
+      },
+      {
+        read: () => activeDecision.currencies,
+        write: (value) => { activeDecision.currencies = value as string[]; },
+        tampered: ["USD"],
+      },
+      {
+        read: () => activeDecision.payoutScopes,
+        write: (value) => { activeDecision.payoutScopes = value as typeof activeDecision.payoutScopes; },
+        tampered: ["BOUNTY"],
+      },
+      {
+        read: () => activeDecision.effectiveFrom,
+        write: (value) => { activeDecision.effectiveFrom = value as string; },
+        tampered: new Date(Date.now() - 2 * 60 * 60_000).toISOString(),
+      },
+      {
+        read: () => activeDecision.expiresAt,
+        write: (value) => { activeDecision.expiresAt = value as string; },
+        tampered: new Date(Date.now() + 48 * 60 * 60_000).toISOString(),
+      },
+      {
+        read: () => activeDecision.requestedBy,
+        write: (value) => { activeDecision.requestedBy = value as string; },
+        tampered: "tampered-requester",
+      },
+    ];
+    for (const mutation of immutableDecisionMutations) {
+      const original = mutation.read();
+      mutation.write(mutation.tampered);
+      expect(await platformStore.getActiveSettlementGo(tenant.id)).toBeNull();
+      mutation.write(original);
+      expect(await platformStore.getActiveSettlementGo(tenant.id)).not.toBeNull();
+    }
 
     const requestedEvent = (await platformStore.listSettlementGoEvents(tenant.id, decisionId))[0]!;
     const originalEntityRefs = [...(requestedEvent.payload.legalEntityRefs as string[])];
