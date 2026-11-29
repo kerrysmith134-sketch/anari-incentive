@@ -49,7 +49,15 @@ describe("PgOutboxSource signed tenant boundaries", () => {
       call.sql.includes("SET claimed_by = $2"),
     );
     expect(claimUpdate?.sql).toContain("WHERE id = $1 AND tenant_id = $4");
-    expect(claimUpdate?.values?.[3]).toBe("tenant-b");
+    expect(claimUpdate?.sql).toContain(
+      "claimed_until = now() + ($3::bigint * interval '1 millisecond')",
+    );
+    expect(claimUpdate?.values).toEqual([
+      "event-1",
+      "worker-1",
+      30_000,
+      "tenant-b",
+    ]);
   });
 
   it("scopes expired lease recovery to the same tenant allowlist", async () => {
