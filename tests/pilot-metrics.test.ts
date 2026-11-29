@@ -548,6 +548,74 @@ describe("AUD-022 pilot metrics", () => {
     expect(missingFact.financial.detail).toContain("SO-002");
   });
 
+  it("excludes DRAFT CREDIT_NOTE candidates without changing the posted gross-profit total", () => {
+    const original = {
+      id: "fact-gp-draft-credit-source",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const draftCredit = {
+      id: "fact-gp-draft-credit",
+      amount: "-12000",
+      currency: "CNY",
+      qualityStatus: "UNVERIFIED",
+      factType: "GROSS_PROFIT",
+      postingStatus: "DRAFT",
+      orderId: "SO-001",
+      instrumentType: "CREDIT_NOTE",
+      relatedFactId: original.id,
+    };
+    const report = computePilotMetrics(
+      baseInputs({
+        facts: [original, draftCredit],
+        benchmarkRuns: [{
+          id: "run-draft-credit",
+          mode: "FORMAL",
+          status: "LOCKED",
+          orderId: "SO-001",
+          orderGrossProfit: "100000",
+          currency: "CNY",
+          createdAt: "2026-10-31T23:59:00.000Z",
+        }],
+      }),
+    );
+    expect(report.financial.verdict).toBe("PASS");
+    expect(report.financial.declaredMicros).toBe("100000000000");
+    expect(report.financial.draftExcluded).toBe(1);
+  });
+
+  it("rejects a CREDIT_NOTE whose fact type differs from its linked source", () => {
+    const original = {
+      id: "fact-gp-note-type-source",
+      amount: "100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "GROSS_PROFIT",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      payload: { cycleId: CYCLE.id },
+    };
+    const creditNote = {
+      id: "fact-revenue-note-type-mismatch",
+      amount: "-10000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVENUE",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      instrumentType: "CREDIT_NOTE",
+      reversalOf: original.id,
+    };
+    const report = computePilotMetrics(baseInputs({ facts: [original, creditNote] }));
+    expect(report.financial.verdict).toBe("FAIL");
+    expect(report.financial.detail).toContain("same type, order and currency");
+  });
+
   it("nets partial CREDIT_NOTE adjustments against their linked in-cycle gross-profit source", () => {
     const original = {
       id: "fact-gp-credit-source",

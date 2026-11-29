@@ -241,9 +241,14 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   const isReversalFact = (fact: PilotFactInput) =>
     factTypeOf(fact) === "REVERSAL" ||
     String(fact.documentType ?? "").toUpperCase() === "REVERSAL";
+  // A full reversal keeps documentType=REVERSAL even when it inherits the
+  // source invoice's instrumentType (which may itself be CREDIT_NOTE).
   const isCreditNoteFact = (fact: PilotFactInput) =>
-    String(fact.instrumentType ?? "").toUpperCase() === "CREDIT_NOTE" ||
-    String(fact.documentType ?? "").toUpperCase() === "CREDIT_NOTE";
+    !isReversalFact(fact) &&
+    (
+      String(fact.instrumentType ?? "").toUpperCase() === "CREDIT_NOTE" ||
+      String(fact.documentType ?? "").toUpperCase() === "CREDIT_NOTE"
+    );
   const isAdjustmentFact = (fact: PilotFactInput) =>
     isReversalFact(fact) || isCreditNoteFact(fact);
   const linkedReversals = input.facts.filter((fact) => {
@@ -304,6 +309,7 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   );
   const unresolvedCreditNote = input.facts.find((fact) =>
     isCreditNoteFact(fact) &&
+    postingStatusOf(fact) !== "DRAFT" &&
     fact.orderId?.trim() &&
     directOrderIds.has(fact.orderId.trim()) &&
     !linkedCreditNotes.some((linked) => linked.id && linked.id === fact.id),
@@ -429,9 +435,8 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       const creditAmount = amountToMicros(creditNote.amount);
       if (
         sourceAmount === 0n ||
-        creditAmount === 0n ||
-        (sourceAmount > 0n ? creditAmount >= 0n : creditAmount <= 0n) ||
-        (creditAmount < 0n ? -creditAmount : creditAmount) >
+        creditAmount >= 0n ||
+        -creditAmount >
           (sourceAmount < 0n ? -sourceAmount : sourceAmount)
       ) {
         factError = [
@@ -568,9 +573,7 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     // A REVERSAL of GROSS_PROFIT is a negative gross-profit movement, not a
     // generic bridge fact. The source fact must be in this cycle, and the
     // reversal must exactly negate it for the current full-reversal API.
-    const isReversal =
-      type === "REVERSAL" ||
-      String(fact.documentType ?? "").toUpperCase() === "REVERSAL";
+    const isReversal = isReversalFact(fact);
     if (isReversal) {
       const originalId = relatedFactIdOf(fact);
       const original = originalId ? directlyAttributedById.get(originalId) : undefined;
