@@ -387,10 +387,10 @@ export class PgStoreEvaluation extends PgStoreAppeals {
         `INSERT INTO evaluation_decisions
           (id, tenant_id, cycle_id, person_id, decision_version, status,
            rubric_version_id, evidence_snapshot_hash, scores, rationale,
-           reviewer_person_id, approved_at, supersedes_id,
+           reviewer_person_id, review_started_at, approved_at, supersedes_id,
            independent_scores, independent_rationale, evidence_opened,
            dimension_states)
-         VALUES ($1,$2,$3,$4,$5,'APPROVED',$6,$7,$8,$9,$10,now(),$11,$12,$13,$14,$15)
+         VALUES ($1,$2,$3,$4,$5,'APPROVED',$6,$7,$8,$9,$10,$11,now(),$12,$13,$14,$15,$16)
          RETURNING *`,
         [
           decisionId,
@@ -403,6 +403,7 @@ export class PgStoreEvaluation extends PgStoreAppeals {
           JSON.stringify(effectiveScores),
           input.rationale,
           input.reviewerPersonId,
+          input.reviewStartedAt ?? null,
           latest?.id ?? null,
           JSON.stringify(input.independentScores ?? {}),
           input.independentRationale ?? "",
@@ -566,6 +567,7 @@ export class PgStoreEvaluation extends PgStoreAppeals {
         row.evidence_opened === null || row.evidence_opened === undefined
           ? undefined
           : asNumber(row.evidence_opened),
+      reviewStartedAt: iso(row.review_started_at),
       approvedAt: iso(row.approved_at),
       supersedesId: row.supersedes_id ?? undefined,
       createdAt: iso(row.created_at) ?? new Date().toISOString(),
