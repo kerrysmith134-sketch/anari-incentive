@@ -407,7 +407,7 @@ describe("D-07 auditable settlement GO", () => {
       {
         tenantId: tenant.id,
         payoutScope: "PAYROLL",
-        resolveScope: async () => ({ currency: "USD" }),
+        resolveScope: async () => ({ currency: "USD", legalEntityRefs: ["ANARI_CN"] }),
       },
       async () => {
         protectedOperationRan = true;
@@ -421,7 +421,7 @@ describe("D-07 auditable settlement GO", () => {
       {
         tenantId: tenant.id,
         payoutScope: "PAYROLL",
-        resolveScope: async () => ({ currency: "   " }),
+        resolveScope: async () => ({ currency: "   ", legalEntityRefs: ["ANARI_CN"] }),
       },
       async () => {
         protectedOperationRan = true;
@@ -430,6 +430,22 @@ describe("D-07 auditable settlement GO", () => {
     );
     expect(blankCurrency).toEqual({ authorized: false });
     expect(protectedOperationRan).toBe(false);
+
+    for (const legalEntityRefs of [[], ["   "], ["ANARI_OTHER"]]) {
+      const missingOrUnapprovedEntity = await platformStore.withSettlementGoAuthorization(
+        {
+          tenantId: tenant.id,
+          payoutScope: "PAYROLL",
+          resolveScope: async () => ({ currency: "CNY", legalEntityRefs }),
+        },
+        async () => {
+          protectedOperationRan = true;
+          return "must-not-run";
+        },
+      );
+      expect(missingOrUnapprovedEntity).toEqual({ authorized: false });
+      expect(protectedOperationRan).toBe(false);
+    }
 
     // Scope fields are part of the REQUESTED event commitment. Even if a
     // storage object is modified in-memory, an old approval cannot authorize it.
@@ -607,7 +623,7 @@ describe("D-07 auditable settlement GO", () => {
         payoutScope: "PAYROLL",
         resolveScope: async () => {
           scopeResolved = true;
-          return { currency: "CNY" };
+          return { currency: "CNY", legalEntityRefs: ["ANARI_CN"] };
         },
       },
       async () => {
