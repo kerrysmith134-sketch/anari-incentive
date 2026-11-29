@@ -115,7 +115,21 @@ The following source objects still do not persist a sufficiently authoritative l
 
 - Settlement batch lines/batches (`SettlementLine` / `SettlementBatch`).
 
-The remaining unresolved path is settlement-batch operations. Their route resolvers are explicitly fail-closed: they return an empty entity list and both Memory and PostgreSQL authorization adapters reject execution before invoking the operation callback. Strategic-pool cases now have a persisted source binding resolved under lock; historical unbound cases remain NO-GO until remediated. Award-batch and Bounty paths also resolve persisted source bindings under lock; legacy unbound rows still remain NO-GO. Payout category and currency approval are necessary but not sufficient. They remain production NO-GO for multi-entity deployment until their schemas and write paths bind a legal-entity reference to the source obligation and the guard passes that exact reference. Do not infer the legal entity from the tenant's list of allowed entities or accept a payment-time assertion as source ownership evidence.
+The remaining unresolved path is settlement-batch operations. Their route resolvers are explicitly fail-closed: they return an empty entity list and both Memory and PostgreSQL authorization adapters reject execution before invoking the operation callback. Strategic-pool cases now have a persisted source binding resolved under lock; historical unbound cases remain NO-GO until remediated. Award-batch and Bounty paths also resolve persisted source bindings under lock; legacy unbound rows still remain NO-GO. Payout category and currency approval are necessary but not sufficient. Settlement batches remain production NO-GO until every line has a database-verifiable source contract binding and the guard passes that exact reference. Do not infer the legal entity from the tenant's list of allowed entities or accept a payment-time assertion as source ownership evidence.
+
+### Settlement-batch source-binding design gate
+
+The current `amount_ledger` row records `person_id`, `cycle_id` and `currency`, but no employment-contract ID. `settlement_lines` likewise has no contract reference or legal-entity snapshot. `employment_contracts` contains the person, currency, effective dates, status and `legal_entity`; `evaluation_cycles` contains `starts_at` / `ends_at`. However, the employment-contract schema does not enforce non-overlapping ACTIVE contracts per person/currency at the database layer. The Payroll route detects overlaps at runtime, which is not enough to make settlement-line ownership authoritative by itself.
+
+Before opening `SETTLEMENT_BATCH`, implement the following as one vertical slice:
+
+1. In the settlement-batch creation transaction, lock the evaluation-cycle row and the relevant `people` rows, then lock all candidate employment-contract rows. The person-row lock must serialize a concurrent contract insert that references the same person; the contract-row locks must serialize updates to existing effective dates/status.
+2. For every eligible locked ledger entry, require exactly one ACTIVE employment contract matching the same tenant, person and currency whose effective interval overlaps the evaluation cycle. Missing, blank-entity or ambiguous matches reject the whole batch; do not silently pick the latest contract.
+3. Persist both `contract_id` and `legal_entity_ref` on each `settlement_line` in the same transaction. Add a composite tenant/contract foreign key and a database trigger that verifies the contract's person, currency, entity and cycle coverage. A line's source identity, amount, contract and entity must not be editable after the parent batch leaves DRAFT; status/active/acknowledgement workflow fields may still transition under their own rules.
+4. Mirror the exact-one-contract resolver in Memory. The HTTP body must not accept contract IDs or entity references from a caller; they are resolved from platform source records.
+5. Make every batch export/acknowledgement resolver read the persisted line-level entity set under the D-07 execution lock. Legacy lines with no exact contract provenance remain NO-GO until individually reconciled and remediated.
+
+This design avoids putting a caller-selected entity on a batch and handles mixed-entity batches correctly: each line carries its own source contract and entity, while the GO decision must approve the complete distinct entity set.
 
 ## Immutable authorization payload
 
