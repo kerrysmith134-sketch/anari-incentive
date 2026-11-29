@@ -50,7 +50,7 @@ export class PgOutboxSource implements OutboxSource {
 
   /**
    * NPV2-002：平台事务本地提升——outbox_events 有 FORCE RLS 且策略含
-   * platform_admin 旁路；全局队列（跨租户消费）用事务本地提升，短时显式。
+   * platform_admin 旁路；本 worker 的跨租户读写仍必须附带已验签的租户白名单。
    */
   private async platformTx<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
@@ -71,8 +71,8 @@ export class PgOutboxSource implements OutboxSource {
   }
 
   /**
-   * NPV2-023：原子领取——跨租户 FOR UPDATE SKIP LOCKED（平台事务本地
-   * 提升），租约到期前其他 poller 不会重复消费；attempt_count 同步推进。
+   * NPV2-023：原子领取——在显式租户范围内 FOR UPDATE SKIP LOCKED；
+   * 租约到期前其他 poller 不会重复消费；attempt_count 同步推进。
    */
   async claimBatchAtomic(
     input: OutboxClaimContext & { limit: number },
@@ -93,17 +93,23 @@ export class PgOutboxSource implements OutboxSource {
       );
       const claimed: OutboxEvent[] = [];
       for (const row of rows) {
-        await client.query(
+        const updated = await client.query(
           `UPDATE outbox_events
               SET claimed_by = $2, claimed_until = $3,
                   attempt_count = attempt_count + 1
-            WHERE id = $1`,
+            WHERE id = $1 AND tenant_id = $4`,
           [
             row.id,
             input.workerId,
             new Date(Date.now() + input.leaseMs).toISOString(),
+            row.tenant_id,
           ],
         );
+        if (updated.rowCount !== 1) {
+          throw new Error(
+            `OUTBOX_CLAIM_TENANT_MISMATCH:${row.id}:${row.tenant_id}`,
+          );
+        }
         claimed.push({
           id: row.id,
           tenantId: row.tenant_id,
@@ -144,18 +150,26 @@ export class PgOutboxSource implements OutboxSource {
   ): { sql: string; value: string | string[]; empty: boolean } {
     if ("tenantId" in scope && typeof scope.tenantId === "string") {
       return {
-        sql: `tenant_id = $\u007bparameterIndex\u007d::uuid`,
+        sql: "tenant_id = $" + parameterIndex + "::uuid",
         value: scope.tenantId,
         empty: false,
       };
     }
     const tenantIds = "tenantIds" in scope ? scope.tenantIds : undefined;
-    if (!tenantIds || tenantIds.length === 0) {
+    const normalizedTenantIds = [
+      ...new Set(
+        (tenantIds ?? [])
+          .filter((tenant) => typeof tenant === "string")
+          .map((tenant) => tenant.trim())
+          .filter(Boolean),
+      ),
+    ];
+    if (normalizedTenantIds.length === 0) {
       return { sql: "FALSE", value: [], empty: true };
     }
     return {
-      sql: `tenant_id = ANY($\u007bparameterIndex\u007d::uuid[])`,
-      value: [...new Set(tenantIds)],
+      sql: "tenant_id = ANY($" + parameterIndex + "::uuid[])",
+      value: normalizedTenantIds,
       empty: false,
     };
   }
@@ -170,10 +184,15 @@ export class PgOutboxSource implements OutboxSource {
   /** 发布回执必须再次按事件 ID + 租户 ID 定位，避免全局 ID 更新边界松散。 */
   async markPublished(event: Pick<OutboxEvent, "id" | "tenantId">): Promise<void> {
     return this.platformTx(async (client) => {
-      await client.query(
+      const result = await client.query(
         "UPDATE outbox_events SET published_at = now() WHERE id=$1 AND tenant_id=$2",
         [event.id, event.tenantId],
       );
+      if (result.rowCount !== 1) {
+        throw new Error(
+          `OUTBOX_PUBLISH_TENANT_MISMATCH:${event.id}:${event.tenantId}`,
+        );
+      }
     });
   }
 }
