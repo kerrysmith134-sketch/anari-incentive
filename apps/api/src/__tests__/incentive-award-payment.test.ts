@@ -80,8 +80,8 @@ function otherTenantApp(): FastifyInstance {
 
 async function createBatch(
   batchNo: string,
-  lines: Array<{ personId: string; amount: string }>,
-  options: { createdBy?: string; currency?: string } = {},
+  lines: Array<{ personId: string; amount: string; legalEntityRef?: string }>,
+  options: { createdBy?: string; currency?: string; legalEntityRef?: string } = {},
 ): Promise<{ id: string; lines: Array<{ id: string; personId: string; amount: string }> }> {
   return createBatchOn(app, batchNo, lines, options);
 }
@@ -89,8 +89,8 @@ async function createBatch(
 async function createBatchOn(
   target: FastifyInstance,
   batchNo: string,
-  lines: Array<{ personId: string; amount: string }>,
-  options: { createdBy?: string; currency?: string } = {},
+  lines: Array<{ personId: string; amount: string; legalEntityRef?: string }>,
+  options: { createdBy?: string; currency?: string; legalEntityRef?: string } = {},
 ): Promise<{ id: string; lines: Array<{ id: string; personId: string; amount: string }> }> {
   const created = await call(
     "POST",
@@ -103,7 +103,7 @@ async function createBatchOn(
       createdBy: options.createdBy ?? ADMIN,
       lines: lines.map((line) => ({
         ...line,
-        legalEntityRef: "ANARI_CN",
+        legalEntityRef: line.legalEntityRef ?? options.legalEntityRef ?? "ANARI_CN",
       })),
     },
     target,
@@ -170,7 +170,7 @@ function payment(
       ? { creditAccount: overrides.creditAccount }
       : {}),
     ...(overrides.failureCode ? { failureCode: overrides.failureCode } : {}),
-    legalEntityId: overrides.legalEntityId ?? "ANARI_CN",
+    ...(overrides.legalEntityId ? { legalEntityId: overrides.legalEntityId } : {}),
     ...(overrides.accountingPeriod
       ? { accountingPeriod: overrides.accountingPeriod }
       : {}),
@@ -795,7 +795,7 @@ describe("incentive award payments: tenant isolation", () => {
 describe("incentive award payments: historical receipts in reconciliation", () => {
   it("returns every PAID, FAILED and RETURNED receipt, newest first", async () => {
     const batch = await createBatch("PAY-HIST-1", [
-      { personId: MEMBER, amount: "300" },
+      { personId: MEMBER, amount: "300", legalEntityRef: "LE-CN-02" },
       { personId: ADMIN, amount: "200" },
     ]);
     await promote(batch.id);
@@ -809,7 +809,7 @@ describe("incentive award payments: historical receipts in reconciliation", () =
             status: "FAILED",
             failureCode: "R01",
             paidAt: "2026-11-03T09:00:00.000Z",
-            legalEntityId: "LE-CN-01",
+            legalEntityId: "LE-CN-02",
             accountingPeriod: "2026-11",
           }),
         ])
@@ -891,7 +891,7 @@ describe("incentive award payments: historical receipts in reconciliation", () =
       personId: MEMBER,
       status: "FAILED",
       failureCode: "R01",
-      legalEntityId: "LE-CN-01",
+      legalEntityId: "LE-CN-02",
       accountingPeriod: "2026-11",
     });
     expect(payments[3]).toMatchObject({
@@ -1210,7 +1210,7 @@ describe("migration 119: acknowledgement gate", () => {
 describe("migration 119: idempotency includes ledger dimensions", () => {
   it("replays identical dimensions but rejects any changed dimension", async () => {
     const batch = await createBatch("IDEM-DIMS", [
-      { personId: MEMBER, amount: "125" },
+      { personId: MEMBER, amount: "125", legalEntityRef: "LE-CN-01" },
     ]);
     await promote(batch.id);
     const lineId = batch.lines[0]!.id;
@@ -1233,12 +1233,19 @@ describe("migration 119: idempotency includes ledger dimensions", () => {
     expect(replay.status).toBe(200);
     expect(replay.body.data.payments[0].id).toBe(paymentId);
 
-    for (const changed of [
+    const spoofedEntity = await pay(batch.id, [
       payment(lineId, "DIMS-1", "125", {
         legalEntityId: "LE-CN-02",
         accountingPeriod: "2026-11",
         creditAccount: "PAYABLE",
       }),
+    ]);
+    expect(spoofedEntity.status).toBe(409);
+    expect(spoofedEntity.body.error.message).toMatch(
+      /AWARD_PAYMENT_LEGAL_ENTITY_MISMATCH/,
+    );
+
+    for (const changed of [
       payment(lineId, "DIMS-1", "125", {
         legalEntityId: "LE-CN-01",
         accountingPeriod: "2026-12",
