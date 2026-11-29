@@ -439,3 +439,32 @@ describe("LG-06 statutory deduction type classification", () => {
     });
   });
 });
+
+
+describe("equity exercise monetary precision", () => {
+  it("rounds strike price × units to six decimals using HALF_UP", async () => {
+    const grant = await platformStore.createEquityGrant({
+      tenantId: "tenant-demo",
+      personId: OWNER,
+      grantCode: `EQ-ROUND-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "100",
+      strikePrice: "1.234567",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00.000Z",
+      vestingStart: "2025-01-01T00:00:00.000Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    const exercise = await platformStore.createEquityExercise({
+      tenantId: "tenant-demo",
+      grantId: grant.id,
+      units: "1.234567",
+      requestedBy: OWNER,
+    });
+
+    // 1.234567 × 1.234567 = 1.524155677489;
+    // six-decimal HALF_UP is 1.524156, not truncated 1.524155.
+    expect(exercise.totalCost).toBe("1.524156");
+  });
+});
