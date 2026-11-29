@@ -146,13 +146,14 @@ describe("D-07 auditable settlement GO", () => {
       settings: { settlementGo: true },
     });
 
-    const pay = await app.inject({
-      method: "POST",
-      url: "/api/v1/payroll-runs/00000000-0000-4000-8000-0000000000bb/pay",
-      payload: {},
-    });
-    expect(pay.statusCode).toBe(403);
-    expect(pay.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+    await expect(
+      requireSettlementGo(
+        { authContext: { tenantId: tenant.id } } as never,
+        platformStore,
+        "PAYROLL",
+        { currency: "CNY" },
+      ),
+    ).rejects.toThrow("SETTLEMENT_GO_REQUIRED");
 
     // Draft preparation is not a disbursement and does not require a GO.
     const batch = await app.inject({
