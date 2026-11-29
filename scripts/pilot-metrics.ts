@@ -145,7 +145,7 @@ export interface PilotMetricsReport {
     rate: number | null;
     verdict: PilotVerdict;
   };
-  /** 任一硬性指标 FAIL 即整体不通过（N/A 视为尚不可测，不判 FAIL 但会披露）。 */
+  /** 五项总体试点门禁必须全部 PASS；N/A 表示证据不足，不得用于 GO。角色分层小样本 N/A 仅作披露。 */
   pass: boolean;
 }
 
@@ -554,13 +554,17 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
         ? "PASS"
         : "FAIL";
 
-  const verdicts: PilotVerdict[] = [
+  // N/A is not a successful acceptance result. A pilot cannot be GO when
+  // financial, evidence coverage, supplement, review, or dispute evidence is
+  // unmeasurable. Small-role N/A remains informational because only the
+  // overall coverage verdict participates in this gate.
+  const pass = [
     financialVerdict,
     overallVerdict,
     supplementVerdict,
     reviewVerdict,
     disputeVerdict,
-  ];
+  ].every((verdict) => verdict === "PASS");
 
   return {
     cycleId: input.cycle.id,
@@ -588,13 +592,13 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       samples: supplementSamples.length,
       medianMinutes: supplementMedian,
       verdict: supplementVerdict,
-      note: "口径：claim.submittedAt → 同工作包首份证据 createdAt（仅统计有证据之后的样本）。",
+      note: "口径：claim.submittedAt → claim.evidenceRefs 引用且 createdAt 不早于提交时间的首份证据（仅统计可计算样本）。",
     },
     review: {
       samples: reviewSamples.length,
       medianMinutes: reviewMedian,
       verdict: reviewVerdict,
-      note: "口径：草案 createdAt → 独立决定 createdAt（含等待，口径保守）。",
+      note: "口径：优先 reviewStartedAt → 独立决定 createdAt；缺失时回退到决定前最近草案 createdAt。",
     },
     dispute: {
       disputed,
@@ -602,6 +606,6 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       rate: disputeRate,
       verdict: disputeVerdict,
     },
-    pass: !verdicts.includes("FAIL"),
+    pass,
   };
 }

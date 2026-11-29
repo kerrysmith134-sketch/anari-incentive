@@ -66,20 +66,20 @@ DATABASE_URL=postgres://... npm run pilot:import -- --cycle <cycleId> --orders f
 DATABASE_URL=postgres://... npm run pilot:report -- --cycle <cycleId> [--json]
 ```
 
-输出五项对照审计阈值（任一 FAIL → exit 1）：
+输出五项总体门禁：五项必须全部 PASS（任一 FAIL 或 N/A → exit 1）。唯一例外是证据覆盖的角色分层样本 <3：该分层 N/A 仅作披露，不单独阻断；总体证据覆盖仍必须 PASS：
 
 | 指标 | 口径 | 阈值 |
 |---|---|---|
 | 财务差异 | 本周期明确标注 `payload.cycleId` 的 POSTED 且 `qualityStatus=VALID` 的 `GROSS_PROFIT` 事实按 `orderId` 汇总，与每个订单最新的 FORMAL APPROVED/LOCKED 运行快照 `inputSnapshot.order.grossProfit` 逐单对账；任何 POSTED 的 STALE/CONFLICTED/UNVERIFIED/INVALID/MISSING 事实均阻断；订单集合必须完全一致。POSTED 且 VALID 的 `REVENUE`/`COST`/`REFUND` 仅作桥接披露；DRAFT 排除；1e6 微单位整数运算 | 每单差异 = 0 |
-| 证据覆盖 | 周期窗口内申报中「有 evidenceRefs 或该工作包有证据节点」的比例，按责任角色分层（角色样本 <3 标 N/A） | ≥ 70%（分层） |
-| 员工补证 | 申报 `submittedAt` → 同工作包首份证据 `createdAt` 的中位分钟数 | ≤ 30 min |
-| 经理复核 | 草案 `createdAt` → 独立决定 `createdAt` 的中位分钟数（含等待，口径保守） | ≤ 2 h |
-| 争议率 | 窗口内 `DISPUTED` 申报 / 申报总数 | < 10% |
+| 证据覆盖 | 周期窗口内申报中「有 evidenceRefs 或有明确 claimId 关联证据」的比例；总体及样本 ≥3 的角色分层分别核验 | 总体及可测角色均 ≥ 70% |
+| 员工补证 | 申报 `submittedAt` → `evidenceRefs` 引用且不早于提交时间的首份证据 `createdAt`；取中位数 | ≤ 30 min，必须有样本 |
+| 经理复核 | 优先 `reviewStartedAt` → 独立决定 `createdAt`；缺少前者时回退为决定前最近草案 `createdAt`；取中位数 | ≤ 2 h，必须有样本 |
+| 争议率 | 周期窗口内 `APPEALED` 申报 / 申报总数（当前 ClaimStatus 的争议状态） | < 10%，必须有申报样本 |
 
 试点 CLI 只把 `payload.cycleId` 精确等于目标周期的财务事实送入指标计算；
 不会用“期间重叠”兜底纳入同月其它订单。缺少周期归属的事实不会参与本次报告。
 申报按 `createdAt` 落在周期窗口 `[startsAt, endsAt]` 内计数（申报本身不带
-cycleId）。
+cycleId）。总体五项中任一指标为 N/A，说明该业务环节尚未被本轮试点证明，不能据此判定 GO；角色分层的小样本 N/A 不同，此项仅披露，整体覆盖率及可测角色分层必须达标。
 
 试点财务门禁明确针对**毛利**：只有 `qualityStatus=VALID` 且 `recognitionStatus=POSTED` 的事实参与逐单汇总；任一 POSTED 的质量状态不是 VALID 都会阻断，不会因为它未被计入金额而被静默忽略。
 `GROSS_PROFIT` 与计算运行逐订单核对；`REVENUE`
@@ -101,7 +101,7 @@ npm run shadow:settle -- --engine <engine.json> --finance <finance.csv> [--toler
 
 ## 5. GO 判定
 
-- `pilot:report` 结论 PASS；
+- `pilot:report` 五项总体指标全部 PASS（任何总体指标 N/A 均不放行）；
 - `shadow:settle` exit 0（财务差异=0）；
 - 争议率超标时需有经批准的整改决议（记录到任务/审计）。
 

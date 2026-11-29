@@ -111,6 +111,52 @@ describe("AUD-022 pilot metrics", () => {
     expect(report.pass).toBe(true);
   });
 
+  it("N/A 总体指标不得放行试点 GO；小样本角色分层 N/A 不单独阻断", () => {
+    const noClaims = computePilotMetrics(
+      baseInputs({
+        claims: [],
+        workPackages: [],
+        evidence: [],
+        drafts: [],
+        decisions: [],
+      }),
+    );
+    expect(noClaims.financial.verdict).toBe("PASS");
+    expect(noClaims.evidenceCoverage.overall.verdict).toBe("N/A");
+    expect(noClaims.supplement.verdict).toBe("N/A");
+    expect(noClaims.review.verdict).toBe("N/A");
+    expect(noClaims.dispute.verdict).toBe("N/A");
+    expect(noClaims.pass).toBe(false);
+
+    const noReview = computePilotMetrics(baseInputs({ decisions: [] }));
+    expect(noReview.evidenceCoverage.overall.verdict).toBe("PASS");
+    expect(noReview.supplement.verdict).toBe("PASS");
+    expect(noReview.review.verdict).toBe("N/A");
+    expect(noReview.dispute.verdict).toBe("PASS");
+    expect(noReview.pass).toBe(false);
+
+    const noSupplement = computePilotMetrics(
+      baseInputs({
+        claims: baseInputs().claims.map((claim) => ({
+          ...claim,
+          // Evidence was attached before submission: coverage exists, but no
+          // post-submission supplement-duration sample can be measured.
+          submittedAt: "2026-10-20T00:00:00.000Z",
+        })),
+      }),
+    );
+    expect(noSupplement.evidenceCoverage.overall.verdict).toBe("PASS");
+    expect(noSupplement.supplement.verdict).toBe("N/A");
+    expect(noSupplement.review.verdict).toBe("PASS");
+    expect(noSupplement.dispute.verdict).toBe("PASS");
+    expect(noSupplement.pass).toBe(false);
+
+    const cleanSmallSample = computePilotMetrics(baseInputs());
+    expect(cleanSmallSample.evidenceCoverage.byRole.OWNER?.verdict).toBe("N/A");
+    expect(cleanSmallSample.evidenceCoverage.overall.verdict).toBe("PASS");
+    expect(cleanSmallSample.pass).toBe(true);
+  });
+
   it("无正式运行 → 财务 FAIL；差异非零 → FAIL（微单位整数判定）", () => {
     const noRun = computePilotMetrics(baseInputs({ benchmarkRuns: [] }));
     expect(noRun.financial.verdict).toBe("FAIL");
