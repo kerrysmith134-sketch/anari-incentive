@@ -182,6 +182,9 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         if (!/^[0-9a-f]{64}$/.test(payloadHash)) {
           throw new ConflictError("SETTLEMENT_GO_PAYLOAD_HASH_INVALID");
         }
+        if (payloadHash !== sha256(input.payload).replace(/^sha256:/, "")) {
+          throw new ConflictError("SETTLEMENT_GO_PAYLOAD_HASH_MISMATCH");
+        }
         const existing = [...this.settlementGoRequests.values()].find(
           (item) =>
             item.tenantId === input.tenantId &&

@@ -938,6 +938,47 @@ export type ConsumeApprovalRequestBody = z.infer<
   typeof consumeApprovalRequestSchema
 >;
 
+const settlementGoOrderSummarySchema = z.object({
+  orderId: z.string().trim().min(1).max(120),
+  declaredMicros: z.string().regex(/^-?\\d+$/),
+  runMicros: z.string().regex(/^-?\\d+$/),
+  deltaMicros: z.string().regex(/^-?\\d+$/),
+  verdict: z.literal("PASS"),
+});
+export const settlementGoAcceptanceReportSummarySchema = z.object({
+  cycleId: z.string().trim().min(1).max(120),
+  generatedAt: z.string().datetime(),
+  pass: z.literal(true),
+  orderCount: z.number().int().min(5).max(10),
+  financial: z.object({
+    verdict: z.literal("PASS"),
+    deltaMicros: z.string().regex(/^-?\\d+$/),
+    byOrder: z.array(settlementGoOrderSummarySchema).min(5).max(10),
+  }),
+  evidenceCoverage: z.object({
+    verdict: z.literal("PASS"),
+    covered: z.number().int().nonnegative(),
+    total: z.number().int().positive(),
+    rate: z.number().min(0).max(1),
+  }),
+  supplement: z.object({
+    verdict: z.literal("PASS"),
+    samples: z.number().int().positive(),
+    medianMinutes: z.number().nonnegative(),
+  }),
+  review: z.object({
+    verdict: z.literal("PASS"),
+    samples: z.number().int().positive(),
+    medianMinutes: z.number().nonnegative(),
+  }),
+  dispute: z.object({
+    verdict: z.literal("PASS"),
+    disputed: z.number().int().nonnegative(),
+    appealCases: z.number().int().nonnegative(),
+    total: z.number().int().positive(),
+    rate: z.number().min(0).max(1),
+  }),
+});
 export const createSettlementGoRequestSchema = z.object({
   pilotCycleId: z.string().trim().min(1).max(120),
   periodStart: z.string().length(10),
@@ -947,7 +988,7 @@ export const createSettlementGoRequestSchema = z.object({
   currency: z.string().regex(/^[A-Z]{3}$/),
   sourceSnapshotHash: z.string().regex(/^[0-9a-f]{64}$/),
   evidenceManifestHash: z.string().regex(/^[0-9a-f]{64}$/),
-  acceptanceReportHash: z.string().regex(/^[0-9a-f]{64}$/),
+  acceptanceReportSummary: settlementGoAcceptanceReportSummarySchema,
   validUntil: z.string().datetime(),
   rationale: z.string().trim().min(20).max(2000),
   idempotencyKey: z.string().min(8).max(128),

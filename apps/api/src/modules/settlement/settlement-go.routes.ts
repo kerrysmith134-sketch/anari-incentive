@@ -71,6 +71,35 @@ export function registerSettlementGoRoutes(deps: {
       ) {
         throw new SettlementGoValidationError("period dates are invalid or reversed");
       }
+      const summary = body.acceptanceReportSummary;
+      const summaryAgeMs = nowMs - Date.parse(summary.generatedAt);
+      const ratioMatches = (actual: number, numerator: number, denominator: number) =>
+        Math.abs(actual - numerator / denominator) <= 0.000001;
+      if (
+        summary.cycleId !== body.pilotCycleId ||
+        !Number.isFinite(Date.parse(summary.generatedAt)) ||
+        summaryAgeMs < -60_000 ||
+        summaryAgeMs > 7 * 24 * 60 * 60 * 1000 ||
+        summary.orderCount !== summary.financial.byOrder.length ||
+        summary.financial.deltaMicros !== "0" ||
+        summary.financial.byOrder.some((order) =>
+          order.deltaMicros !== "0" || order.declaredMicros !== order.runMicros
+        ) ||
+        new Set(summary.financial.byOrder.map((order) => order.orderId)).size !== summary.orderCount ||
+        summary.evidenceCoverage.covered > summary.evidenceCoverage.total ||
+        summary.evidenceCoverage.rate < 0.7 ||
+        !ratioMatches(summary.evidenceCoverage.rate, summary.evidenceCoverage.covered, summary.evidenceCoverage.total) ||
+        summary.supplement.medianMinutes > 30 ||
+        summary.review.medianMinutes > 120 ||
+        summary.dispute.disputed > summary.dispute.total ||
+        summary.dispute.rate >= 0.1 ||
+        !ratioMatches(summary.dispute.rate, summary.dispute.disputed, summary.dispute.total)
+      ) {
+        throw new SettlementGoValidationError(
+          "acceptance report must be recent, match the pilot cycle, contain 5-10 uniquely reconciled orders, and show all five overall gates PASS",
+        );
+      }
+      const acceptanceReportHash = sha256(summary).replace(/^sha256:/, "");
       const tenantId = tenantOf(request);
       const persons = await platformStore.listPersons(tenantId);
       const requester = persons.find((person) => person.id === requesterPersonId);
@@ -86,7 +115,8 @@ export function registerSettlementGoRoutes(deps: {
         currency: body.currency,
         sourceSnapshotHash: body.sourceSnapshotHash,
         evidenceManifestHash: body.evidenceManifestHash,
-        acceptanceReportHash: body.acceptanceReportHash,
+        acceptanceReportHash,
+        acceptanceReportSummary: summary,
         validUntil: body.validUntil,
         rationale: body.rationale,
       };

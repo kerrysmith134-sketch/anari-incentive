@@ -247,6 +247,9 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
       if (!/^[0-9a-f]{64}$/.test(payloadHash)) {
         throw new ConflictError("SETTLEMENT_GO_PAYLOAD_HASH_INVALID");
       }
+      if (payloadHash !== sha256(input.payload).replace(/^sha256:/, "")) {
+        throw new ConflictError("SETTLEMENT_GO_PAYLOAD_HASH_MISMATCH");
+      }
       return this.transactionFor(input.tenantId, async (client) => {
         const { rows: tenantRows } = await client.query(
           "SELECT settings FROM tenants WHERE id=$1 FOR UPDATE",

@@ -33,12 +33,14 @@ The immutable request payload includes:
 
 - pilot cycle identifier and accounting period;
 - legal-entity roster and currency;
-- source snapshot SHA-256;
-- evidence-manifest SHA-256;
-- pilot acceptance report SHA-256;
+- source snapshot SHA-256 and evidence-manifest SHA-256;
+- a structured acceptance summary covering 5–10 individually reconciled orders, financial delta, evidence coverage, supplement time, review time, dispute rate, verdicts and report generation time;
+- the SHA-256 of that summary, computed by the API rather than supplied by the requester;
 - validity end and rationale.
 
-These hashes bind approval to the evidence package that reviewers are expected to retain. The API validates hash syntax and payload consistency; it does **not** fetch the underlying files or independently prove that a report says PASS. Finance, management, and legal reviewers must verify the original, retained artifacts and the complete pilot gate results before approving. A green CI run is not a pilot PASS.
+The API rejects a stale summary (older than 7 days), a cycle mismatch, fewer than 5 or more than 10 orders, duplicate order IDs, any non-zero financial delta, evidence coverage below 70%, missing or over-threshold supplement/review samples, dispute rate at or above 10%, or any non-PASS overall verdict. The complete structured summary is persisted in the immutable request payload for each approver to inspect.
+
+These checks validate the submitted summary's structure and arithmetic; they do **not** fetch the underlying ERP exports, evidence objects or source manifest, nor prove those source files are authentic. Finance, management and legal reviewers must verify the source snapshot and evidence-manifest hashes against independently retained artifacts before approving. A green CI run is not a pilot PASS.
 
 ## Scope limitation
 

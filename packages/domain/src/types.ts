@@ -847,6 +847,27 @@ export interface ApprovalDecision {
 export type SettlementGoRequestStatus = "PENDING" | "ACTIVE" | "REJECTED" | "REVOKED" | "EXPIRED";
 export type SettlementGoApprovalRole = "FINANCE" | "MANAGEMENT" | "LEGAL";
 export type SettlementGoApprovalDecision = "APPROVE" | "REJECT";
+export interface SettlementGoAcceptanceReportSummary {
+  cycleId: string;
+  generatedAt: string;
+  pass: true;
+  orderCount: number;
+  financial: {
+    verdict: "PASS";
+    deltaMicros: string;
+    byOrder: Array<{
+      orderId: string;
+      declaredMicros: string;
+      runMicros: string;
+      deltaMicros: string;
+      verdict: "PASS";
+    }>;
+  };
+  evidenceCoverage: { verdict: "PASS"; covered: number; total: number; rate: number };
+  supplement: { verdict: "PASS"; samples: number; medianMinutes: number };
+  review: { verdict: "PASS"; samples: number; medianMinutes: number };
+  dispute: { verdict: "PASS"; disputed: number; appealCases: number; total: number; rate: number };
+}
 export interface SettlementGoRequestPayload {
   scopeMode: "TENANT_WIDE";
   pilotCycleId: string;
@@ -857,6 +878,7 @@ export interface SettlementGoRequestPayload {
   sourceSnapshotHash: string;
   evidenceManifestHash: string;
   acceptanceReportHash: string;
+  acceptanceReportSummary: SettlementGoAcceptanceReportSummary;
   validUntil: string;
   rationale: string;
 }
