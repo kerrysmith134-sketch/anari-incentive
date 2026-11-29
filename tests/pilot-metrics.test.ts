@@ -255,6 +255,100 @@ describe("AUD-022 pilot metrics", () => {
     expect(mixed.financial.detail).toContain("mixed");
   });
 
+  it("fails closed for every non-VALID POSTED financial fact quality state", () => {
+    for (const qualityStatus of [
+      "STALE",
+      "CONFLICTED",
+      "UNVERIFIED",
+      "MISSING",
+      "INVALID",
+    ]) {
+      const report = computePilotMetrics(
+        baseInputs({
+          facts: [
+            {
+              amount: "100000",
+              currency: "CNY",
+              qualityStatus,
+              factType: "GROSS_PROFIT",
+              postingStatus: "POSTED",
+              orderId: "SO-001",
+              payload: { cycleId: CYCLE.id },
+            },
+          ],
+        }),
+      );
+      expect(report.financial.verdict, qualityStatus).toBe("FAIL");
+      expect(report.financial.detail).toContain("qualityStatus=VALID");
+      expect(report.financial.detail).toContain(`SO-001:${qualityStatus}`);
+      expect(report.pass).toBe(false);
+    }
+  });
+
+  it("does not let non-VALID POSTED bridge facts inflate bridge totals", () => {
+    const report = computePilotMetrics(
+      baseInputs({
+        facts: [
+          {
+            amount: "100000",
+            currency: "CNY",
+            qualityStatus: "VALID",
+            factType: "GROSS_PROFIT",
+            postingStatus: "POSTED",
+            orderId: "SO-001",
+            payload: { cycleId: CYCLE.id },
+          },
+          {
+            amount: "900000",
+            currency: "CNY",
+            qualityStatus: "CONFLICTED",
+            factType: "REVENUE",
+            postingStatus: "POSTED",
+            orderId: "SO-001",
+            payload: { cycleId: CYCLE.id },
+          },
+        ],
+      }),
+    );
+
+    expect(report.financial.verdict).toBe("FAIL");
+    expect(report.financial.bridgeByType.REVENUE?.postedCount).toBe(0);
+    expect(report.financial.bridgeByType.REVENUE?.qualityRejectedCount).toBe(1);
+    expect(report.financial.bridgeByType.REVENUE?.totalMicros).toBe("0");
+    expect(report.financial.detail).toContain("SO-001:CONFLICTED");
+  });
+
+  it("keeps DRAFT facts out of the gate even when their quality is not VALID", () => {
+    const report = computePilotMetrics(
+      baseInputs({
+        facts: [
+          {
+            amount: "100000",
+            currency: "CNY",
+            qualityStatus: "VALID",
+            factType: "GROSS_PROFIT",
+            postingStatus: "POSTED",
+            orderId: "SO-001",
+            payload: { cycleId: CYCLE.id },
+          },
+          {
+            amount: "777777",
+            currency: "USD",
+            qualityStatus: "UNVERIFIED",
+            factType: "GROSS_PROFIT",
+            postingStatus: "DRAFT",
+            orderId: "SO-001",
+            payload: { cycleId: CYCLE.id },
+          },
+        ],
+      }),
+    );
+
+    expect(report.financial.verdict).toBe("PASS");
+    expect(report.financial.draftExcluded).toBe(1);
+    expect(report.financial.declaredMicros).toBe("100000000000");
+  });
+
   it("reconciles every pilot order against its own latest FORMAL run", () => {
     const report = computePilotMetrics(
       baseInputs({

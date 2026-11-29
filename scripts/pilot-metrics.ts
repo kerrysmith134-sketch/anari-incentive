@@ -182,10 +182,9 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
 
   // 1) 财务差异：逐订单匹配。仅 POSTED GROSS_PROFIT 与同一订单最新正式运行比较；
   // REVENUE/COST/REFUND 等单独桥接披露，禁止把收入与毛利相加造成双重计算。
-  const cycleFacts = input.facts.filter((fact) => {
-    if (fact.qualityStatus === "INVALID" || fact.qualityStatus === "MISSING") return false;
-    return fact.payload?.cycleId === input.cycle.id;
-  });
+  const cycleFacts = input.facts.filter(
+    (fact) => fact.payload?.cycleId === input.cycle.id,
+  );
   let declaredMicros = 0n;
   let runMicros = 0n;
   let factError: string | undefined;
@@ -206,11 +205,21 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
   }
 
   const postedFacts = cycleFacts.filter((fact) => postingStatusOf(fact) === "POSTED");
+  const qualityRejectedPostedFacts = postedFacts.filter(
+    (fact) => fact.qualityStatus !== "VALID",
+  );
+  if (qualityRejectedPostedFacts.length > 0) {
+    const rejected = qualityRejectedPostedFacts
+      .map((fact) => `${fact.orderId?.trim() || fact.id || "unknown-order"}:${fact.qualityStatus}`)
+      .sort();
+    factError =
+      `POSTED financial facts must have qualityStatus=VALID; rejected ${rejected.join(", ")}`;
+  }
   if (postedFacts.some((fact) => !fact.currency?.trim())) {
-    factError = "POSTED financial facts are missing currency";
+    factError = [factError, "POSTED financial facts are missing currency"].filter(Boolean).join("; ");
   }
   if (postedFacts.some((fact) => !fact.orderId?.trim())) {
-    factError = "POSTED financial facts are missing orderId";
+    factError = [factError, "POSTED financial facts are missing orderId"].filter(Boolean).join("; ");
   }
   const factCurrencies = new Set(
     postedFacts.map((fact) => fact.currency.trim().toUpperCase()).filter(Boolean),
@@ -221,7 +230,13 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
 
   const bridgeByType: Record<
     string,
-    { count: number; postedCount: number; draftCount: number; totalMicros: string }
+    {
+      count: number;
+      postedCount: number;
+      draftCount: number;
+      qualityRejectedCount: number;
+      totalMicros: string;
+    }
   > = {};
   let draftExcluded = 0;
   const postedGrossProfitByOrder = new Map<string, bigint>();
@@ -233,7 +248,11 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
         draftExcluded += 1;
         continue;
       }
-      if (postingStatus !== "POSTED" || !fact.orderId?.trim()) continue;
+      if (
+        postingStatus !== "POSTED" ||
+        fact.qualityStatus !== "VALID" ||
+        !fact.orderId?.trim()
+      ) continue;
       try {
         const orderId = fact.orderId.trim();
         postedGrossProfitByOrder.set(
@@ -251,19 +270,24 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       count: 0,
       postedCount: 0,
       draftCount: 0,
+      qualityRejectedCount: 0,
       totalMicros: "0",
     };
     summary.count += 1;
     if (postingStatus === "DRAFT") {
       summary.draftCount += 1;
     } else if (postingStatus === "POSTED") {
-      summary.postedCount += 1;
-      try {
-        summary.totalMicros = String(
-          BigInt(summary.totalMicros) + amountToMicros(fact.amount),
-        );
-      } catch (error) {
-        factError = (error as Error).message;
+      if (fact.qualityStatus !== "VALID") {
+        summary.qualityRejectedCount += 1;
+      } else {
+        summary.postedCount += 1;
+        try {
+          summary.totalMicros = String(
+            BigInt(summary.totalMicros) + amountToMicros(fact.amount),
+          );
+        } catch (error) {
+          factError = (error as Error).message;
+        }
       }
     }
     bridgeByType[type] = summary;

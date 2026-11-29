@@ -70,7 +70,7 @@ DATABASE_URL=postgres://... npm run pilot:report -- --cycle <cycleId> [--json]
 
 | 指标 | 口径 | 阈值 |
 |---|---|---|
-| 财务差异 | 本周期明确标注 `payload.cycleId` 的 POSTED `GROSS_PROFIT` 事实按 `orderId` 汇总，与每个订单最新的 FORMAL APPROVED/LOCKED 运行快照 `inputSnapshot.order.grossProfit` 逐单对账；订单集合必须完全一致。POSTED `REVENUE`/`COST`/`REFUND` 仅作为桥接披露，绝不与毛利相加；DRAFT 排除；1e6 微单位整数运算 | 每单差异 = 0 |
+| 财务差异 | 本周期明确标注 `payload.cycleId` 的 POSTED 且 `qualityStatus=VALID` 的 `GROSS_PROFIT` 事实按 `orderId` 汇总，与每个订单最新的 FORMAL APPROVED/LOCKED 运行快照 `inputSnapshot.order.grossProfit` 逐单对账；任何 POSTED 的 STALE/CONFLICTED/UNVERIFIED/INVALID/MISSING 事实均阻断；订单集合必须完全一致。POSTED 且 VALID 的 `REVENUE`/`COST`/`REFUND` 仅作桥接披露；DRAFT 排除；1e6 微单位整数运算 | 每单差异 = 0 |
 | 证据覆盖 | 周期窗口内申报中「有 evidenceRefs 或该工作包有证据节点」的比例，按责任角色分层（角色样本 <3 标 N/A） | ≥ 70%（分层） |
 | 员工补证 | 申报 `submittedAt` → 同工作包首份证据 `createdAt` 的中位分钟数 | ≤ 30 min |
 | 经理复核 | 草案 `createdAt` → 独立决定 `createdAt` 的中位分钟数（含等待，口径保守） | ≤ 2 h |
@@ -81,7 +81,8 @@ DATABASE_URL=postgres://... npm run pilot:report -- --cycle <cycleId> [--json]
 申报按 `createdAt` 落在周期窗口 `[startsAt, endsAt]` 内计数（申报本身不带
 cycleId）。
 
-试点财务门禁明确针对**毛利**：`GROSS_PROFIT` 与计算运行逐订单核对；`REVENUE`
+试点财务门禁明确针对**毛利**：只有 `qualityStatus=VALID` 且 `recognitionStatus=POSTED` 的事实参与逐单汇总；任一 POSTED 的质量状态不是 VALID 都会阻断，不会因为它未被计入金额而被静默忽略。
+${anchorText}`REVENUE`
 是收入确认金额，不等价于毛利，不能与 `GROSS_PROFIT` 直接相加。每个非冲销
 FORMAL 运行必须为 APPROVED/LOCKED；每个订单只取按 `lockedAt/calculatedAt/createdAt`
 排序后的最新正式运行。存在未定稿正式运行、财务事实订单缺少对应运行、或运行订单缺少
