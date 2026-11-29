@@ -20,7 +20,7 @@ import {
   tenantOf,
   idOf,
   requireActorRequired,
-  requireSettlementGo,
+  withSettlementGoExecution,
 } from "../../http-helpers.js";
 
 export function registerSettlementExportRoutes(deps: {
@@ -54,35 +54,40 @@ export function registerSettlementExportRoutes(deps: {
     // D-07：结算导出必须匹配该结算批次的批准币种范围。
     const body = parse(recordSettlementExportSchema, request.body);
     const batch = await storeFor(request).getSettlementBatch(idOf(request));
-    await requireSettlementGo(request, platformStore, "SETTLEMENT_BATCH", {
-      currency: batch.currency,
-    });
-    if (
-      !["EXPORTED", "ACKNOWLEDGED", "ADJUSTMENT_REQUIRED"].includes(
-        batch.status,
-      )
-    ) {
-      throw new ConflictError(
-        `SETTLEMENT_BATCH_NOT_EXPORTED: ${batch.status}`,
-      );
-    }
-    const csv = settlementCsv(batch, batch.lines ?? []);
-    const exportedBy = requireActorRequired(
+    return withSettlementGoExecution(
       request,
-      body.exportedBy,
-      "exporting a settlement batch",
-    );
-    return reply.status(201).send(
-      data(
-        await platformStore.createSettlementExport({
-          tenantId: tenantOf(request),
-          batchId: batch.id,
-          exportRef: body.exportRef ?? `EXPORT-${batch.batchNo}-${Date.now()}`,
-          exportHash: sha256(csv),
-          exportedBy,
-        }),
-        request,
-      ),
+      platformStore,
+      "SETTLEMENT_BATCH",
+      async () => {
+        if (
+          !["EXPORTED", "ACKNOWLEDGED", "ADJUSTMENT_REQUIRED"].includes(
+            batch.status,
+          )
+        ) {
+          throw new ConflictError(
+            `SETTLEMENT_BATCH_NOT_EXPORTED: ${batch.status}`,
+          );
+        }
+        const csv = settlementCsv(batch, batch.lines ?? []);
+        const exportedBy = requireActorRequired(
+          request,
+          body.exportedBy,
+          "exporting a settlement batch",
+        );
+        return reply.status(201).send(
+          data(
+            await platformStore.createSettlementExport({
+              tenantId: tenantOf(request),
+              batchId: batch.id,
+              exportRef: body.exportRef ?? `EXPORT-${batch.batchNo}-${Date.now()}`,
+              exportHash: sha256(csv),
+              exportedBy,
+            }),
+            request,
+          ),
+        );
+      },
+      { currency: batch.currency },
     );
   });
 
@@ -116,18 +121,22 @@ export function registerSettlementExportRoutes(deps: {
       idOf(request),
     );
     const batch = await storeFor(request).getSettlementBatch(exportRecord.batchId);
-    await requireSettlementGo(request, platformStore, "SETTLEMENT_BATCH", {
-      currency: batch.currency,
-    });
     const body = parse(acknowledgeSettlementExportSchema, request.body);
-    return data(
-      await platformStore.acknowledgeSettlementExport({
-        tenantId: tenantOf(request),
-        exportId: idOf(request),
-        externalReference: body.externalReference,
-        acknowledgedAt: body.acknowledgedAt,
-      }),
+    return withSettlementGoExecution(
       request,
+      platformStore,
+      "SETTLEMENT_BATCH",
+      async () =>
+        data(
+          await platformStore.acknowledgeSettlementExport({
+            tenantId: tenantOf(request),
+            exportId: idOf(request),
+            externalReference: body.externalReference,
+            acknowledgedAt: body.acknowledgedAt,
+          }),
+          request,
+        ),
+      { currency: batch.currency },
     );
   });
   };
