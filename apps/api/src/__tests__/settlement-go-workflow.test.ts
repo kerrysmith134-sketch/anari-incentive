@@ -46,6 +46,30 @@ function setup() {
   return { platformStore, makeApp };
 }
 
+function acceptanceSummary(cycleId: string) {
+  return {
+    cycleId,
+    generatedAt: new Date().toISOString(),
+    pass: true as const,
+    orderCount: 5,
+    financial: {
+      verdict: "PASS" as const,
+      deltaMicros: "0",
+      byOrder: Array.from({ length: 5 }, (_, index) => ({
+        orderId: `${cycleId}-ORDER-${index + 1}`,
+        declaredMicros: "100000000",
+        runMicros: "100000000",
+        deltaMicros: "0",
+        verdict: "PASS" as const,
+      })),
+    },
+    evidenceCoverage: { verdict: "PASS" as const, covered: 8, total: 10, rate: 0.8 },
+    supplement: { verdict: "PASS" as const, samples: 8, medianMinutes: 12 },
+    review: { verdict: "PASS" as const, samples: 8, medianMinutes: 60 },
+    dispute: { verdict: "PASS" as const, disputed: 0, appealCases: 0, total: 8, rate: 0 },
+  };
+}
+
 function requestPayload(idempotencyKey: string, rationale = "Shadow cycle accepted after independent finance and legal review.") {
   return {
     pilotCycleId: "pilot-2026-Q4-001",
@@ -55,7 +79,7 @@ function requestPayload(idempotencyKey: string, rationale = "Shadow cycle accept
     currency: "CNY",
     sourceSnapshotHash: "a".repeat(64),
     evidenceManifestHash: "b".repeat(64),
-    acceptanceReportHash: "c".repeat(64),
+    acceptanceReportSummary: acceptanceSummary("pilot-2026-Q4-001"),
     validUntil: new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).toISOString(),
     rationale,
     idempotencyKey,
@@ -81,6 +105,8 @@ describe("D-07 settlement GO decision workflow", () => {
     const request = created.json().data;
     expect(request.status).toBe("PENDING");
     expect(request.payloadHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(request.payload.acceptanceReportHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(request.payload.acceptanceReportSummary).toEqual(body.acceptanceReportSummary);
     expect(request.approvals).toHaveLength(0);
     expect((await platformStore.getTenant(TENANT)).settings?.settlementGo).toBe(false);
 
@@ -242,6 +268,50 @@ describe("D-07 settlement GO decision workflow", () => {
     expect(rejected.statusCode).toBe(200);
     expect(rejected.json().data.status).toBe("REJECTED");
     expect((await platformStore.getTenant(TENANT)).settings?.settlementGo).toBe(false);
+  });
+
+  it("rejects incomplete, stale, or inconsistent pilot acceptance summaries", async () => {
+    const { makeApp } = setup();
+    const requester = makeApp(REQUESTER, ["manager"]);
+    const invalidCases = [
+      (body: ReturnType<typeof requestPayload>) => {
+        body.acceptanceReportSummary.financial.byOrder[0]!.deltaMicros = "1";
+      },
+      (body: ReturnType<typeof requestPayload>) => {
+        body.acceptanceReportSummary.evidenceCoverage.rate = 0.69;
+      },
+      (body: ReturnType<typeof requestPayload>) => {
+        body.acceptanceReportSummary.supplement.medianMinutes = 31;
+      },
+      (body: ReturnType<typeof requestPayload>) => {
+        body.acceptanceReportSummary.review.medianMinutes = 121;
+      },
+      (body: ReturnType<typeof requestPayload>) => {
+        body.acceptanceReportSummary.dispute.disputed = 1;
+        body.acceptanceReportSummary.dispute.rate = 0.125;
+      },
+      (body: ReturnType<typeof requestPayload>) => {
+        body.acceptanceReportSummary.generatedAt = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+      },
+      (body: ReturnType<typeof requestPayload>) => {
+        body.acceptanceReportSummary.cycleId = "different-pilot-cycle";
+      },
+      (body: ReturnType<typeof requestPayload>) => {
+        body.acceptanceReportSummary.financial.byOrder[1]!.orderId =
+          body.acceptanceReportSummary.financial.byOrder[0]!.orderId;
+      },
+    ];
+    for (const [index, mutate] of invalidCases.entries()) {
+      const body = requestPayload(`go-summary-invalid-${index}`);
+      mutate(body);
+      const response = await requester.inject({
+        method: "POST",
+        url: "/api/v1/settlement-go-requests",
+        payload: body,
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.code).toBe("SETTLEMENT_GO_INVALID");
+    }
   });
 
   it("requires a future expiry of at most 90 days and a valid period range", async () => {

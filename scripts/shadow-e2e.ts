@@ -63,6 +63,30 @@ const TENANT = "tenant-demo";
 const RUBRIC_VERSION_ID = "44444444-4444-4444-8444-444444444444";
 const POLICY_VERSION_ID = "33333333-3333-4333-8333-333333333333";
 
+function syntheticSettlementGoAcceptanceSummary(cycleId: string) {
+  return {
+    cycleId,
+    generatedAt: new Date().toISOString(),
+    pass: true as const,
+    orderCount: 5,
+    financial: {
+      verdict: "PASS" as const,
+      deltaMicros: "0",
+      byOrder: Array.from({ length: 5 }, (_, index) => ({
+        orderId: `SHADOW-E2E-ORDER-${index + 1}`,
+        declaredMicros: "100000000",
+        runMicros: "100000000",
+        deltaMicros: "0",
+        verdict: "PASS" as const,
+      })),
+    },
+    evidenceCoverage: { verdict: "PASS" as const, covered: 8, total: 10, rate: 0.8 },
+    supplement: { verdict: "PASS" as const, samples: 8, medianMinutes: 12 },
+    review: { verdict: "PASS" as const, samples: 8, medianMinutes: 60 },
+    dispute: { verdict: "PASS" as const, disputed: 0, appealCases: 0, total: 8, rate: 0 },
+  };
+}
+
 export interface Check {
   id: string;
   ok: boolean;
@@ -223,6 +247,7 @@ export async function bootstrapShadowPgTenant(
     employeeCode: "GO-REQUESTER",
     displayName: "Shadow E2E GO requester",
   });
+  const acceptanceReportSummary = syntheticSettlementGoAcceptanceSummary(`shadow-e2e-${suffix}`);
   const grantPayload = {
     scopeMode: "TENANT_WIDE" as const,
     pilotCycleId: `shadow-e2e-${suffix}`,
@@ -232,9 +257,10 @@ export async function bootstrapShadowPgTenant(
     currency: "CNY",
     sourceSnapshotHash: "a".repeat(64),
     evidenceManifestHash: "b".repeat(64),
-    acceptanceReportHash: "c".repeat(64),
+    acceptanceReportHash: sha256(acceptanceReportSummary).replace(/^sha256:/, ""),
+    acceptanceReportSummary,
     validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-    rationale: "Automated PostgreSQL shadow E2E uses an explicit, isolated three-role GO grant.",
+    rationale: "Automated PostgreSQL shadow E2E uses a synthetic PASS summary only to test the isolated workflow.",
   };
   const goRequest = await platformStore.createSettlementGoRequest({
     tenantId: tenant.id,
@@ -892,6 +918,7 @@ export async function runShadowE2E(
             ],
           },
         });
+        const acceptanceReportSummary = syntheticSettlementGoAcceptanceSummary("anonymized-shadow-memory-e2e");
         const grantPayload = {
           scopeMode: "TENANT_WIDE" as const,
           pilotCycleId: "anonymized-shadow-memory-e2e",
@@ -901,9 +928,10 @@ export async function runShadowE2E(
           currency: "CNY",
           sourceSnapshotHash: "a".repeat(64),
           evidenceManifestHash: "b".repeat(64),
-          acceptanceReportHash: "c".repeat(64),
+          acceptanceReportHash: sha256(acceptanceReportSummary).replace(/^sha256:/, ""),
+          acceptanceReportSummary,
           validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-          rationale: "Memory shadow E2E uses an explicit isolated three-role GO grant.",
+          rationale: "Memory shadow E2E uses a synthetic PASS summary only to test the isolated workflow.",
         };
         const goRequest = await platformStore.createSettlementGoRequest({
           tenantId,
