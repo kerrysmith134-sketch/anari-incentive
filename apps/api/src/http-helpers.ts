@@ -111,28 +111,31 @@ export async function requireSettlementGo(
   request: FastifyRequest,
   platformStore: Pick<PlatformStore, "getActiveSettlementGo">,
   payoutScope: SettlementPayoutScope,
-  scope?: {
-    currency?: string;
-    legalEntityRefs?: string[];
+  scope: {
+    currency: string;
+    legalEntityRefs: string[];
   },
 ): Promise<void> {
   const decision = await platformStore.getActiveSettlementGo(tenantOf(request));
   if (!decision || !decision.payoutScopes.includes(payoutScope)) {
     throw new SettlementGoRequiredError();
   }
-  if (
-    scope?.currency &&
-    !decision.currencies.includes(scope.currency.trim().toUpperCase())
-  ) {
+  const currency = typeof scope?.currency === "string"
+    ? scope.currency.trim().toUpperCase()
+    : "";
+  const legalEntityRefs = Array.isArray(scope?.legalEntityRefs)
+    ? scope.legalEntityRefs.map((value) =>
+        typeof value === "string" ? value.trim() : "",
+      )
+    : [];
+  if (!currency || !decision.currencies.includes(currency)) {
     throw new SettlementGoRequiredError();
   }
   if (
-    scope?.legalEntityRefs &&
-    (
-      scope.legalEntityRefs.length === 0 ||
-      scope.legalEntityRefs.some(
-        (legalEntityRef) => !decision.legalEntityRefs.includes(legalEntityRef.trim()),
-      )
+    legalEntityRefs.length === 0 ||
+    legalEntityRefs.some(
+      (legalEntityRef) => !legalEntityRef ||
+        !decision.legalEntityRefs.includes(legalEntityRef),
     )
   ) {
     throw new SettlementGoRequiredError();
