@@ -310,6 +310,14 @@ BEGIN
     RAISE EXCEPTION 'guard_strategic_pool_legal_entity_ref function missing';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_class c
+     WHERE c.relname = 'strategic_pool_cases'
+       AND c.relrowsecurity AND c.relforcerowsecurity
+  ) THEN
+    RAISE EXCEPTION 'strategic_pool_cases must retain FORCE RLS after migration 131';
+  END IF;
+
   -- 123/124/125/126/127/128/129/130/131 audit and authorization tables remain tenant-isolated and forced through RLS.
   SELECT string_agg(t, ',') INTO missing FROM (
     SELECT t FROM unnest(ARRAY[
