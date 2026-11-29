@@ -24,7 +24,7 @@ import {
   tenantOf,
   requireActor,
   requireActorRequired,
-  requireSettlementGo,
+  withSettlementGoExecution,
 } from "../../http-helpers.js";
 
 export interface SettlementDeps {
@@ -172,11 +172,10 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
       }
       const body = parse(settlementCommandSchema, request.body);
       const store = storeFor(request);
+      let batchCurrency: string | undefined;
       if (body.command === "EXPORT" || body.command === "ACKNOWLEDGE") {
         const batch = await store.getSettlementBatch(idOf(request));
-        await requireSettlementGo(request, platformStore, "SETTLEMENT_BATCH", {
-          currency: batch.currency,
-        });
+        batchCurrency = batch.currency;
         if (body.command === "EXPORT") assertExportAllowed(request);
       }
       if (body.command === "APPROVE" || body.command === "LOCK") {
@@ -198,15 +197,29 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
           "APPROVAL_NOT_APPLICABLE: only APPROVE and LOCK consume approvals",
         );
       }
-      const result = await store.commandSettlementBatch(idOf(request), body);
-      if (body.command === "EXPORT" && result.csv) {
-        await assertExportDlp(
+      let result;
+      if (body.command === "EXPORT" || body.command === "ACKNOWLEDGE") {
+        result = await withSettlementGoExecution(
           request,
-          result.csv,
+          platformStore,
           "SETTLEMENT_BATCH",
-          idOf(request),
-          body.approvalRequestId,
+          async () => {
+            const commandResult = await store.commandSettlementBatch(idOf(request), body);
+            if (body.command === "EXPORT" && commandResult.csv) {
+              await assertExportDlp(
+                request,
+                commandResult.csv,
+                "SETTLEMENT_BATCH",
+                idOf(request),
+                body.approvalRequestId,
+              );
+            }
+            return commandResult;
+          },
+          { currency: batchCurrency },
         );
+      } else {
+        result = await store.commandSettlementBatch(idOf(request), body);
       }
       countEvent(`settlement_${body.command.toLowerCase()}`);
       if (body.command === "REQUIRE_ADJUSTMENT") {
