@@ -1756,13 +1756,31 @@ evidenceOpened: 1,rationale: "Self",
     );
     expect(Number(attempts.rows[0]!.attempt_count)).toBeGreaterThanOrEqual(2);
 
-    // 处理完成 markPublished 后不再被领取（事件不重复消费）。
-    const allRemaining = [
-      ...batchA.map((event) => event.id),
-      ...batchB.map((event) => event.id),
-    ];
-    for (const id of allRemaining) {
-      await outbox.markPublished({ id, tenantId: DEMO_TENANT_ID });
+    // Acknowledge the current fencing generation only. The expired crash
+    // claim must be acknowledged using the replacement attempt returned above.
+    const scopeA = {
+      workerId: "poller-a",
+      leaseMs: 60_000,
+      tenantId: DEMO_TENANT_ID,
+    };
+    const scopeB = {
+      workerId: "poller-b",
+      leaseMs: 60_000,
+      tenantId: DEMO_TENANT_ID,
+    };
+    const scopeC = {
+      workerId: "poller-c",
+      leaseMs: 60_000,
+      tenantId: DEMO_TENANT_ID,
+    };
+    for (const event of batchA.filter((item) => item.id !== crashId)) {
+      await outbox.markPublished(event, scopeA);
+    }
+    for (const event of batchB.filter((item) => item.id !== crashId)) {
+      await outbox.markPublished(event, scopeB);
+    }
+    for (const event of reclaimed) {
+      await outbox.markPublished(event, scopeC);
     }
     // Foreign events remain outside this poller's authorization; do not ack them.
     const after = await outbox.claimBatchAtomic({
