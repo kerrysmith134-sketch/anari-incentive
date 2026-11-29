@@ -41,7 +41,7 @@ Draft preparation, internal calculation, approval/locking workflows, and read-on
 
 The generic endpoint `POST /api/v1/platform/tenants/:id/settings` rejects writes to the protected `settlementGo` and `modules` keys.
 
-Module changes must use the dedicated `PUT /api/v1/platform/tenants/:id/modules` route, which records the `TENANT_MODULE_FLAGS_UPDATED` audit event. The generic settings endpoint cannot be used to bypass that audit path.
+Module changes must use the dedicated `PUT /api/v1/platform/tenants/:id/modules` route. This route is restricted to `platform_admin` (tenant-level `admin` is insufficient), and records `TENANT_MODULE_FLAGS_UPDATED` in the target tenant's audit store. The generic settings endpoint cannot be used to bypass that authorization or audit path.
 
 **There is currently no product API that grants or revokes settlement GO.** This is intentional until the dedicated GO decision workflow is implemented. A tenant administrator must not be able to self-authorize a production payout by changing an ordinary settings field. Do not treat a direct database edit as a supported activation procedure.
 
