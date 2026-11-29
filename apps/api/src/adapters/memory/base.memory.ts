@@ -327,8 +327,6 @@ export class MemoryPlatformStoreBase {
         slug: string;
         /** AUD-017：扩展模块 capability（缺省 = P0-only）。 */
         modules?: string[];
-        /** D-07：是否已获正式结算 GO（demo 缺省 true）。 */
-        settlementGo?: boolean;
         persons?: Array<{
           id: string;
           employeeCode: string;
