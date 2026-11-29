@@ -2498,7 +2498,8 @@ export type SettlementPayoutScope =
   | "SETTLEMENT_BATCH"
   | "PAYROLL"
   | "STRATEGIC_POOL"
-  | "BOUNTY";
+  | "BOUNTY"
+  | "EQUITY_EXERCISE";
 
 export type SettlementGoStatus =
   | "REQUESTED"
