@@ -60,7 +60,14 @@ export function resolveCycleReadinessNotificationKey(input: {
     return { kind: "UNCHANGED", idempotencyKey: latest.idempotencyKey };
   }
 
-  const nextTransition = (latest?.transition ?? 0) + 1;
+  // Legacy digest-only keys have no sequence number. Continue after their
+  // distinct historical states so the first transition after A -> B is 3,
+  // not 1; thereafter the monotonic sequence wins over the row count.
+  const highestTransition = states.reduce(
+    (highest, state) => Math.max(highest, state.transition),
+    0,
+  );
+  const nextTransition = Math.max(highestTransition, states.length) + 1;
   return {
     kind: "TRANSITION",
     idempotencyKey: `cycle-readiness:${cycleId}:transition:${nextTransition}:${currentDigest}`,
