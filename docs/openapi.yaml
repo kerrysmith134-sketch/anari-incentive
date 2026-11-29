@@ -16420,7 +16420,7 @@ components:
 
     CreateBounty:
       type: object
-      required: [title, description, rewardAmount, currency, createdBy]
+      required: [title, description, rewardAmount, currency, legalEntityRef, createdBy]
       properties:
         title:
           type: string
@@ -16432,6 +16432,10 @@ components:
           type: string
           minLength: 3
           maxLength: 3
+        legalEntityRef:
+          type: string
+          minLength: 1
+          maxLength: 128
         createdBy:
           $ref: "#/components/schemas/Uuid"
         dueAt:
