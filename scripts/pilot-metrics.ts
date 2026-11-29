@@ -855,9 +855,17 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     if (!claim.submittedAt) continue;
     const submittedMs = Date.parse(claim.submittedAt);
     // NP-017：只统计 claim 实际引用的证据（其它工作包证据不算补证）。
-    const referencedEvidence = claim.evidenceRefs
-      .map((ref) => evidenceById.get(ref))
-      .filter((node): node is PilotEvidenceInput => node !== undefined)
+    const referencedById = new Map<string, PilotEvidenceInput>();
+    for (const evidenceId of claim.evidenceRefs) {
+      const node = evidenceById.get(evidenceId);
+      if (node) referencedById.set(node.id, node);
+    }
+    // A valid evidence node may also be explicitly linked by payload.claimId
+    // even when the claim's evidenceRefs array has not yet been backfilled.
+    for (const node of validEvidence) {
+      if (node.payload?.claimId === claim.id) referencedById.set(node.id, node);
+    }
+    const referencedEvidence = [...referencedById.values()]
       .filter((node) => Number.isFinite(Date.parse(node.createdAt)));
     const submittedEvidenceTimes = referencedEvidence
       .map((node) => Date.parse(node.createdAt))

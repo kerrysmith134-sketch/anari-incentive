@@ -229,6 +229,40 @@ describe("AUD-022 pilot metrics", () => {
     expect(report2.evidenceCoverage.byRole.CONTRIBUTOR?.rate).toBe(0);
   });
 
+  it("uses valid claimId-linked evidence for supplement timing when evidenceRefs is not backfilled", () => {
+    const report = computePilotMetrics(
+      baseInputs({
+        claims: baseInputs().claims.map((claim) => ({
+          ...claim,
+          evidenceRefs: [],
+        })),
+        evidence: [
+          {
+            id: "ev-claim-link-1",
+            subjectType: "WORK_PACKAGE",
+            subjectId: WP,
+            createdAt: "2026-10-05T00:10:00.000Z",
+            qualityStatus: "VALID",
+            payload: { claimId: "c1" },
+          },
+          {
+            id: "ev-claim-link-2",
+            subjectType: "WORK_PACKAGE",
+            subjectId: WP,
+            createdAt: "2026-10-06T00:20:00.000Z",
+            qualityStatus: "VALID",
+            payload: { claimId: "c2" },
+          },
+        ],
+      }),
+    );
+    expect(report.evidenceCoverage.overall.covered).toBe(2);
+    expect(report.evidenceCoverage.overall.verdict).toBe("PASS");
+    expect(report.supplement.samples).toBe(2);
+    expect(report.supplement.medianMinutes).toBe(15);
+    expect(report.supplement.verdict).toBe("PASS");
+  });
+
   it("does not count non-VALID evidence for coverage or supplement timing", () => {
     const report = computePilotMetrics(
       baseInputs({
