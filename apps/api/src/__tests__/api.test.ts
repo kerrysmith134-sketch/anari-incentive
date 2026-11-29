@@ -2325,8 +2325,39 @@ describe("policy governance", () => {
 
 describe("equity ledger", () => {
   it("vests grants and enforces exercise approval separation", async () => {
+    await expect(
+      platformStore.createEquityGrant({
+        tenantId: "tenant-demo",
+        personId: OWNER,
+        grantCode: "OPT-MISSING-ENTITY",
+        grantType: "OPTION",
+        totalUnits: "1000",
+        strikePrice: "1",
+        currency: "CNY",
+        grantDate: "2025-01-01T00:00:00Z",
+        vestingStart: "2025-01-01T00:00:00Z",
+        cliffMonths: 0,
+        vestingMonths: 12,
+      } as never),
+    ).rejects.toThrow("EQUITY_GRANT_LEGAL_ENTITY_REQUIRED");
+
+    const missingEntity = await call("POST", "/api/v1/equity-grants", {
+      personId: OWNER,
+      grantCode: "OPT-MISSING-ENTITY-HTTP",
+      grantType: "OPTION",
+      totalUnits: "1000",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    expect(missingEntity.status).toBe(400);
+
     const grant = await call("POST", "/api/v1/equity-grants", {
       personId: OWNER,
+      legalEntityRef: "ANARI_CN",
       grantCode: "OPT-2026-001",
       grantType: "OPTION",
       totalUnits: "10000",
@@ -2342,6 +2373,7 @@ describe("equity ledger", () => {
     const grantId = grant.body.data.id as string;
     const duplicate = await call("POST", "/api/v1/equity-grants", {
       personId: OWNER,
+      legalEntityRef: "ANARI_CN",
       grantCode: "OPT-2026-001",
       grantType: "OPTION",
       totalUnits: "100",
@@ -2400,6 +2432,12 @@ describe("equity ledger", () => {
     );
     expect(approved.status).toBe(200);
     expect(approved.body.data.status).toBe("APPROVED");
+    await seedApprovedSettlementGoFixture(platformStore, {
+      tenantId: "tenant-demo",
+      legalEntityRefs: ["ANARI_CN"],
+      currencies: ["CNY"],
+      payoutScopes: ["EQUITY_EXERCISE"],
+    });
     const settled = await call(
       "POST",
       `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
