@@ -333,7 +333,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           next.settledAt ?? null,
           next.poolAmount,
           next.capAmount,
-          next.legalEntityRef ?? null,
+          next.legalEntityRef?.trim() ?? null,
         ],
       );
       return this.mapStrategicPoolCase(rows[0]);
