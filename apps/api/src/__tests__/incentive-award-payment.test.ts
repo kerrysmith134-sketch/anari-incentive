@@ -164,9 +164,7 @@ function payment(
       ? { creditAccount: overrides.creditAccount }
       : {}),
     ...(overrides.failureCode ? { failureCode: overrides.failureCode } : {}),
-    ...(overrides.legalEntityId
-      ? { legalEntityId: overrides.legalEntityId }
-      : {}),
+    legalEntityId: overrides.legalEntityId ?? "ANARI_CN",
     ...(overrides.accountingPeriod
       ? { accountingPeriod: overrides.accountingPeriod }
       : {}),
