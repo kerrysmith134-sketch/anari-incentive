@@ -2511,14 +2511,18 @@ describe("bounty marketplace", () => {
         paymentRef: "PAY-001",
       },
     );
-    expect(accepted.status).toBe(200);
-    expect(accepted.body.data.status).toBe("ACCEPTED");
-    expect(accepted.body.data.paymentRef).toBe("PAY-001");
-    const cancelAccepted = await call(
+    // Bounty does not yet persist a legal-entity binding. A client-supplied
+    // payment reference cannot make the source obligation eligible for GO.
+    expect(accepted.status).toBe(403);
+    expect(accepted.body.error.code).toBe("SETTLEMENT_GO_REQUIRED");
+    const unchanged = await call("GET", `/api/v1/bounties/${bountyId}`);
+    expect(unchanged.body.data.status).toBe("SUBMITTED");
+    expect(unchanged.body.data.paymentRef).toBeUndefined();
+    const cancelUnpaid = await call(
       "POST",
       `/api/v1/bounties/${bountyId}/cancel`,
     );
-    expect(cancelAccepted.status).toBe(409);
+    expect(cancelUnpaid.status).toBe(200);
 
     const second = await call("POST", "/api/v1/bounties", {
       title: "Archive sprint",
@@ -2537,7 +2541,7 @@ describe("bounty marketplace", () => {
       "GET",
       "/api/v1/bounties?status=ACCEPTED",
     );
-    expect(acceptedList.body.data).toHaveLength(1);
+    expect(acceptedList.body.data).toHaveLength(0);
   });
 });
 
