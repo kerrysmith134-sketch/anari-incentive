@@ -314,6 +314,46 @@ interface HistoricalPayment {
 }
 
 describe("incentive award payments: partial → reconciled", () => {
+  it("HTTP D-07 denies caller-asserted entity when the award source line has no entity binding", async () => {
+    const batch = await createBatch("PAY-ENTITY-NO-GO", [
+      { personId: MEMBER, amount: "100" },
+    ]);
+    // Exercise the internal batch state machine independently; the HTTP
+    // export/ack/payment paths remain subject to the source-entity GO guard.
+    await promote(batch.id);
+
+    const payload = {
+      payments: [payment(batch.lines[0]!.id, "UNTRUSTED-ENTITY", "100", {
+        legalEntityId: "ANARI_CN",
+      })],
+    };
+    const paid = await call(
+      "POST",
+      `/api/v1/incentive-award-batches/${batch.id}/payments`,
+      payload,
+    );
+    expect(paid.status).toBe(403);
+    expect(paid.body.error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    const exported = await call(
+      "GET",
+      `/api/v1/incentive-award-batches/${batch.id}/export`,
+    );
+    expect(exported.status).toBe(403);
+
+    const acknowledged = await call(
+      "POST",
+      `/api/v1/incentive-award-batches/${batch.id}/commands`,
+      { command: "ACKNOWLEDGE", paymentRef: "BANK-NO-GO" },
+    );
+    expect(acknowledged.status).toBe(403);
+
+    const reconciliation = await reconcile(batch.id);
+    expect(reconciliation.paidAmount).toBe("0");
+    expect(reconciliation.payments).toHaveLength(0);
+    expect(await platformStore.listIncentiveAwardPaymentAudits(TENANT, batch.id)).toEqual([]);
+  });
+
   it("fails closed in the Memory adapter when a direct store caller omits legalEntityId", async () => {
     const batch = await createBatch("PAY-ENTITY-REQUIRED", [
       { personId: MEMBER, amount: "100" },
