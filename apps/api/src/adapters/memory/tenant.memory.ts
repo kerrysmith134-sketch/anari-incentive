@@ -117,6 +117,28 @@ import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyRepor
 import type { TenantPort } from "../../store-ports.js";
 import type { MemoryPlatformStoreBase, MemoryPlatformStoreBaseShape } from "./base.memory.js";
 
+function verifySettlementGoEventChain(events: SettlementGoEvent[]): boolean {
+  let previousHash: string | undefined;
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index]!;
+    if (event.sequence !== index + 1 || event.previousHash !== previousHash) return false;
+    const core = {
+      tenantId: event.tenantId,
+      decisionId: event.decisionId,
+      sequence: event.sequence,
+      eventType: event.eventType,
+      actorPersonId: event.actorPersonId,
+      actorRole: event.actorRole,
+      payload: event.payload,
+      previousHash: event.previousHash,
+      createdAt: event.createdAt,
+    };
+    if (sha256(core) !== event.eventHash) return false;
+    previousHash = event.eventHash;
+  }
+  return events.length > 0 && events[0]!.eventType === "REQUESTED";
+}
+
 function assertSettlementGoPilotReport(report: Record<string, unknown>): void {
   if (report.acceptanceContractVersion !== "NPV2-009-D07-v1" || report.pass !== true) {
     throw new ConflictError("SETTLEMENT_GO_PILOT_ACCEPTANCE_CONTRACT_REQUIRED");
@@ -248,6 +270,11 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         (run) => run.tenantId === input.tenantId && run.cycleId === input.cycleId && run.reportHash === input.reportHash,
       );
       if (existing) return existing;
+      const latestCreatedAt = [...this.pilotAcceptanceRuns.values()]
+        .filter((candidate) => candidate.tenantId === input.tenantId && candidate.cycleId === input.cycleId)
+        .map((candidate) => Date.parse(candidate.createdAt))
+        .reduce((latest, value) => Math.max(latest, value), 0);
+      const createdAt = new Date(Math.max(Date.now(), latestCreatedAt + 1)).toISOString();
       const run: PilotAcceptanceRun = {
         id: randomUUID(),
         tenantId: input.tenantId,
@@ -259,7 +286,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         report: structuredClone(input.report),
         inputSnapshot: structuredClone(input.inputSnapshot),
         recordedBy: input.recordedBy,
-        createdAt: now(),
+        createdAt,
       };
       this.pilotAcceptanceRuns.set(run.id, run);
       return run;
@@ -500,7 +527,27 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
               candidate.evidenceManifestHash !== decision.evidenceManifestHash
             ),
         );
-        if (!superseding) return decision;
+        if (superseding) continue;
+        const events = await this.listSettlementGoEvents(tenantId, decision.id);
+        const expectedTypes = ["REQUESTED", "FINANCE_APPROVED", "MANAGEMENT_APPROVED", "LEGAL_APPROVED"];
+        if (
+          !verifySettlementGoEventChain(events) ||
+          events.length !== expectedTypes.length ||
+          events.some((event, index) => event.eventType !== expectedTypes[index]) ||
+          events[0]!.actorPersonId !== decision.requestedBy ||
+          events[1]!.actorPersonId !== decision.financeApprovedBy ||
+          events[2]!.actorPersonId !== decision.managementApprovedBy ||
+          events[3]!.actorPersonId !== decision.legalApprovedBy ||
+          new Set(events.map((event) => event.actorPersonId)).size !== 4 ||
+          decision.version !== 4
+        ) continue;
+        const requestPayload = events[0]!.payload;
+        if (
+          requestPayload.reportHash !== decision.reportHash ||
+          requestPayload.sourceSnapshotHash !== decision.sourceSnapshotHash ||
+          requestPayload.evidenceManifestHash !== decision.evidenceManifestHash
+        ) continue;
+        return decision;
       }
       return null;
     }
