@@ -178,8 +178,10 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
     expect(setup.backend).toBe("postgres");
     expect(setup.platformStore).toBe("PgPlatformStore");
     expect(setup.store).toContain("PgStore");
-    expect([...(setup.personIds as string[])].sort()).toEqual(
-      Object.values(tenant.personIds).sort(),
+    const setupPersonIds = setup.personIds as string[];
+    expect(setupPersonIds).toHaveLength(4);
+    expect(setupPersonIds).toEqual(
+      expect.arrayContaining(Object.values(tenant.personIds)),
     );
 
     // Contract / calculation / award evidence is the same as the memory run.

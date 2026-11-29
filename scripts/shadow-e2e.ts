@@ -877,6 +877,7 @@ export async function runShadowE2E(
             name: "ANARI anonymized shadow e2e",
             slug: "anonymized-shadow-e2e",
             modules: ["PAYROLL"],
+            settlementGo: false,
             persons: [
               ...employees.map((employee) => ({
                 id: String(employee.personId),
@@ -957,10 +958,10 @@ export async function runShadowE2E(
         "setup.persons.status",
         "/api/v1/platform/tenants/:id/persons",
       ) as unknown as JsonObject[];
-      rec.equal("setup.persons.count", 3, persons.length);
+      rec.equal("setup.persons.count", 4, persons.length);
       rec.equal(
         "setup.persons.codes",
-        ["E001", "E002", "E003"],
+        ["E001", "E002", "E003", "GO-REQUESTER"],
         persons.map((person) => person.employeeCode).sort(),
       );
 
