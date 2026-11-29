@@ -29,8 +29,14 @@ export type OutboxClaimContext = {
 export interface OutboxSource {
   /** 旧式非原子拉取（兼容）；实现原子 claim 的源可不暴露。 */
   claimBatch(limit: number): Promise<OutboxEvent[]>;
-  /** 发布回执必须绑定租户，禁止仅凭全局事件 ID 更新其它租户。 */
-  markPublished(event: Pick<OutboxEvent, "id" | "tenantId">): Promise<void>;
+  /**
+   * 发布回执必须绑定原始 claim 范围与 worker 租约，防止旧 worker
+   * 在租约过期/被其它 worker 重新领取后仍确认事件。
+   */
+  markPublished(
+    event: Pick<OutboxEvent, "id" | "tenantId">,
+    claim?: OutboxClaimContext,
+  ): Promise<void>;
   /**
    * NPV2-023：原子领取——FOR UPDATE SKIP LOCKED + 租约；两个 poller
    * 竞争同一事件时恰有一个成功。实现方应同时推进 attempt_count。
@@ -99,10 +105,10 @@ export class OutboxPoller {
           event.id,
         );
         tasks.push(...produced);
-        await this.source.markPublished({
-          id: event.id,
-          tenantId: event.tenantId,
-        });
+        await this.source.markPublished(
+          { id: event.id, tenantId: event.tenantId },
+          claim,
+        );
       }
       return tasks;
     }
@@ -114,10 +120,10 @@ export class OutboxPoller {
         event.id,
       );
       tasks.push(...produced);
-      await this.source.markPublished({
-        id: event.id,
-        tenantId: event.tenantId,
-      });
+      await this.source.markPublished(
+        { id: event.id, tenantId: event.tenantId },
+        claim,
+      );
     }
     return tasks;
   }
