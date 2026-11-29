@@ -633,6 +633,7 @@ export class PgPlatformStoreBase {
       poolAmount: String(row.pool_amount),
       capAmount: String(row.cap_amount),
       currency: row.currency,
+      legalEntityRef: row.legal_entity_ref ?? undefined,
       budgetPoolId: row.budget_pool_id ?? undefined,
       rationale: row.rationale,
       requestedBy: row.requested_by,
