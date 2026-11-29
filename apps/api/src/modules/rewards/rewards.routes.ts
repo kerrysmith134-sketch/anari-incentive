@@ -45,6 +45,7 @@ import {
   requireActorRequired,
   requireTenantModule,
   requireSettlementGo,
+  SettlementGoRequiredError,
 } from "../../http-helpers.js";
 
 export function registerRewardsRoutes(deps: {
@@ -68,6 +69,7 @@ export function registerRewardsRoutes(deps: {
         await platformStore.createEquityGrant({
           tenantId: tenantOf(request),
           personId: body.personId,
+          legalEntityRef: body.legalEntityRef,
           grantCode: body.grantCode,
           grantType: body.grantType,
           totalUnits: body.totalUnits,
@@ -229,10 +231,21 @@ export function registerRewardsRoutes(deps: {
 
   equity.post("/api/v1/equity-exercises/:id/settle", async (request) => {
     requireRoles(request, "finance");
+    const tenantId = tenantOf(request);
+    const exercise = await platformStore.getEquityExercise(tenantId, idOf(request));
+    const grant = await platformStore.getEquityGrant(tenantId, exercise.grantId);
+    const legalEntityRef = grant.legalEntityRef?.trim();
+    // Historical grants without an authoritative entity stay NO-GO. Never
+    // infer ownership from the tenant's broader list of approved entities.
+    if (!legalEntityRef) throw new SettlementGoRequiredError();
+    await requireSettlementGo(request, platformStore, "EQUITY_EXERCISE", {
+      currency: exercise.currency,
+      legalEntityRefs: [legalEntityRef],
+    });
     return data(
       await platformStore.settleEquityExercise({
-        tenantId: tenantOf(request),
-        exerciseId: idOf(request),
+        tenantId,
+        exerciseId: exercise.id,
       }),
       request,
     );
