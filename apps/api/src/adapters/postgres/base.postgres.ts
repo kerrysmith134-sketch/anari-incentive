@@ -1759,6 +1759,7 @@ export class PgPlatformStoreBase {
       description: row.description,
       rewardAmount: decimalText(String(row.reward_amount)) ?? "0",
       currency: String(row.currency).trim(),
+      legalEntityRef: row.legal_entity_ref ?? undefined,
       status: row.status,
       createdBy: row.created_by,
       dueAt: iso(row.due_at),
