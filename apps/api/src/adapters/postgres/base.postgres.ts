@@ -137,7 +137,10 @@ import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyRepor
 export class PgPlatformStoreBase {
 
 
-    constructor(protected readonly pool: Pool) {}
+    constructor(
+      protected readonly pool: Pool,
+      protected readonly settlementExecutionPool: Pool = pool,
+    ) {}
   
   protected async decideRuleChangeOrder(
     this: PgPlatformStoreBaseShape,
@@ -461,6 +464,7 @@ export class PgPlatformStoreBase {
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
     const client = await this.pool.connect();
+    let releaseError: Error | undefined;
     try {
       await client.query("BEGIN");
       await client.query(
@@ -470,10 +474,18 @@ export class PgPlatformStoreBase {
       await client.query("COMMIT");
       return result;
     } catch (error) {
-      await client.query("ROLLBACK");
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        releaseError = rollbackError instanceof Error
+          ? rollbackError
+          : new Error("platform transaction rollback failed");
+      }
       throw error;
     } finally {
-      client.release();
+      // Passing an error tells node-postgres to discard a broken client rather
+      // than returning it to the pool. Preserve the original transaction error.
+      client.release(releaseError);
     }
   }
 
@@ -486,6 +498,7 @@ export class PgPlatformStoreBase {
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
     const client = await this.pool.connect();
+    let releaseError: Error | undefined;
     try {
       await client.query("BEGIN");
       await client.query("SELECT set_config('app.tenant_id', $1, true)", [
@@ -495,10 +508,16 @@ export class PgPlatformStoreBase {
       await client.query("COMMIT");
       return result;
     } catch (error) {
-      await client.query("ROLLBACK");
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        releaseError = rollbackError instanceof Error
+          ? rollbackError
+          : new Error("tenant transaction rollback failed");
+      }
       throw error;
     } finally {
-      client.release();
+      client.release(releaseError);
     }
   }
 
