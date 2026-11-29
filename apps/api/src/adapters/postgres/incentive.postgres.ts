@@ -748,6 +748,8 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             `EQ_UNITS_EXCEED_AVAILABLE: ${vesting.availableUnits}`,
           );
         }
+        // Convert the product back to the 1e6 currency scale with HALF_UP;
+        // integer division alone silently truncates payable exercise cost.
         const totalCost = divRound(
           units * parseDecimal(grant.strikePrice),
           1_000_000n,
