@@ -328,6 +328,84 @@ echo "incremental invariants OK"
 
 echo "== phase 5: store contract on the upgraded database =="
 DATABASE_URL="$MIGRATION_URL" npm run db:seed
+
+echo "== phase 5a: strategic-pool source entity trigger behavior =="
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
+DO $
+DECLARE
+  tenant uuid;
+  case_id uuid;
+  legacy_id uuid;
+BEGIN
+  SELECT id INTO tenant FROM tenants ORDER BY created_at LIMIT 1;
+  IF tenant IS NULL THEN
+    RAISE EXCEPTION 'seed did not create a tenant for strategic-pool trigger test';
+  END IF;
+
+  -- Blank bindings on new source obligations must be rejected.
+  BEGIN
+    INSERT INTO strategic_pool_cases
+      (tenant_id, cycle_id, pool_amount, cap_amount, currency,
+       legal_entity_ref, rationale, requested_by)
+    VALUES
+      (tenant, gen_random_uuid(), 1, 1, 'CNY', '   ',
+       'upgrade trigger test', 'upgrade-test');
+    RAISE EXCEPTION 'blank strategic-pool entity insert unexpectedly succeeded'
+      USING ERRCODE = 'P0001';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+
+  -- Simulate a pre-migration legacy NULL row, then prove exactly one repair is possible.
+  ALTER TABLE strategic_pool_cases DISABLE TRIGGER strategic_pool_legal_entity_guard;
+  INSERT INTO strategic_pool_cases
+    (tenant_id, cycle_id, pool_amount, cap_amount, currency,
+     legal_entity_ref, rationale, requested_by)
+  VALUES
+    (tenant, gen_random_uuid(), 1, 1, 'CNY', NULL,
+     'legacy remediation test', 'upgrade-test')
+  RETURNING id INTO legacy_id;
+  ALTER TABLE strategic_pool_cases ENABLE TRIGGER strategic_pool_legal_entity_guard;
+
+  UPDATE strategic_pool_cases
+     SET legal_entity_ref='ANARI_CN'
+   WHERE tenant_id=tenant AND id=legacy_id;
+
+  BEGIN
+    UPDATE strategic_pool_cases
+       SET legal_entity_ref='ANARI_US'
+     WHERE tenant_id=tenant AND id=legacy_id;
+    RAISE EXCEPTION 'strategic-pool entity reassignment unexpectedly succeeded'
+      USING ERRCODE = 'P0001';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+
+  DELETE FROM strategic_pool_cases WHERE tenant_id=tenant AND id=legacy_id;
+
+  -- A valid new source binding must be immutable immediately.
+  INSERT INTO strategic_pool_cases
+    (tenant_id, cycle_id, pool_amount, cap_amount, currency,
+     legal_entity_ref, rationale, requested_by)
+  VALUES
+    (tenant, gen_random_uuid(), 1, 1, 'CNY', 'ANARI_CN',
+     'new binding immutability test', 'upgrade-test')
+  RETURNING id INTO case_id;
+
+  BEGIN
+    UPDATE strategic_pool_cases
+       SET legal_entity_ref='ANARI_US'
+     WHERE tenant_id=tenant AND id=case_id;
+    RAISE EXCEPTION 'new strategic-pool entity reassignment unexpectedly succeeded'
+      USING ERRCODE = 'P0001';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+
+  DELETE FROM strategic_pool_cases WHERE tenant_id=tenant AND id=case_id;
+END $;
+SQL
+
 DATABASE_URL="$APP_URL" npx vitest run \
   apps/api/src/__tests__/pg-store.test.ts \
   apps/api/src/__tests__/store-contract.test.ts
