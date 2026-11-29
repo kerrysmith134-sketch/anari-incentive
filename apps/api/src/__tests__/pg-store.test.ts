@@ -5391,7 +5391,7 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       {
         tenantId: DEMO_TENANT_ID,
         payoutScope: "PAYROLL",
-        resolveScope: async () => ({ currency: "USD" }),
+        resolveScope: async () => ({ currency: "USD", legalEntityRefs: ["ANARI_PG_TEST_ENTITY"] }),
       },
       async () => {
         protectedOperationRan = true;
@@ -5404,7 +5404,7 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       {
         tenantId: DEMO_TENANT_ID,
         payoutScope: "PAYROLL",
-        resolveScope: async () => ({ currency: "  " }),
+        resolveScope: async () => ({ currency: "  ", legalEntityRefs: ["ANARI_PG_TEST_ENTITY"] }),
       },
       async () => {
         protectedOperationRan = true;
