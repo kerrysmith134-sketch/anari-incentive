@@ -16366,10 +16366,14 @@ components:
     CreateEquityGrant:
       type: object
       required:
-        [personId, grantCode, grantType, totalUnits, strikePrice, currency, grantDate, vestingStart, vestingMonths]
+        [personId, legalEntityRef, grantCode, grantType, totalUnits, strikePrice, currency, grantDate, vestingStart, vestingMonths]
       properties:
         personId:
           $ref: "#/components/schemas/Uuid"
+        legalEntityRef:
+          type: string
+          minLength: 1
+          maxLength: 128
         grantCode:
           type: string
         grantType:
