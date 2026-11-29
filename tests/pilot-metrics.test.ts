@@ -797,6 +797,55 @@ describe("AUD-022 pilot metrics", () => {
     }
   });
 
+  it("fails closed when a POSTED REVERSAL for an in-cycle order has no resolvable source link", () => {
+    const baseReversal = {
+      id: "fact-gp-unlinked-reversal",
+      amount: "-100000",
+      currency: "CNY",
+      qualityStatus: "VALID",
+      factType: "REVERSAL",
+      postingStatus: "POSTED",
+      orderId: "SO-001",
+      documentType: "REVERSAL",
+      payload: {},
+    };
+    for (const invalid of [
+      baseReversal,
+      {
+        ...baseReversal,
+        id: "fact-gp-dangling-reversal",
+        relatedFactId: "missing-source",
+        reversalOf: "missing-source",
+        payload: { relatedFactId: "missing-source" },
+      },
+    ]) {
+      const report = computePilotMetrics(
+        baseInputs({ facts: [...baseInputs().facts, invalid] }),
+      );
+      expect(report.financial.verdict).toBe("FAIL");
+      expect(report.financial.detail).toContain(
+        "REVERSAL for an in-cycle order has no resolvable source-fact link",
+      );
+      expect(report.pass).toBe(false);
+    }
+
+    // Unposted drafts are intentionally excluded from the financial gate.
+    const draft = computePilotMetrics(
+      baseInputs({
+        facts: [
+          ...baseInputs().facts,
+          {
+            ...baseReversal,
+            id: "fact-gp-unlinked-draft-reversal",
+            postingStatus: "DRAFT",
+            qualityStatus: "UNVERIFIED",
+          },
+        ],
+      }),
+    );
+    expect(draft.financial.verdict).toBe("PASS");
+  });
+
   it("does not let DRAFT adjustments create duplicate or mixed-adjustment conflicts", () => {
     const original = {
       id: "fact-gp-draft-adjustment-source",

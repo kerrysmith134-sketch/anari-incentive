@@ -331,6 +331,16 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
       ]),
     ).values(),
   ];
+  // A posted reversal for an in-cycle order must resolve to an in-cycle
+  // source fact. Unlike CREDIT_NOTE, an unlinked REVERSAL was previously
+  // omitted from cycleFacts and could silently leave the original GP intact.
+  const unresolvedReversal = input.facts.find((fact) =>
+    isReversalFact(fact) &&
+    postingStatusOf(fact) !== "DRAFT" &&
+    fact.orderId?.trim() &&
+    directOrderIds.has(fact.orderId.trim()) &&
+    !cycleFacts.includes(fact),
+  );
   let declaredMicros = 0n;
   let runMicros = 0n;
   let factError: string | undefined;
@@ -352,6 +362,13 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     factError = [
       factError,
       "CREDIT_NOTE for an in-cycle order has no resolvable source-fact link",
+    ].filter(Boolean).join("; ");
+  }
+  if (unresolvedReversal) {
+    factError = [
+      factError,
+      "REVERSAL for an in-cycle order has no resolvable source-fact link" +
+        (unresolvedReversal.id ? ` (${unresolvedReversal.id})` : ""),
     ].filter(Boolean).join("; ");
   }
   if (reversalCreditNoteCollision) {
