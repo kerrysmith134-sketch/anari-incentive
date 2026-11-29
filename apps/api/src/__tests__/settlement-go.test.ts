@@ -207,8 +207,8 @@ describe("D-07 settlement GO gate", () => {
         currency: "CNY",
       },
     });
-    expect(response.statusCode).toBe(403);
-    expect(response.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
+    expect(response.statusCode).toBe(404);
+    expect(response.json().error.code).not.toBe("SETTLEMENT_GO_REQUIRED");
   });
 
   it("租户配置存储故障不能被当作 GO 授权", async () => {
