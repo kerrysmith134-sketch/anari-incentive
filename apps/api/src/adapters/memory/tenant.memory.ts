@@ -396,6 +396,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       stage: SettlementGoApprovalStage;
       approvedBy: string;
     }): Promise<SettlementGoDecision> {
+      return this.withCommandLock(`settlement-go-execution:${input.tenantId}`, async () => {
       const decision = this.settlementGoDecisions.get(input.decisionId);
       if (!decision || decision.tenantId !== input.tenantId) notFound("SettlementGoDecision", input.decisionId);
       const approver = this.persons.get(input.approvedBy);
@@ -438,6 +439,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         version: decision.version,
       });
       return decision;
+      });
     }
 
     async rejectSettlementGo(input: {
@@ -447,6 +449,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
       rejectedBy: string;
       reason: string;
     }): Promise<SettlementGoDecision> {
+      return this.withCommandLock(`settlement-go-execution:${input.tenantId}`, async () => {
       const decision = this.settlementGoDecisions.get(input.decisionId);
       if (!decision || decision.tenantId !== input.tenantId) notFound("SettlementGoDecision", input.decisionId);
       const actor = this.persons.get(input.rejectedBy);
@@ -484,6 +487,7 @@ export function MemoryTenantMixin(Base: abstract new (...args: ConstructorParame
         version: decision.version,
       });
       return decision;
+      });
     }
 
     async revokeSettlementGo(input: {
