@@ -335,13 +335,15 @@ export function registerRewardsRoutes(deps: {
         paymentRef: body.paymentRef,
       });
       if (body.paymentRef) {
-        const bounty = await platformStore.getBounty(tenantOf(request), idOf(request));
         return withSettlementGoExecution(
           request,
           platformStore,
           "BOUNTY",
           async () => data(await accept(), request),
-          { currency: bounty.currency },
+          async () => {
+            const bounty = await platformStore.getBounty(tenantOf(request), idOf(request));
+            return { currency: bounty.currency };
+          },
         );
       }
       return data(await accept(), request);
