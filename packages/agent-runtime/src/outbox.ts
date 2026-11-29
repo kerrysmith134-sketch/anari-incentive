@@ -114,7 +114,10 @@ export class OutboxPoller {
         event.id,
       );
       tasks.push(...produced);
-      await this.source.markPublished(event.id);
+      await this.source.markPublished({
+        id: event.id,
+        tenantId: event.tenantId,
+      });
     }
     return tasks;
   }
