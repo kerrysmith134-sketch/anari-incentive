@@ -640,6 +640,11 @@
       "file": "128_bounty_legal_entity_binding.sql",
       "bytes": 1639,
       "sha256": "33f1876a8396707c7de17a6ebdb1836a6517446bf24c7772666e6a4303ce66ba"
+    },
+    {
+      "file": "129_award_line_legal_entity_binding.sql",
+      "bytes": 1751,
+      "sha256": "2d60fb0bc6e45fe517f6d1c28a48f4f38ca2d22b9d55a4017b8b91be8118369e"
     }
   ]
 }
