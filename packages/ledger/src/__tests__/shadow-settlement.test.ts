@@ -102,6 +102,28 @@ describe("shadow settlement comparison", () => {
     expect(report.totals.engine).toBe("160");
   });
 
+  it("rejects empty source evidence on either side instead of treating it as a clean match", () => {
+    expect(() => compareShadowSettlement([], [])).toThrow(/engine input has no rows/);
+    expect(() => compareShadowSettlement(engine, [])).toThrow(/finance input has no rows/);
+    expect(() => compareShadowSettlement([], engine)).toThrow(/engine input has no rows/);
+  });
+
+  it("rejects missing employee identity, malformed currency and invalid amounts", () => {
+    const valid = { personKey: "E001", amount: "10.00", currency: "CNY" };
+    expect(() => compareShadowSettlement(
+      [{ ...valid, personKey: "   " }],
+      [valid],
+    )).toThrow(/empty personKey/);
+    expect(() => compareShadowSettlement(
+      [valid],
+      [{ ...valid, currency: "" }],
+    )).toThrow(/invalid currency/);
+    expect(() => compareShadowSettlement(
+      [{ ...valid, amount: "not-money" }],
+      [valid],
+    )).toThrow(/invalid amount/);
+  });
+
   it("rejects a negative tolerance", () => {
     expect(() =>
       compareShadowSettlement(engine, engine, { tolerance: "-1" }),

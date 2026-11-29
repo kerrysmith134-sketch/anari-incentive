@@ -100,6 +100,44 @@ function keyOf(line: ShadowSettlementLine): string {
     : base;
 }
 
+function validateLines(
+  lines: readonly ShadowSettlementLine[],
+  source: "engine" | "finance",
+): void {
+  if (lines.length === 0) {
+    throw new Error(`shadow settlement ${source} input has no rows; empty evidence cannot pass reconciliation`);
+  }
+  lines.forEach((line, index) => {
+    const row = index + 1;
+    if (!line || typeof line !== "object") {
+      throw new Error(`shadow settlement ${source} row ${row} is not an object`);
+    }
+    if (typeof line.personKey !== "string" || !line.personKey.trim()) {
+      throw new Error(`shadow settlement ${source} row ${row} has an empty personKey`);
+    }
+    if (typeof line.currency !== "string" || !/^[A-Za-z]{3}$/.test(line.currency.trim())) {
+      throw new Error(`shadow settlement ${source} row ${row} has an invalid currency code`);
+    }
+    if (typeof line.amount !== "string" || !line.amount.trim()) {
+      throw new Error(`shadow settlement ${source} row ${row} has an empty or non-string amount`);
+    }
+    try {
+      parseDecimal(line.amount);
+    } catch (error) {
+      throw new Error(`shadow settlement ${source} row ${row} has an invalid amount: ${(error as Error).message}`);
+    }
+    for (const field of SHADOW_SETTLEMENT_DIMENSIONS) {
+      const value = line[field];
+      if (value !== undefined && value !== null && typeof value !== "string") {
+        throw new Error(`shadow settlement ${source} row ${row} has a non-string ${field}`);
+      }
+      if (typeof value === "string" && value.includes(String.fromCharCode(31))) {
+        throw new Error(`shadow settlement ${source} row ${row} has an invalid ${field} delimiter`);
+      }
+    }
+  });
+}
+
 function aggregate(
   lines: readonly ShadowSettlementLine[],
 ): Map<string, AggregatedLine> {
@@ -146,6 +184,8 @@ export function compareShadowSettlement(
   financeLines: readonly ShadowSettlementLine[],
   options: { tolerance?: string; generatedAt?: string } = {},
 ): ShadowSettlementReport {
+  validateLines(engineLines, "engine");
+  validateLines(financeLines, "finance");
   const tolerance = options.tolerance ?? "0";
   const toleranceValue = parseDecimal(tolerance);
   if (toleranceValue < 0n) {
