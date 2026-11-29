@@ -1272,6 +1272,60 @@ describe("AUD-022 pilot metrics", () => {
     expect(report.review.verdict).toBe("PASS");
   });
 
+  it("partial manager-review queues cannot pass when any draft remains DRAFT or SUBMITTED", () => {
+    const base = baseInputs();
+    for (const pendingStatus of ["DRAFT", "SUBMITTED"]) {
+      const report = computePilotMetrics(
+        baseInputs({
+          drafts: [
+            { ...base.drafts[0]!, status: "APPROVED" },
+            { ...base.drafts[1]!, status: pendingStatus },
+          ],
+          decisions: [base.decisions[0]!],
+        }),
+      );
+      expect(report.review.samples).toBe(1);
+      expect(report.review.pendingDrafts).toBe(1);
+      expect(report.review.verdict).toBe("FAIL");
+      expect(report.pass).toBe(false);
+    }
+  });
+
+  it("includes rejected drafts in manager-review timing and fails unmatched approved drafts", () => {
+    const base = baseInputs();
+    const rejected = computePilotMetrics(
+      baseInputs({
+        drafts: [
+          { ...base.drafts[0]!, status: "APPROVED" },
+          {
+            ...base.drafts[1]!,
+            status: "REJECTED",
+            updatedAt: "2026-10-10T13:00:00.000Z",
+          },
+        ],
+        decisions: [
+          { ...base.decisions[0]!, status: "APPROVED" },
+        ],
+      }),
+    );
+    // Approved: 30 minutes. Rejected: 240 minutes (draft creation to rejection).
+    // Median 135 minutes must fail the two-hour review gate.
+    expect(rejected.review.samples).toBe(2);
+    expect(rejected.review.rejectedDrafts).toBe(1);
+    expect(rejected.review.medianMinutes).toBe(135);
+    expect(rejected.review.verdict).toBe("FAIL");
+
+    const unmatched = computePilotMetrics(
+      baseInputs({
+        drafts: base.drafts.map((draft) => ({ ...draft, status: "APPROVED" })),
+        decisions: [base.decisions[0]!],
+      }),
+    );
+    expect(unmatched.review.unmeasurableReviews).toBe(1);
+    expect(unmatched.review.verdict).toBe("FAIL");
+    expect(unmatched.pass).toBe(false);
+  });
+
   it("NP-ALGO-001: COST/REFUND 桥接披露不参与毛利对比；DRAFT 排除并计入", () => {
     const report = computePilotMetrics(
       baseInputs({
