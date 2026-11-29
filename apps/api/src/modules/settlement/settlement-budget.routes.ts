@@ -215,14 +215,16 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
         return data(result, request);
       };
       if (body.command === "EXPORT" || body.command === "ACKNOWLEDGE") {
-        const batch = await store.getSettlementBatch(idOf(request));
         if (body.command === "EXPORT") assertExportAllowed(request);
         return withSettlementGoExecution(
           request,
           platformStore,
           "SETTLEMENT_BATCH",
           executeCommand,
-          { currency: batch.currency },
+          async () => {
+            const batch = await store.getSettlementBatch(idOf(request));
+            return { currency: batch.currency };
+          },
         );
       }
       return executeCommand();
