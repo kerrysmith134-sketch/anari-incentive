@@ -79,6 +79,10 @@ export interface PilotDraftInput {
   personId: string;
   cycleId: string;
   createdAt: string;
+  /** Current workflow state; DRAFT/SUBMITTED means the review cycle is not complete. */
+  status?: string;
+  /** Decision timestamp for REJECTED drafts (which intentionally have no EvaluationDecision row). */
+  updatedAt?: string;
 }
 
 export interface PilotDecisionInput {
@@ -86,7 +90,8 @@ export interface PilotDecisionInput {
   personId: string;
   cycleId: string;
   createdAt: string;
-  /** NP-018：复核开始时间（决定 - reviewStartedAt = 真实复核时长）。 */
+  status?: string;
+  /** NP-018：持久化的人工复核开始时间；历史记录缺失时回退到草稿创建时间。 */
   reviewStartedAt?: string;
 }
 
@@ -158,6 +163,9 @@ export interface PilotMetricsReport {
   };
   review: {
     samples: number;
+    pendingDrafts: number;
+    rejectedDrafts: number;
+    unmeasurableReviews: number;
     medianMinutes: number | null;
     verdict: PilotVerdict;
     note: string;
@@ -888,44 +896,93 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
         ? "PASS"
         : "FAIL";
 
-  // 4) 经理复核时长：草案创建 → 决定（含等待，口径保守）。
-  const cycleDecisions = input.decisions.filter(
-    (decision) => decision.cycleId === input.cycle.id,
+  // 4) 经理复核：必须覆盖完整的审核结果集，不能只对已批准的决定算中位数。
+  const cycleDrafts = input.drafts.filter(
+    (draft) => draft.cycleId === input.cycle.id,
+  );
+  const pendingDrafts = cycleDrafts.filter(
+    (draft) => draft.status === "DRAFT" || draft.status === "SUBMITTED",
+  ).length;
+  const rejectedDrafts = cycleDrafts.filter(
+    (draft) => draft.status === "REJECTED",
   );
   const reviewSamples: number[] = [];
-  for (const decision of cycleDecisions) {
-    if (decision.reviewStartedAt) {
-      // NP-018：优先使用服务端记录的复核开始时间（真实复核时长）。
-      const minutes = Math.round(
-        (Date.parse(decision.createdAt) - Date.parse(decision.reviewStartedAt)) /
-          60_000,
-      );
-      if (Number.isFinite(minutes) && minutes >= 0) reviewSamples.push(minutes);
+  const usedDraftIds = new Set<string>();
+  let unmeasurableReviews = 0;
+
+  // Rejections are completed human reviews but intentionally have no
+  // EvaluationDecision row. Use createdAt → updatedAt as a conservative
+  // elapsed-time measure for those outcomes.
+  for (const draft of rejectedDrafts) {
+    const startedAt = Date.parse(draft.createdAt);
+    const decidedAt = Date.parse(draft.updatedAt ?? "");
+    if (
+      !Number.isFinite(startedAt) ||
+      !Number.isFinite(decidedAt) ||
+      decidedAt < startedAt
+    ) {
+      unmeasurableReviews += 1;
       continue;
     }
-    // 兼容：无 reviewStartedAt 时用最近一份早于决定的草案（含等待，口径保守）。
-    const draftCandidates = input.drafts
+    reviewSamples.push(Math.round((decidedAt - startedAt) / 60_000));
+    usedDraftIds.add(draft.id);
+  }
+
+  const cycleDecisions = input.decisions.filter(
+    (decision) =>
+      decision.cycleId === input.cycle.id && decision.status !== "WITHDRAWN",
+  );
+  for (const decision of cycleDecisions) {
+    const decidedAt = Date.parse(decision.createdAt);
+    if (!Number.isFinite(decidedAt)) {
+      unmeasurableReviews += 1;
+      continue;
+    }
+    // Pair each approved/superseded decision with one distinct approved draft.
+    // A single draft cannot satisfy multiple decision versions.
+    const draftCandidates = cycleDrafts
       .filter(
         (draft) =>
           draft.personId === decision.personId &&
-          draft.cycleId === input.cycle.id &&
-          Date.parse(draft.createdAt) <= Date.parse(decision.createdAt),
+          !usedDraftIds.has(draft.id) &&
+          (draft.status === undefined || draft.status === "APPROVED") &&
+          Date.parse(draft.createdAt) <= decidedAt,
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const draft = draftCandidates[0];
-    if (!draft) continue;
-    const minutes = Math.round(
-      (Date.parse(decision.createdAt) - Date.parse(draft.createdAt)) / 60_000,
-    );
-    if (Number.isFinite(minutes) && minutes >= 0) reviewSamples.push(minutes);
+    if (!draft) {
+      unmeasurableReviews += 1;
+      continue;
+    }
+    usedDraftIds.add(draft.id);
+
+    const startedAt = decision.reviewStartedAt
+      ? Date.parse(decision.reviewStartedAt)
+      : Date.parse(draft.createdAt);
+    if (!Number.isFinite(startedAt) || decidedAt < startedAt) {
+      unmeasurableReviews += 1;
+      continue;
+    }
+    reviewSamples.push(Math.round((decidedAt - startedAt) / 60_000));
   }
+
+  // An APPROVED draft without a matching decision row is inconsistent data,
+  // not a sample that may be silently omitted.
+  for (const draft of cycleDrafts) {
+    if (draft.status === "APPROVED" && !usedDraftIds.has(draft.id)) {
+      unmeasurableReviews += 1;
+    }
+  }
+
   const reviewMedian = median(reviewSamples);
   const reviewVerdict: PilotVerdict =
-    reviewMedian === null
-      ? "N/A"
-      : reviewMedian <= REVIEW_MAX_MINUTES
-        ? "PASS"
-        : "FAIL";
+    pendingDrafts > 0 || unmeasurableReviews > 0
+      ? "FAIL"
+      : reviewMedian === null
+        ? "N/A"
+        : reviewMedian <= REVIEW_MAX_MINUTES
+          ? "PASS"
+          : "FAIL";
 
   // 5) 争议率。
   // A real ATTRIBUTION AppealCase targets an AttributionDecision ID, which
@@ -999,9 +1056,12 @@ export function computePilotMetrics(input: PilotMetricInputs): PilotMetricsRepor
     },
     review: {
       samples: reviewSamples.length,
+      pendingDrafts,
+      rejectedDrafts: rejectedDrafts.length,
+      unmeasurableReviews,
       medianMinutes: reviewMedian,
       verdict: reviewVerdict,
-      note: "口径：优先 reviewStartedAt → 独立决定 createdAt；缺失时回退到决定前最近草案 createdAt。",
+      note: "DRAFT/SUBMITTED 残留直接 FAIL；已批准/被后续版本替代的决定按 reviewStartedAt→决定时间计时（历史缺字段时回退草稿 createdAt）；REJECTED 草稿按 createdAt→updatedAt 计时；无法配对或时间无效直接 FAIL。",
     },
     dispute: {
       disputed,
