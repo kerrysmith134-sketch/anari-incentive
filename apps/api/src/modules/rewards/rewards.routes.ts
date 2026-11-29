@@ -276,6 +276,7 @@ export function registerRewardsRoutes(deps: {
             description: body.description,
             rewardAmount: body.rewardAmount,
             currency: body.currency,
+            legalEntityRef: body.legalEntityRef,
             createdBy: requireActorRequired(request, body.createdBy, "create"),
             dueAt: body.dueAt,
           }),
@@ -344,9 +345,8 @@ export function registerRewardsRoutes(deps: {
     app.post("/api/v1/bounties/:id/accept", async (request) => {
       requireRoles(request, "manager", "finance");
       const body = parse(acceptBountySchema, request.body);
-      // A payment reference records a real disbursement. Bind GO to the
-      // actual bounty currency; this legacy bounty record has no legal-entity
-      // field, so entity-level assignment remains a separate schema gap.
+      // A payment reference records a real disbursement. Resolve the
+      // persisted source legal entity under the GO execution lock.
       // NPV2-003：验收人必须是会话主体（平台管理员除外）。
       const bountyOwn = ownPersonId(request);
       if (bountyOwn && !isPlatformAdmin(request) && body.reviewerPersonId !== bountyOwn) {
@@ -368,9 +368,10 @@ export function registerRewardsRoutes(deps: {
           async () => data(await accept(), request),
           async () => {
             const bounty = await platformStore.getBounty(tenantOf(request), idOf(request));
-            // Bounty has no persisted legal-entity ownership yet; do not infer it
-            // from the tenant or accept the payment request as an assertion.
-            return { currency: bounty.currency, legalEntityRefs: [] };
+            const legalEntityRef = bounty.legalEntityRef?.trim();
+            // Legacy unbound bounties remain NO-GO until explicitly remediated.
+            if (!legalEntityRef) throw new SettlementGoRequiredError();
+            return { currency: bounty.currency, legalEntityRefs: [legalEntityRef] };
           },
         );
       }
