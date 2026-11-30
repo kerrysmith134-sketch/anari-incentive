@@ -658,8 +658,8 @@
     },
     {
       "file": "132_settlement_line_contract_provenance.sql",
-      "bytes": 6806,
-      "sha256": "005247f285d5739ec9c37db80edfa6f12fa690b45516664df05db99e36cef1d4"
+      "bytes": 10576,
+      "sha256": "f23d955ab7decb64cb595842ba1843bf1118fe6ca3b9e2a27a7161b296c028f2"
     }
   ]
 }

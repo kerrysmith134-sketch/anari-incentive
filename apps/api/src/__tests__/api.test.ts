@@ -30,7 +30,7 @@ import {
 } from "../modules/governance/activity-monitoring.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
-import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
+import { seedApprovedSettlementGoFixture, seedSettlementContracts } from "./settlement-go-fixture.js";
 import { REFERENCE_POLICY_ID } from "../policy-registry.js";
 import { CHARGING_POLICY_ID, EQUIPMENT_POLICY_ID } from "./pack-ids.js";
 
@@ -5007,6 +5007,7 @@ describe("vertical slice", () => {
       true,
     );
 
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER, MEMBER] });
     const batch = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });
@@ -5039,6 +5040,7 @@ describe("vertical slice", () => {
       (entry: { personId: string; amount: string }) =>
         entry.personId === OWNER && Number(entry.amount) > 0,
     );
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER, MEMBER] });
     const standard = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });
@@ -5115,7 +5117,7 @@ describe("vertical slice", () => {
     expect(locked.body.data.batch.status).toBe("LOCKED");
   });
 
-  it("reconciles, approves and locks a settlement batch but denies unbound export", async () => {
+  it("refuses export when the batch legal entity is outside the D-07 authorized scope", async () => {
     const workPackageId = await createAcceptedWorkPackage();
     await createConfirmedClaim(workPackageId, OWNER);
     await createConfirmedClaim(workPackageId, MEMBER);
@@ -5160,6 +5162,7 @@ describe("vertical slice", () => {
     );
     expect(consumedRunLock.body.data.consumedAt).toBeTruthy();
 
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER, MEMBER] });
     const created = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });
@@ -5286,11 +5289,14 @@ describe("vertical slice", () => {
       { command: "LOCK" },
     );
     expect(locked.body.data.batch.status).toBe("LOCKED");
-    await seedTestSettlementGo();
+    await seedApprovedSettlementGoFixture(platformStore, {
+      tenantId: "tenant-demo",
+      legalEntityRefs: ["ANARI_CN"],
+    });
 
-    // Draft/approval/lock may proceed, but this legacy batch has no
-    // persisted source legal entity. Export and acknowledgement must fail
-    // closed even though a tenant GO was approved above.
+    // Draft/approval/lock may proceed, but this batch's authoritative source
+    // is ANARI_TEST while the D-07 decision below authorizes only ANARI_CN.
+    // Export and acknowledgement must fail closed on the entity-scope mismatch.
     const exported = await call(
       "POST",
       `/api/v1/settlement-batches/${batchId}/commands`,

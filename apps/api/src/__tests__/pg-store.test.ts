@@ -74,6 +74,57 @@ describePg("PgStore vertical slice", () => {
     await appPool.end();
   });
 
+  async function ensureSettlementContractSources(): Promise<void> {
+    const platform = new PgPlatformStore(platformPool);
+    const cycleResult = await pool.query(
+      `SELECT starts_at, ends_at
+         FROM evaluation_cycles
+        WHERE tenant_id=$1 AND id=$2`,
+      [DEMO_TENANT_ID, CYCLE],
+    );
+    if (!cycleResult.rows[0]) throw new Error("PG settlement test cycle is missing");
+    const utcDay = (value: string | Date) => new Date(value).toISOString().slice(0, 10);
+    const cycleStartDay = utcDay(cycleResult.rows[0].starts_at);
+    const cycleEndDay = utcDay(cycleResult.rows[0].ends_at);
+    const existing = await platform.listEmploymentContracts(DEMO_TENANT_ID);
+    for (const personId of [OWNER, MEMBER]) {
+      const matches = existing.filter((contract) => {
+        const startDay = utcDay(contract.startDate);
+        const endDay = contract.endDate ? utcDay(contract.endDate) : "9999-12-31";
+        return contract.tenantId === DEMO_TENANT_ID &&
+          contract.personId === personId &&
+          contract.status === "ACTIVE" &&
+          contract.currency.toUpperCase() === "CNY" &&
+          startDay <= cycleStartDay &&
+          endDay >= cycleEndDay;
+      });
+      if (matches.length > 1) {
+        throw new Error(`PG test fixture has ambiguous employment contracts for ${personId}`);
+      }
+      if (matches.length === 1) continue;
+      await platform.createEmploymentContract({
+        tenantId: DEMO_TENANT_ID,
+        personId,
+        contractCode: `PG-SETTLEMENT-${personId.slice(-4)}-${randomUUID().slice(0, 8)}`,
+        employmentType: "FULL_TIME",
+        startDate: "2000-01-01",
+        workLocation: "Shanghai",
+        legalEntity: "N-Perform Test Entity",
+        currency: "CNY",
+        fixedMonthlySalary: "10000",
+        minimumMonthlyWage: "2360",
+        taxRate: "0",
+        socialInsuranceRate: "0",
+        deductionCapRate: "0.5",
+        variableShareCapRate: "0.5",
+        deductionOrder: ["RECOVERY", "REVERSAL", "ADJUSTMENT", "OTHER"],
+        deductionTypeCaps: {},
+        smoothingThresholdRate: "0.5",
+        consentSignatureRef: `PG-SETTLEMENT-CONSENT-${randomUUID()}`,
+      });
+    }
+  }
+
   async function acceptedWorkPackage() {
     const wp = await store.createWorkPackage({
       title: "Postgres cross-team order",
@@ -205,6 +256,7 @@ describePg("PgStore vertical slice", () => {
       ),
     ).toBe(true);
 
+    await ensureSettlementContractSources();
     const settlement = await store.createSettlementBatch({ cycleId: CYCLE });
     expect(settlement.totalAmount).toBe("2000");
     expect(settlement.lineCount).toBe(3);
@@ -346,10 +398,15 @@ describePg("PgStore vertical slice", () => {
     expect(ledger.every((entry) => entry.status === "LOCKED")).toBe(true);
     expect(await store.verifyLedger()).toBe(true);
 
+    await ensureSettlementContractSources();
     const batch = await store.createSettlementBatch({ cycleId: CYCLE });
     expect(batch.status).toBe("DRAFT");
     expect(batch.lineCount).toBe(2);
     expect(batch.totalAmount).toBe("5000");
+    expect(batch.lines).toHaveLength(2);
+    expect(batch.lines.every((line) =>
+      Boolean(line.contractId) && line.legalEntityRef === "N-Perform Test Entity",
+    )).toBe(true);
 
     expect(
       (
@@ -380,6 +437,22 @@ describePg("PgStore vertical slice", () => {
         })
       ).batch.status,
     ).toBe("LOCKED");
+    const immutableSourceLine = batch.lines[0]!;
+    await expect(
+      pool.query(
+        `UPDATE settlement_lines
+            SET legal_entity_ref='TAMPERED_ENTITY'
+          WHERE tenant_id=$1 AND id=$2`,
+        [DEMO_TENANT_ID, immutableSourceLine.id],
+      ),
+    ).rejects.toThrow("SETTLEMENT_LINE_SOURCE_IMMUTABLE");
+    await expect(
+      pool.query(
+        `DELETE FROM settlement_lines
+          WHERE tenant_id=$1 AND id=$2`,
+        [DEMO_TENANT_ID, immutableSourceLine.id],
+      ),
+    ).rejects.toThrow("SETTLEMENT_LINE_SOURCE_IMMUTABLE");
     const exported = await store.commandSettlementBatch(batch.id, {
       command: "EXPORT",
     });
@@ -610,6 +683,7 @@ describePg("PgStore vertical slice", () => {
     });
     await store.approveRun(run.id);
     await store.lockRun(run.id, "LOCK_CALCULATION");
+    await ensureSettlementContractSources();
     const standard = await store.createSettlementBatch({ cycleId: CYCLE });
     expect(standard.kind).toBe("STANDARD");
     const ownerEntry = (await store.listLedger()).find(

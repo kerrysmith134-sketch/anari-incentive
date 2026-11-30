@@ -698,6 +698,14 @@ export function buildApp(
   }),
   options: BuildAppOptions = {},
 ): FastifyInstance {
+  // Keep direct in-memory application/test construction consistent with the
+  // server factory: contract candidates are resolved from this tenant's
+  // platform store, never from caller-supplied legal entity values.
+  if (storeOrResolver instanceof Store && platformStore instanceof MemoryPlatformStore) {
+    storeOrResolver.setSettlementContractCandidateResolver((tenantId, personIds) =>
+      platformStore.listSettlementContractCandidates(tenantId, personIds),
+    );
+  }
   const app = Fastify({
     logger: process.env.LOG_LEVEL
       ? { level: process.env.LOG_LEVEL }

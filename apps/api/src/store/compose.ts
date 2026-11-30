@@ -51,6 +51,7 @@ export class Store extends StoreChain implements IncentiveStore {
   constructor(
     tenantId: string = DEFAULT_TENANT_ID,
     settlementContractCandidateResolver?: (
+      tenantId: string,
       personIds: string[],
     ) => SettlementContractCandidate[],
   ) {

@@ -48,12 +48,12 @@ const settlementExecutionPool = usePostgres
 const resolveStore = (tenantId: string) =>
   pool
     ? new PgStore(pool, tenantId)
-    : new Store(tenantId, (personIds) => {
+    : new Store(tenantId, (resolvedTenantId, personIds) => {
         if (!(platformStore instanceof MemoryPlatformStore)) {
           throw new Error("Memory settlement requires MemoryPlatformStore");
         }
         return platformStore.listSettlementContractCandidates(
-          tenantId,
+          resolvedTenantId,
           personIds,
         );
       });

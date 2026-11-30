@@ -2691,6 +2691,7 @@ export async function runShadowE2E(
             return {
               personId: employee.personId,
               amount: participant.payoutAmount,
+              legalEntityRef: String(employee.legalEntityId),
               sourceRecordId: `${run.id}:${calcLine.lineKey}`,
               sourceLineRef: participant.sourceRecordId,
               note:
@@ -2799,6 +2800,7 @@ export async function runShadowE2E(
               {
                 personId: employeeOf("E001").personId,
                 amount: "1.00",
+                legalEntityRef: String(employeeOf("E001").legalEntityId),
                 sourceRecordId: `${run.id}:duplicate`,
               },
             ],

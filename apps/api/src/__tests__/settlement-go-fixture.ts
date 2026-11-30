@@ -14,6 +14,57 @@ function sha256Hex(value: unknown): string {
   return sha256(value).replace(/^sha256:/, "");
 }
 
+export async function seedSettlementContracts(
+  platformStore: PlatformStore,
+  input: {
+    tenantId: string;
+    personIds: string[];
+    currency?: string;
+    legalEntity?: string;
+  },
+): Promise<void> {
+  const currency = (input.currency ?? "CNY").toUpperCase();
+  const cycleStart = Date.parse("2026-10-01T00:00:00.000Z");
+  const cycleEnd = Date.parse("2026-10-31T23:59:59.000Z");
+  const existing = await platformStore.listEmploymentContracts(input.tenantId);
+  for (const personId of [...new Set(input.personIds)]) {
+    const eligible = existing.filter((contract) => {
+      const start = Date.parse(contract.startDate);
+      const end = contract.endDate ? Date.parse(contract.endDate) : Number.POSITIVE_INFINITY;
+      return contract.tenantId === input.tenantId &&
+        contract.personId === personId &&
+        contract.status === "ACTIVE" &&
+        contract.currency.trim().toUpperCase() === currency &&
+        Number.isFinite(start) &&
+        start <= cycleStart &&
+        end >= cycleEnd;
+    });
+    // Keep existing ambiguous/incomplete source data visible to the resolver.
+    // Seed only when there is no candidate covering the whole test cycle.
+    if (eligible.length > 0) continue;
+    await platformStore.createEmploymentContract({
+      tenantId: input.tenantId,
+      personId,
+      contractCode: `TEST-SETTLEMENT-${personId.slice(-8)}-${randomUUID().slice(0, 8)}`,
+      employmentType: "FULL_TIME",
+      startDate: "2000-01-01",
+      workLocation: "Shanghai",
+      legalEntity: input.legalEntity ?? "ANARI_TEST",
+      currency,
+      fixedMonthlySalary: "10000",
+      minimumMonthlyWage: "2360",
+      taxRate: "0",
+      socialInsuranceRate: "0",
+      deductionCapRate: "0.5",
+      variableShareCapRate: "0.5",
+      deductionOrder: ["RECOVERY", "REVERSAL", "ADJUSTMENT", "OTHER"],
+      deductionTypeCaps: {},
+      smoothingThresholdRate: "0.5",
+      consentSignatureRef: `TEST-SETTLEMENT-CONSENT-${randomUUID()}`,
+    });
+  }
+}
+
 export async function seedApprovedSettlementGoFixture(
   platformStore: PlatformStore,
   input: {

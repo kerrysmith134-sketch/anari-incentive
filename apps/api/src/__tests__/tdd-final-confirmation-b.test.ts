@@ -218,7 +218,7 @@ describe("final confirmation rounds 65-80", () => {
       period: "2026-11",
       currency: "CNY",
       createdBy: ADMIN,
-      lines: [{ personId: MEMBER, amount: "500" }],
+      lines: [{ personId: MEMBER, amount: "500", legalEntityRef: "ANARI_TEST" }],
     });
     const id = created.body.data.id;
     for (const command of ["SUBMIT", "APPROVE", "LOCK", "EXPORT"]) {

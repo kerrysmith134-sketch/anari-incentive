@@ -55,6 +55,7 @@ async function createStrategicCase(): Promise<string> {
     poolAmount: "500000",
     capAmount: "600000",
     currency: "CNY",
+    legalEntityRef: "ANARI_TEST",
     requestedBy: OWNER,
     rationale: "A-class pool",
   });

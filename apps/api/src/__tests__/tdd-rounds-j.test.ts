@@ -1,4 +1,4 @@
-import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
+import { seedApprovedSettlementGoFixture, seedSettlementContracts } from "./settlement-go-fixture.js";
 /*
  * TDD rounds 113–136: fourth wave — localization integrity, account-login
  * session security, contract amendments, e-sign callbacks, prompt gates,
@@ -54,6 +54,7 @@ beforeEach(async () => {
     },
   });
   await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
+  await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
   app = buildApp(appStore, undefined, undefined, platformStore, {
     sessionSecret: SECRET,
   });
@@ -198,6 +199,7 @@ async function createContract(): Promise<string> {
     employmentType: "FULL_TIME",
     startDate: "2026-01-01T00:00:00Z",
     workLocation: "Shanghai",
+    legalEntity: "ANARI_TEST",
     currency: "CNY",
     fixedMonthlySalary: "8000",
     minimumMonthlyWage: "2690",

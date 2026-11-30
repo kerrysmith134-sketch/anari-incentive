@@ -9,6 +9,29 @@ export function settlementBatchLegalEntityScope(
   const refs = lines.map((line) =>
     typeof line.legalEntityRef === "string" ? line.legalEntityRef.trim() : "",
   );
-  if (refs.some((ref) => !ref)) return { currency: batch.currency, legalEntityRefs: [] };
+  const contractIds = lines.map((line) =>
+    typeof line.contractId === "string" ? line.contractId.trim() : "",
+  );
+  const currency = batch.currency.trim().toUpperCase();
+  const inconsistentCurrency = lines.some(
+    (line) => line.currency.trim().toUpperCase() !== currency,
+  );
+  const bindingByPerson = new Map<string, string>();
+  let inconsistentPersonBinding = false;
+  for (const line of lines) {
+    const binding = `${line.contractId ?? ""}:${line.legalEntityRef ?? ""}`;
+    const previous = bindingByPerson.get(line.personId);
+    if (previous !== undefined && previous !== binding) {
+      inconsistentPersonBinding = true;
+      break;
+    }
+    bindingByPerson.set(line.personId, binding);
+  }
+  if (
+    refs.some((ref) => !ref || ref.length > 128) ||
+    contractIds.some((contractId) => !contractId) ||
+    inconsistentCurrency ||
+    inconsistentPersonBinding
+  ) return { currency: batch.currency, legalEntityRefs: [] };
   return { currency: batch.currency, legalEntityRefs: [...new Set(refs)] };
 }

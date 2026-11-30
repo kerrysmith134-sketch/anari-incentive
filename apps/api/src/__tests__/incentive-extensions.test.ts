@@ -1,4 +1,4 @@
-import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
+import { seedApprovedSettlementGoFixture, seedSettlementContracts } from "./settlement-go-fixture.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../app.js";
@@ -52,6 +52,7 @@ beforeEach(async () => {
     },
   });
   await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
+  await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
   app = buildApp(appStore, undefined, undefined, platformStore);
 });
 

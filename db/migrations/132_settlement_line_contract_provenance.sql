@@ -1,7 +1,6 @@
--- Settlement-line contract provenance (exactly-one contract per person/currency/cycle).
--- Historical rows are backfilled only when the source contract is unambiguous.
--- Unresolved legacy rows remain NULL and are blocked from leaving DRAFT / D-07 GO.
-
+-- Settlement-line contract provenance: exactly one ACTIVE contract per
+-- tenant/person/currency covering the complete inclusive evaluation-cycle dates.
+-- Historical rows are backfilled only where one unambiguous source exists.
 BEGIN;
 
 DO $$
@@ -22,14 +21,13 @@ ALTER TABLE settlement_lines
   ADD COLUMN IF NOT EXISTS contract_id uuid,
   ADD COLUMN IF NOT EXISTS legal_entity_ref text;
 
--- Preserve historical evidence only when one contract exactly covers the
--- full cycle for the same person and currency. Do not guess on gaps/overlaps.
+-- Count every otherwise matching ACTIVE contract before checking entity data.
 WITH candidate_matches AS (
   SELECT
     sl.tenant_id,
     sl.id AS settlement_line_id,
     ec.id AS contract_id,
-    btrim(ec.legal_entity) AS legal_entity_ref,
+    btrim(coalesce(ec.legal_entity, '')) AS legal_entity_ref,
     count(*) OVER (PARTITION BY sl.tenant_id, sl.id) AS match_count
   FROM settlement_lines sl
   JOIN settlement_batches sb
@@ -41,15 +39,15 @@ WITH candidate_matches AS (
    AND ec.person_id = sl.person_id
    AND ec.status = 'ACTIVE'
    AND upper(btrim(ec.currency)) = upper(btrim(sl.currency))
-   AND ec.start_date <= cy.starts_at
-   AND (ec.end_date IS NULL OR ec.end_date >= cy.ends_at)
-   AND length(btrim(coalesce(ec.legal_entity, ''))) > 0
+   AND ec.start_date <= cy.starts_at::date
+   AND (ec.end_date IS NULL OR ec.end_date >= cy.ends_at::date)
   WHERE sl.contract_id IS NULL OR sl.legal_entity_ref IS NULL
 ),
 unambiguous_matches AS (
   SELECT tenant_id, settlement_line_id, contract_id, legal_entity_ref
   FROM candidate_matches
   WHERE match_count = 1
+    AND length(legal_entity_ref) BETWEEN 1 AND 128
 )
 UPDATE settlement_lines sl
    SET contract_id = um.contract_id,
@@ -83,9 +81,9 @@ LANGUAGE plpgsql
 AS $$
 DECLARE
   parent_status settlement_batch_status;
-  valid_source boolean;
+  candidate_count integer := 0;
+  selected_contract_matches boolean := false;
 BEGIN
-  -- Ordinary lifecycle updates (e.g. status/active) do not rewrite provenance.
   IF TG_OP = 'UPDATE'
      AND ROW(
        NEW.tenant_id, NEW.batch_id, NEW.ledger_id, NEW.person_id,
@@ -97,7 +95,6 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  -- Serialize source edits against batch state transitions.
   SELECT status INTO parent_status
     FROM settlement_batches
    WHERE tenant_id = NEW.tenant_id AND id = NEW.batch_id
@@ -106,8 +103,7 @@ BEGIN
     RAISE EXCEPTION 'SETTLEMENT_LINE_BATCH_NOT_FOUND' USING ERRCODE = '23503';
   END IF;
   IF parent_status <> 'DRAFT' THEN
-    RAISE EXCEPTION 'SETTLEMENT_LINE_SOURCE_IMMUTABLE'
-      USING ERRCODE = '23514';
+    RAISE EXCEPTION 'SETTLEMENT_LINE_SOURCE_IMMUTABLE' USING ERRCODE = '23514';
   END IF;
 
   IF NEW.contract_id IS NULL
@@ -116,36 +112,56 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
-  SELECT EXISTS (
-    SELECT 1
-      FROM settlement_batches sb
-      JOIN evaluation_cycles cy
-        ON cy.tenant_id = sb.tenant_id AND cy.id = sb.cycle_id
-      JOIN amount_ledger al
-        ON al.tenant_id = sb.tenant_id
-       AND al.id = NEW.ledger_id
-       AND al.person_id = NEW.person_id
-       AND al.cycle_id = sb.cycle_id
-       AND al.amount = NEW.amount
-       AND upper(btrim(al.currency)) = upper(btrim(NEW.currency))
-       AND al.status = 'LOCKED'
-      JOIN employment_contracts ec
-        ON ec.tenant_id = sb.tenant_id
-       AND ec.id = NEW.contract_id
-       AND ec.person_id = NEW.person_id
-       AND upper(btrim(ec.currency)) = upper(btrim(NEW.currency))
-       AND ec.status = 'ACTIVE'
-       AND ec.start_date <= cy.starts_at
-       AND (ec.end_date IS NULL OR ec.end_date >= cy.ends_at)
-       AND btrim(ec.legal_entity) = btrim(NEW.legal_entity_ref)
-     WHERE sb.tenant_id = NEW.tenant_id
-       AND sb.id = NEW.batch_id
-       AND upper(btrim(sb.currency)) = upper(btrim(NEW.currency))
-  ) INTO valid_source;
+  -- Blocks concurrent contract INSERTs through the person FK KEY SHARE lock.
+  PERFORM p.id
+    FROM people p
+   WHERE p.tenant_id = NEW.tenant_id AND p.id = NEW.person_id
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'SETTLEMENT_LINE_PERSON_NOT_FOUND' USING ERRCODE = '23503';
+  END IF;
 
-  IF NOT valid_source THEN
-    RAISE EXCEPTION 'SETTLEMENT_LINE_SOURCE_MISMATCH'
-      USING ERRCODE = '23514';
+  -- Lock every contract for this person, not only current matches: a currently
+  -- inactive/out-of-period contract could otherwise be amended into a match
+  -- concurrently with this provenance check.
+  PERFORM ec.id
+    FROM employment_contracts ec
+   WHERE ec.tenant_id = NEW.tenant_id
+     AND ec.person_id = NEW.person_id
+   ORDER BY ec.id
+   FOR UPDATE OF ec;
+
+  SELECT
+    count(ec.id)::integer,
+    coalesce(bool_or(
+      ec.id = NEW.contract_id
+      AND btrim(coalesce(ec.legal_entity, '')) = btrim(NEW.legal_entity_ref)
+    ), false)
+    INTO candidate_count, selected_contract_matches
+    FROM settlement_batches sb
+    JOIN evaluation_cycles cy
+      ON cy.tenant_id = sb.tenant_id AND cy.id = sb.cycle_id
+    JOIN amount_ledger al
+      ON al.tenant_id = sb.tenant_id
+     AND al.id = NEW.ledger_id
+     AND al.person_id = NEW.person_id
+     AND al.cycle_id = sb.cycle_id
+     AND al.amount = NEW.amount
+     AND upper(btrim(al.currency)) = upper(btrim(NEW.currency))
+     AND al.status = 'LOCKED'
+    JOIN employment_contracts ec
+      ON ec.tenant_id = sb.tenant_id
+     AND ec.person_id = NEW.person_id
+     AND upper(btrim(ec.currency)) = upper(btrim(NEW.currency))
+     AND ec.status = 'ACTIVE'
+     AND ec.start_date <= cy.starts_at::date
+     AND (ec.end_date IS NULL OR ec.end_date >= cy.ends_at::date)
+   WHERE sb.tenant_id = NEW.tenant_id
+     AND sb.id = NEW.batch_id
+     AND upper(btrim(sb.currency)) = upper(btrim(NEW.currency));
+
+  IF candidate_count <> 1 OR NOT selected_contract_matches THEN
+    RAISE EXCEPTION 'SETTLEMENT_LINE_SOURCE_MISMATCH' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END;
@@ -160,26 +176,106 @@ CREATE TRIGGER settlement_line_contract_source_guard
   FOR EACH ROW
   EXECUTE FUNCTION guard_settlement_line_contract_source();
 
+CREATE OR REPLACE FUNCTION guard_settlement_line_source_delete()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  parent_status settlement_batch_status;
+BEGIN
+  SELECT status INTO parent_status
+    FROM settlement_batches
+   WHERE tenant_id = OLD.tenant_id AND id = OLD.batch_id
+   FOR UPDATE;
+  -- Allow FK cascade when the parent batch itself is being deleted.
+  IF NOT FOUND THEN RETURN OLD; END IF;
+  IF parent_status <> 'DRAFT' THEN
+    RAISE EXCEPTION 'SETTLEMENT_LINE_SOURCE_IMMUTABLE' USING ERRCODE = '23514';
+  END IF;
+  RETURN OLD;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS settlement_line_source_delete_guard ON settlement_lines;
+CREATE TRIGGER settlement_line_source_delete_guard
+  BEFORE DELETE ON settlement_lines
+  FOR EACH ROW
+  EXECUTE FUNCTION guard_settlement_line_source_delete();
+
 CREATE OR REPLACE FUNCTION guard_settlement_batch_source_complete()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
-  IF OLD.status = 'DRAFT'
-     AND NEW.status <> 'DRAFT'
-     AND NEW.status <> 'CANCELLED'
-     AND EXISTS (
-       SELECT 1
-         FROM settlement_lines sl
-        WHERE sl.tenant_id = NEW.tenant_id
-          AND sl.batch_id = NEW.id
-          AND (
-            sl.contract_id IS NULL
-            OR length(btrim(coalesce(sl.legal_entity_ref, ''))) NOT BETWEEN 1 AND 128
-          )
-     ) THEN
-    RAISE EXCEPTION 'SETTLEMENT_BATCH_CONTRACT_SOURCE_INCOMPLETE'
-      USING ERRCODE = '23514';
+  IF (
+    (TG_OP = 'UPDATE' AND OLD.status = 'DRAFT' AND NEW.status <> 'DRAFT')
+    OR (TG_OP = 'INSERT' AND NEW.status <> 'DRAFT')
+  ) AND NEW.status <> 'CANCELLED' THEN
+    -- Lock parents in stable order to serialize contract insertions.
+    PERFORM p.id
+      FROM people p
+     WHERE p.tenant_id = NEW.tenant_id
+       AND p.id IN (
+         SELECT DISTINCT sl.person_id
+           FROM settlement_lines sl
+          WHERE sl.tenant_id = NEW.tenant_id AND sl.batch_id = NEW.id
+       )
+     ORDER BY p.id
+     FOR UPDATE OF p;
+
+    -- Lock every existing contract for the batch's people, including inactive
+    -- and out-of-period records that could be amended into a match concurrently.
+    PERFORM ec.id
+      FROM employment_contracts ec
+      JOIN (
+        SELECT DISTINCT sl.person_id
+          FROM settlement_lines sl
+         WHERE sl.tenant_id = NEW.tenant_id AND sl.batch_id = NEW.id
+      ) batch_people ON batch_people.person_id = ec.person_id
+     WHERE ec.tenant_id = NEW.tenant_id
+     ORDER BY ec.person_id, ec.id
+     FOR UPDATE OF ec;
+
+    IF NOT EXISTS (
+      SELECT 1 FROM settlement_lines sl
+       WHERE sl.tenant_id = NEW.tenant_id AND sl.batch_id = NEW.id
+    ) OR EXISTS (
+      SELECT 1
+        FROM settlement_lines sl
+        JOIN evaluation_cycles cy
+          ON cy.tenant_id = NEW.tenant_id AND cy.id = NEW.cycle_id
+       WHERE sl.tenant_id = NEW.tenant_id
+         AND sl.batch_id = NEW.id
+         AND (
+           sl.contract_id IS NULL
+           OR length(btrim(coalesce(sl.legal_entity_ref, ''))) NOT BETWEEN 1 AND 128
+           OR (
+             SELECT count(*)
+               FROM employment_contracts ec
+              WHERE ec.tenant_id = sl.tenant_id
+                AND ec.person_id = sl.person_id
+                AND upper(btrim(ec.currency)) = upper(btrim(sl.currency))
+                AND ec.status = 'ACTIVE'
+                AND ec.start_date <= cy.starts_at::date
+                AND (ec.end_date IS NULL OR ec.end_date >= cy.ends_at::date)
+           ) <> 1
+           OR NOT EXISTS (
+             SELECT 1
+               FROM employment_contracts ec
+              WHERE ec.tenant_id = sl.tenant_id
+                AND ec.id = sl.contract_id
+                AND ec.person_id = sl.person_id
+                AND upper(btrim(ec.currency)) = upper(btrim(sl.currency))
+                AND ec.status = 'ACTIVE'
+                AND ec.start_date <= cy.starts_at::date
+                AND (ec.end_date IS NULL OR ec.end_date >= cy.ends_at::date)
+                AND btrim(coalesce(ec.legal_entity, '')) = btrim(sl.legal_entity_ref)
+           )
+         )
+    ) THEN
+      RAISE EXCEPTION 'SETTLEMENT_BATCH_CONTRACT_SOURCE_INCOMPLETE'
+        USING ERRCODE = '23514';
+    END IF;
   END IF;
   RETURN NEW;
 END;
@@ -187,13 +283,15 @@ $$;
 
 DROP TRIGGER IF EXISTS settlement_batch_source_complete_guard ON settlement_batches;
 CREATE TRIGGER settlement_batch_source_complete_guard
-  BEFORE UPDATE OF status ON settlement_batches
+  BEFORE INSERT OR UPDATE OF status ON settlement_batches
   FOR EACH ROW
   EXECUTE FUNCTION guard_settlement_batch_source_complete();
 
 COMMENT ON FUNCTION guard_settlement_line_contract_source() IS
-  'Validates settlement line ledger/person/cycle/contract/currency/entity provenance and freezes source fields after DRAFT.';
+  'Validates one authoritative contract, ledger/person/cycle/currency/entity provenance and freezes source fields after DRAFT.';
 COMMENT ON FUNCTION guard_settlement_batch_source_complete() IS
-  'Prevents a settlement batch with unresolved contract provenance from leaving DRAFT (cancellation remains possible).';
+  'Blocks non-DRAFT batches unless every line retains one unique ACTIVE contract source; serializes contract source changes.';
+COMMENT ON FUNCTION guard_settlement_line_source_delete() IS
+  'Prevents deletion of settlement evidence after its parent batch has left DRAFT.';
 
 COMMIT;

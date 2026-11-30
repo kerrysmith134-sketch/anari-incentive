@@ -82,6 +82,7 @@ function batchPayload(
       {
         personId: MEMBER,
         amount,
+        legalEntityRef: "ANARI_TEST",
         sourceRecordId: source,
         sourceLineRef: "line-1",
         note,

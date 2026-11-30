@@ -53,10 +53,10 @@ export type StoreCtor<T = object> = new (...args: any[]) => T;
 export class StoreBase {
   readonly ledger = new InMemoryLedger();
   private settlementContractCandidateResolver?:
-    (personIds: string[]) => SettlementContractCandidate[];
+    (tenantId: string, personIds: string[]) => SettlementContractCandidate[];
 
   setSettlementContractCandidateResolver(
-    resolver: (personIds: string[]) => SettlementContractCandidate[],
+    resolver: (tenantId: string, personIds: string[]) => SettlementContractCandidate[],
   ): void {
     this.settlementContractCandidateResolver = resolver;
   }
@@ -73,7 +73,7 @@ export class StoreBase {
       tenantId: this.tenantId,
       cycle,
       entries,
-      candidates: this.settlementContractCandidateResolver(personIds),
+      candidates: this.settlementContractCandidateResolver(this.tenantId, personIds),
     });
   }
   protected readonly workPackages = new Map<string, WorkPackage>();

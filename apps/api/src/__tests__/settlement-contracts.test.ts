@@ -44,6 +44,20 @@ describe("settlement contract provenance", () => {
     expect(() => resolve([candidate({ endDate: "2026-10-30T23:59:59.000Z" })])).toThrow("SETTLEMENT_CONTRACT_NOT_FOUND");
   });
 
+  it("treats the contract end date as an inclusive calendar day", () => {
+    expect(resolve([candidate({ endDate: "2026-10-31" })]).get(personId)).toEqual({
+      contractId: "contract-a",
+      legalEntityRef: "ANARI_CN",
+    });
+  });
+
+  it("counts incomplete-entity candidates before deciding uniqueness", () => {
+    expect(() => resolve([
+      candidate(),
+      candidate({ id: "contract-b", legalEntity: "" }),
+    ])).toThrow("SETTLEMENT_CONTRACT_AMBIGUOUS");
+  });
+
   it("rejects overlapping active contracts instead of choosing one", () => {
     expect(() => resolve([
       candidate(),
@@ -53,6 +67,10 @@ describe("settlement contract provenance", () => {
 
   it("rejects an otherwise matching contract without a legal entity snapshot", () => {
     expect(() => resolve([candidate({ legalEntity: "  " })])).toThrow("SETTLEMENT_CONTRACT_LEGAL_ENTITY_MISSING");
+  });
+
+  it("rejects a legal entity reference that exceeds the database contract length", () => {
+    expect(() => resolve([candidate({ legalEntity: "X".repeat(129) })])).toThrow("SETTLEMENT_CONTRACT_LEGAL_ENTITY_TOO_LONG");
   });
 
   it("isolates tenant, person, status and currency while resolving", () => {

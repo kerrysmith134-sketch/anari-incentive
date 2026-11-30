@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "../app.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
+import { seedSettlementContracts } from "./settlement-go-fixture.js";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
 const MEMBER = "00000000-0000-4000-8000-000000000002";
@@ -136,6 +137,7 @@ describe("round 33: locking a calculation twice is refused", () => {
 describe("round 34: the same ledger entry cannot settle into two active batches", () => {
   it("rejects the second STANDARD batch for the cycle", async () => {
     await moneyPath();
+await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
     const first = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });

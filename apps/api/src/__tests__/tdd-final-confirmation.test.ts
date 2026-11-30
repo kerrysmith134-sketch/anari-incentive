@@ -211,7 +211,7 @@ describe("final confirmation rounds 45-64", () => {
         awardType: "MONTHLY_STAR",
         period: "2026-11",
         currency: "CNY",
-        lines: [{ personId: MEMBER, amount: "500", sourceRecordId: "locked-source" }],
+        lines: [{ personId: MEMBER, amount: "500", legalEntityRef: "ANARI_TEST", sourceRecordId: "locked-source" }],
       },
     );
     expect(duplicate.status).toBe(409);

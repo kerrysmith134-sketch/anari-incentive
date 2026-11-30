@@ -445,6 +445,7 @@
         "capAmount",
         "currency",
         "cycleId",
+        "legalEntityRef",
         "poolAmount",
         "rationale",
         "requestedBy"

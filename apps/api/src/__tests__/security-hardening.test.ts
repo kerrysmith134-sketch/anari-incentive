@@ -227,7 +227,7 @@ describe("employee data is not tenant-wide", () => {
       awardType: "MONTHLY_STAR",
       period: "2026-11",
       currency: "CNY",
-      lines: [{ personId: OWNER, amount: "5000" }],
+      lines: [{ personId: OWNER, amount: "5000", legalEntityRef: "ANARI_TEST" }],
     });
     expect(created.status).toBe(201);
     const employee = buildApp(
@@ -480,6 +480,7 @@ describe("decision APIs bind the session actor (NPV2-003 sweep)", () => {
       description: "actor binding",
       rewardAmount: "100",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       createdBy: OWNER,
     });
     // 先把悬赏推进到 SUBMITTED，避免状态守卫（409）抢在身份校验之前。

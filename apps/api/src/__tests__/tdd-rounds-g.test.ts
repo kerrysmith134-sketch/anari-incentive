@@ -9,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "../app.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
+import { seedSettlementContracts } from "./settlement-go-fixture.js";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
 const MEMBER = "00000000-0000-4000-8000-000000000002";
@@ -239,6 +240,7 @@ describe("round 77: reversing twice with the same key replays once", () => {
 describe("round 78: locking a RECOVERY batch without confirmations is blocked", () => {
   it("refuses LOCK until every affected person confirms", async () => {
     await moneyPath();
+await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
     const batch = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });

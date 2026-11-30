@@ -219,6 +219,7 @@ describe("round 105: contract amendments require consent evidence", () => {
       employmentType: "FULL_TIME",
       startDate: "2026-01-01T00:00:00Z",
       workLocation: "Shanghai",
+      legalEntity: "ANARI_TEST",
       currency: "CNY",
       fixedMonthlySalary: "8000",
       minimumMonthlyWage: "2690",

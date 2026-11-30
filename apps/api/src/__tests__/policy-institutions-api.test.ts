@@ -791,6 +791,7 @@ describe("incentive award batches", () => {
         {
           personId: MEMBER,
           amount: "500",
+          legalEntityRef: "ANARI_TEST",
           sourceRecordId,
           sourceLineRef: "line-1",
           note: "月明星",
