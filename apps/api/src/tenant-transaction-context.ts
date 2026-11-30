@@ -67,8 +67,23 @@ export async function runWithTenantTransactionContext<T>(
     failed: false,
   };
   return tenantTransactionStorage.run(context, async () => {
-    const result = await operation(context);
-    assertTenantTransactionHealthy(context);
-    return result;
+    // node-postgres emits asynchronous client errors when a backend is
+    // terminated or a socket drops. PoolClient is an EventEmitter; without
+    // this listener the error becomes process-level unhandled even though the
+    // transaction callback will also observe a rejected query.
+    const onClientError = (error: Error) => {
+      if (!context.failed) {
+        context.failed = true;
+        context.failure = error;
+      }
+    };
+    client.on("error", onClientError);
+    try {
+      const result = await operation(context);
+      assertTenantTransactionHealthy(context);
+      return result;
+    } finally {
+      client.removeListener("error", onClientError);
+    }
   });
 }
