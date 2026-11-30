@@ -443,19 +443,23 @@ describePg("PgStore vertical slice", () => {
     ).toBe("LOCKED");
     const immutableSourceLine = batchLines[0]!;
     await expect(
-      pool.query(
-        `UPDATE settlement_lines
-            SET legal_entity_ref='TAMPERED_ENTITY'
-          WHERE tenant_id=$1 AND id=$2`,
-        [DEMO_TENANT_ID, immutableSourceLine.id],
-      ),
+      withTenantContext(DEMO_TENANT_ID, async (client) => {
+        await client.query(
+          `UPDATE settlement_lines
+              SET legal_entity_ref='TAMPERED_ENTITY'
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, immutableSourceLine.id],
+        );
+      }),
     ).rejects.toThrow("SETTLEMENT_LINE_SOURCE_IMMUTABLE");
     await expect(
-      pool.query(
-        `DELETE FROM settlement_lines
-          WHERE tenant_id=$1 AND id=$2`,
-        [DEMO_TENANT_ID, immutableSourceLine.id],
-      ),
+      withTenantContext(DEMO_TENANT_ID, async (client) => {
+        await client.query(
+          `DELETE FROM settlement_lines
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, immutableSourceLine.id],
+        );
+      }),
     ).rejects.toThrow("SETTLEMENT_LINE_SOURCE_IMMUTABLE");
     const exported = await store.commandSettlementBatch(batch.id, {
       command: "EXPORT",
