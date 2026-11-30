@@ -855,7 +855,7 @@ describe("incentive award batches", () => {
             status: "PAID",
             amount: line.amount,
             currency: line.currency,
-            legalEntityId: "ANARI_CN",
+            legalEntityId: line.legalEntityRef,
           },
         ],
       },

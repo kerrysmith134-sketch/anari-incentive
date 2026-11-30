@@ -98,7 +98,7 @@ async function payAll(id: string, refPrefix: string) {
     {
       payments: batch.body.data.lines.map(
         (
-          line: { id: string; amount: string; currency: string },
+          line: { id: string; amount: string; currency: string; legalEntityRef: string },
           index: number,
         ) => ({
           lineId: line.id,
@@ -106,7 +106,7 @@ async function payAll(id: string, refPrefix: string) {
           status: "PAID",
           amount: line.amount,
           currency: line.currency,
-          legalEntityId: "ANARI_CN",
+          legalEntityId: line.legalEntityRef,
         }),
       ),
     },
@@ -442,8 +442,8 @@ describe("final confirmation rounds 45-64", () => {
       period: "2026-Q4",
       currency: "CNY",
       lines: [
-        { personId: OWNER, amount: "500" },
-        { personId: MEMBER, amount: "250.50" },
+        { personId: OWNER, amount: "500", legalEntityRef: "ANARI_TEST" },
+        { personId: MEMBER, amount: "250.50", legalEntityRef: "ANARI_TEST" },
       ],
     });
     expect(response.status).toBe(201);
