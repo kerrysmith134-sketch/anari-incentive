@@ -531,21 +531,20 @@ export class PgPlatformStoreBase {
     const client = await this.pool.connect();
     let releaseError: Error | undefined;
     try {
-      await client.query("BEGIN");
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
-        tenantId,
-      ]);
-      const result = await runWithTenantTransactionContext(
+      return await runWithTenantTransactionContext(
         tenantId,
         client,
         async (context) => {
+          await client.query("BEGIN");
+          await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+            tenantId,
+          ]);
           const value = await fn(client);
           assertTenantTransactionHealthy(context);
+          await client.query("COMMIT");
           return value;
         },
       );
-      await client.query("COMMIT");
-      return result;
     } catch (error) {
       markTenantTransactionFailed(error);
       try {

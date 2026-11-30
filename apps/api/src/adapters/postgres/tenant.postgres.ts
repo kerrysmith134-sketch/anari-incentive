@@ -903,32 +903,34 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
       const client = await this.settlementExecutionPool.connect();
       let releaseError: Error | undefined;
       try {
-        await client.query("BEGIN");
-        await client.query("SELECT set_config('app.tenant_id', $1, true)", [
-          input.tenantId,
-        ]);
-        const result = await runWithTenantTransactionContext(
+        return await runWithTenantTransactionContext(
           input.tenantId,
           client,
           async (context) => {
+            await client.query("BEGIN");
+            await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+              input.tenantId,
+            ]);
             const decision = await activeSettlementGoForClient(
               client,
               input.tenantId,
               true,
             );
             if (!decision || !decision.payoutScopes.includes(input.payoutScope)) {
+              await client.query("COMMIT");
               return { authorized: false } as const;
             }
 
             // Resolve source currency/entity only after the authorization and
             // pilot-cycle locks are held. Every PostgreSQL adapter below now
-            // reuses this same client until the business operation commits.
+            // reuses this same client through business writes and COMMIT.
             const actualScope = await input.resolveScope();
             assertTenantTransactionHealthy(context);
             const actualCurrency = typeof actualScope.currency === "string"
               ? actualScope.currency.trim().toUpperCase()
               : "";
             if (!actualCurrency || !decision.currencies.includes(actualCurrency)) {
+              await client.query("COMMIT");
               return { authorized: false } as const;
             }
             const actualLegalEntityRefs = Array.isArray(actualScope.legalEntityRefs)
@@ -942,16 +944,16 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
                 (value) => !value || !decision.legalEntityRefs.includes(value),
               )
             ) {
+              await client.query("COMMIT");
               return { authorized: false } as const;
             }
 
             const value = await operation();
             assertTenantTransactionHealthy(context);
+            await client.query("COMMIT");
             return { authorized: true, value } as const;
           },
         );
-        await client.query("COMMIT");
-        return result;
       } catch (error) {
         try {
           await client.query("ROLLBACK");
