@@ -660,6 +660,11 @@
       "file": "132_settlement_line_contract_provenance.sql",
       "bytes": 10576,
       "sha256": "f23d955ab7decb64cb595842ba1843bf1118fe6ca3b9e2a27a7161b296c028f2"
+    },
+    {
+      "file": "133_settlement_contract_utc_calendar_semantics.sql",
+      "bytes": 5736,
+      "sha256": "aa2f1b355e83b7b4566e489f9e9f24c69131d2a7af1ae3866f4d560480838b8a"
     }
   ]
 }
