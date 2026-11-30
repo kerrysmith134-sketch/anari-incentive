@@ -343,7 +343,7 @@ BEGIN
 
   -- 132：结算明细必须持久化合同和来源法人，且存在复合 FK、来源索引与三个数据库守卫。
   SELECT string_agg(item, ',') INTO missing FROM (
-    SELECT 'settlement_lines.contract_id'
+    SELECT 'settlement_lines.contract_id' AS item
      WHERE NOT EXISTS (
        SELECT 1 FROM information_schema.columns
         WHERE table_schema='public' AND table_name='settlement_lines'
