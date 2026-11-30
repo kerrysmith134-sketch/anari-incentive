@@ -497,7 +497,7 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
         {
           personId: person("E003"),
           amount: "100.00",
-          legalEntityRef: "ANARI_CN",
+          legalEntityRef: "ENTITY-US-01",
           sourceRecordId: `PG-ROLLBACK:${suffix}:1`,
           sourceLineRef: `PG-ROLLBACK:${suffix}`,
         },
@@ -799,10 +799,11 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
           ],
         },
       } as never);
-      // The batch has no persisted source legal-entity binding. D-07 rejects
-      // the HTTP request before it reaches the post-ACK payment state guard.
-      expect(response.statusCode).toBe(403);
-      expect(response.body).toContain("SETTLEMENT_GO_REQUIRED");
+      // The batch has a persisted source legal-entity binding and is already
+      // ACKNOWLEDGED. The payment state machine must reject the new receipt
+      // without relying on a stale D-07 "unbound source" assumption.
+      expect(response.statusCode).toBe(409);
+      expect(response.body).toContain("AWARD_BATCH_ALREADY_ACKNOWLEDGED");
     } finally {
       await app.close();
     }

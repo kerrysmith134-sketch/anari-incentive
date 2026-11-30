@@ -76,16 +76,19 @@ describePg("PgStore vertical slice", () => {
 
   async function ensureSettlementContractSources(): Promise<void> {
     const platform = new PgPlatformStore(platformPool);
-    const cycleResult = await pool.query(
-      `SELECT starts_at, ends_at
-         FROM evaluation_cycles
-        WHERE tenant_id=$1 AND id=$2`,
-      [DEMO_TENANT_ID, CYCLE],
-    );
-    if (!cycleResult.rows[0]) throw new Error("PG settlement test cycle is missing");
+    const cycle = await withTenantContext(DEMO_TENANT_ID, async (client) => {
+      const result = await client.query<{ starts_at: string | Date; ends_at: string | Date }>(
+        `SELECT starts_at, ends_at
+           FROM evaluation_cycles
+          WHERE tenant_id=$1 AND id=$2`,
+        [DEMO_TENANT_ID, CYCLE],
+      );
+      return result.rows[0];
+    });
+    if (!cycle) throw new Error("PG settlement test cycle is missing from the tenant-visible context");
     const utcDay = (value: string | Date) => new Date(value).toISOString().slice(0, 10);
-    const cycleStartDay = utcDay(cycleResult.rows[0].starts_at);
-    const cycleEndDay = utcDay(cycleResult.rows[0].ends_at);
+    const cycleStartDay = utcDay(cycle.starts_at);
+    const cycleEndDay = utcDay(cycle.ends_at);
     const existing = await platform.listEmploymentContracts(DEMO_TENANT_ID);
     for (const personId of [OWNER, MEMBER]) {
       const matches = existing.filter((contract) => {
