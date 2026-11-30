@@ -20,7 +20,7 @@ function utcDay(value: string): string | undefined {
     : undefined;
 }
 
-/** Resolve exactly one ACTIVE contract covering the full inclusive calendar dates. */
+/** Resolve exactly one ACTIVE contract covering full inclusive UTC calendar dates; migration 133 mirrors this independently of PostgreSQL session TimeZone. */
 export function resolveSettlementContractBindings(input: {
   tenantId: string;
   cycle: SettlementCycleWindow;

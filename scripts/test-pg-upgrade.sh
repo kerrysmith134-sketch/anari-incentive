@@ -47,6 +47,14 @@ fi
 echo "== phase 1a: create pre-132 legacy settlement rows =="
 docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
   < scripts/fixtures/settlement-contract-provenance-pre132.sql
+# Migration and database trigger checks must run under a non-UTC session default.
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
+  -c "ALTER DATABASE anari_incentive SET timezone TO 'Pacific/Honolulu'"
+SESSION_TZ=$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc 'SHOW TimeZone')
+if [ "$SESSION_TZ" != "Pacific/Honolulu" ]; then
+  echo "expected non-UTC session TimeZone, got: $SESSION_TZ" >&2
+  exit 1
+fi
 
 echo "== phase 2: rolling upgrade (apply remainder, idempotent) =="
 DATABASE_URL="$MIGRATION_URL" npm run db:migrate
@@ -63,7 +71,7 @@ fi
 echo "== phase 3: live RLS / manifest gate on upgraded schema =="
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migration-manifest.ts --check
 
-echo "== phase 4: incremental schema invariants (090/091/092/123-132 + legacy backfill) =="
+echo "== phase 4: schema invariants (090/091/092/123-133 + legacy backfill) =="
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 DECLARE
@@ -404,7 +412,7 @@ BEGIN
         WHERE n.nspname='public' AND p.proname='guard_settlement_batch_source_complete')
   ) gaps;
   IF missing IS NOT NULL THEN
-    RAISE EXCEPTION 'migration 132 schema gaps: %', missing;
+    RAISE EXCEPTION 'migration 132/133 schema gaps: %', missing;
   END IF;
 
   -- Backfill fixture created at migration 089, before 132 was applied.
@@ -414,7 +422,7 @@ BEGIN
        AND contract_id='00000000-0000-4000-8000-000000000200'
        AND legal_entity_ref='LEGACY_ANARI_CN'
   ) THEN
-    RAISE EXCEPTION 'migration 132 did not backfill the unique full-cycle contract';
+    RAISE EXCEPTION 'migration 132/133 did not backfill the unique full-cycle contract';
   END IF;
 
   SELECT string_agg(case_name, ',') INTO missing
@@ -431,9 +439,9 @@ BEGIN
       OR sl.contract_id IS NOT NULL
       OR sl.legal_entity_ref IS NOT NULL;
   IF missing IS NOT NULL THEN
-    RAISE EXCEPTION 'migration 132 incorrectly backfilled legacy lines: %', missing;
+    RAISE EXCEPTION 'migration 132/133 incorrectly backfilled legacy lines: %', missing;
   END IF;
-END $;
+END $$;
 SQL
 
 # Exercise the new trigger on pre-existing rows, not only on rows created by PgStore.
@@ -444,7 +452,7 @@ BEGIN
     UPDATE settlement_lines
        SET legal_entity_ref='FORGED_ENTITY'
      WHERE id='00000000-0000-4000-8000-000000000500';
-    RAISE EXCEPTION 'migration 132 accepted a forged entity snapshot'
+    RAISE EXCEPTION 'migration 132/133 accepted a forged entity snapshot'
       USING ERRCODE='P0001';
   EXCEPTION WHEN check_violation THEN
     NULL;
@@ -454,14 +462,74 @@ BEGIN
     UPDATE settlement_lines
        SET legal_entity_ref='CALLER_SELECTED_ENTITY'
      WHERE id='00000000-0000-4000-8000-000000000506';
-    RAISE EXCEPTION 'migration 132 accepted an unbound historical line'
+    RAISE EXCEPTION 'migration 132/133 accepted an unbound historical line'
       USING ERRCODE='P0001';
   EXCEPTION WHEN check_violation THEN
     NULL;
   END;
 END $legacy_source_guard$;
 SQL
-echo "incremental invariants and migration 132 legacy backfill OK"
+
+echo "== phase 4b: exercise UTC backfill and both guards under Pacific/Honolulu =="
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
+DO $utc_calendar_guard_test$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+     JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname='public'
+      AND p.proname='settlement_utc_calendar_day'
+      AND p.pronargs=1
+      AND p.prorettype='date'::regtype
+  ) THEN
+    RAISE EXCEPTION 'migration 133 UTC calendar-day function missing';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_proc p
+     JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname='public'
+      AND p.proname IN (
+        'guard_settlement_line_contract_source',
+        'guard_settlement_batch_source_complete'
+      )
+      AND (
+        p.prosrc LIKE '%cy.starts_at::date%'
+        OR p.prosrc LIKE '%cy.ends_at::date%'
+      )
+  ) THEN
+    RAISE EXCEPTION 'migration 133 left session-dependent date casts in settlement guards';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM settlement_lines
+     WHERE id='00000000-0000-4000-8000-000000000507'
+       AND contract_id='00000000-0000-4000-8000-000000000207'
+       AND legal_entity_ref='LEGACY_ANARI_TZ'
+  ) THEN
+    RAISE EXCEPTION 'migration 133 did not backfill UTC boundary fixture';
+  END IF;
+
+  UPDATE settlement_lines
+     SET legal_entity_ref=legal_entity_ref || ' '
+   WHERE id='00000000-0000-4000-8000-000000000507';
+  UPDATE settlement_lines
+     SET legal_entity_ref=btrim(legal_entity_ref)
+   WHERE id='00000000-0000-4000-8000-000000000507';
+
+  UPDATE settlement_batches
+     SET status='RECONCILING'
+   WHERE id='00000000-0000-4000-8000-000000000401';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'UTC boundary fixture batch not found';
+  END IF;
+END $utc_calendar_guard_test$;
+SQL
+
+# Return the disposable DB to its original default before seeding and PG store tests.
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
+  -c "ALTER DATABASE anari_incentive RESET timezone"
+echo "incremental invariants, legacy backfill and UTC session-independence OK"
 
 echo "== phase 5: store contract on the upgraded database =="
 DATABASE_URL="$MIGRATION_URL" npm run db:seed

@@ -51,6 +51,27 @@ describe("settlement contract provenance", () => {
     });
   });
 
+  it("uses UTC calendar days for source coverage at date boundaries", () => {
+    const boundary = resolveSettlementContractBindings({
+      tenantId,
+      cycle: {
+        startsAt: "2026-10-01T00:30:00.000Z",
+        endsAt: "2026-10-31T23:59:59.000Z",
+      },
+      entries: [{ personId, currency: "CNY" }],
+      candidates: [
+        candidate({
+          startDate: "2026-09-30T20:00:00.000Z",
+          endDate: "2026-10-31T20:00:00.000Z",
+        }),
+      ],
+    });
+    expect(boundary.get(personId)).toEqual({
+      contractId: "contract-a",
+      legalEntityRef: "ANARI_CN",
+    });
+  });
+
   it("counts incomplete-entity candidates before deciding uniqueness", () => {
     expect(() => resolve([
       candidate(),
