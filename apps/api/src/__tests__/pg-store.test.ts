@@ -13,8 +13,10 @@ import {
   PgOutboxSource,
 } from "@anari/agent-persistence";
 import { createAgentContext } from "../agent-context.js";
-import { createPlatformPool } from "../platform-pool.js";
+import { createPlatformPool, createSettlementExecutionPool } from "../platform-pool.js";
 import { PgPlatformStore } from "../platform-store.js";
+import { PgPlatformStoreBase } from "../adapters/postgres/base.postgres.js";
+import { PgStoreBase } from "../pg-store/base.js";
 import { calculatePayroll } from "../payroll.js";
 import { PgStore, DEMO_TENANT_ID } from "../pg-store.js";
 import { REFERENCE_POLICY_ID } from "../policy-registry.js";
@@ -37,9 +39,35 @@ const TEST_APPLICABILITY = {
 const databaseUrl = process.env.DATABASE_URL;
 const describePg = databaseUrl ? describe : describe.skip;
 
+class PgPlatformTransactionProbe extends PgPlatformStoreBase {
+  runTenant<T>(
+    tenantId: string,
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    return this.transactionFor(tenantId, operation);
+  }
+}
+
+class PgStoreTransactionProbe extends PgStoreBase {
+  run<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
+    return this.tx(operation);
+  }
+
+  createPerson(personId: string, employeeCode: string): Promise<void> {
+    return this.tx(async (client) => {
+      await client.query(
+        `INSERT INTO people (id, tenant_id, employee_code, display_name)
+         VALUES ($1,$2,$3,'Transaction context probe')`,
+        [personId, this.tenantId, employeeCode],
+      );
+    });
+  }
+}
+
 describePg("PgStore vertical slice", () => {
   const pool = new Pool({ connectionString: databaseUrl });
   const platformPool = createPlatformPool(databaseUrl);
+  const settlementExecutionPool = createSettlementExecutionPool(databaseUrl);
   const store = new PgStore(pool);
   /** anari_app 角色（NOBYPASSRLS）：用于 RLS/触发器/权限的负向验证。 */
   const appPool = new Pool({
@@ -71,7 +99,83 @@ describePg("PgStore vertical slice", () => {
   afterAll(async () => {
     await pool.end();
     await platformPool.end();
+    await settlementExecutionPool.end();
     await appPool.end();
+  });
+
+  it("shares the settlement execution client with PgStore tenant transactions", async () => {
+    const authorizationStore = new PgPlatformTransactionProbe(
+      settlementExecutionPool,
+      settlementExecutionPool,
+    );
+    const incentiveStore = new PgStoreTransactionProbe(
+      pool,
+      DEMO_TENANT_ID,
+    );
+    const temporaryTable = `tenant_tx_probe_${randomUUID().replace(/-/g, "")}`;
+
+    await authorizationStore.runTenant(DEMO_TENANT_ID, async (authorizationClient) => {
+      const { rows: pidRows } = await authorizationClient.query(
+        "SELECT pg_backend_pid() AS pid",
+      );
+      const authorizationPid = Number(pidRows[0]?.pid);
+      await authorizationClient.query(
+        `CREATE TEMP TABLE ${temporaryTable} (value text NOT NULL) ON COMMIT DROP`,
+      );
+
+      await incentiveStore.run(async (businessClient) => {
+        expect(businessClient).toBe(authorizationClient);
+        const { rows } = await businessClient.query(
+          "SELECT pg_backend_pid() AS pid",
+        );
+        expect(Number(rows[0]?.pid)).toBe(authorizationPid);
+        await businessClient.query(
+          `INSERT INTO ${temporaryTable} (value) VALUES ('same-transaction')`,
+        );
+      });
+
+      const { rows } = await authorizationClient.query(
+        `SELECT value FROM ${temporaryTable}`,
+      );
+      expect(rows).toEqual([{ value: "same-transaction" }]);
+    });
+  });
+
+  it("does not commit an incentive write after the GO lock connection is terminated", async () => {
+    const authorizationStore = new PgPlatformTransactionProbe(
+      settlementExecutionPool,
+      settlementExecutionPool,
+    );
+    const incentiveStore = new PgStoreTransactionProbe(
+      pool,
+      DEMO_TENANT_ID,
+    );
+    const personId = randomUUID();
+    const employeeCode = `TX-${randomUUID().slice(0, 12)}`;
+
+    await expect(
+      authorizationStore.runTenant(DEMO_TENANT_ID, async (authorizationClient) => {
+        const { rows } = await authorizationClient.query(
+          "SELECT pg_backend_pid() AS pid",
+        );
+        const authorizationPid = Number(rows[0]?.pid);
+        const terminated = await pool.query(
+          "SELECT pg_terminate_backend($1) AS terminated",
+          [authorizationPid],
+        );
+        expect(terminated.rows[0]?.terminated).toBe(true);
+
+        // If PgStore opens its own connection here, this insert would commit
+        // after PostgreSQL has released the terminated authorization backend's row locks.
+        await incentiveStore.createPerson(personId, employeeCode);
+      }),
+    ).rejects.toThrow();
+
+    const persisted = await pool.query(
+      "SELECT id FROM people WHERE tenant_id=$1 AND id=$2",
+      [DEMO_TENANT_ID, personId],
+    );
+    expect(persisted.rowCount).toBe(0);
   });
 
   async function ensureSettlementContractSources(): Promise<void> {

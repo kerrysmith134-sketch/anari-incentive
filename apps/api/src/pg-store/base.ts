@@ -63,6 +63,7 @@ export class PgStoreBase {
       }
     }
     const client = await this.pool.connect();
+    let releaseError: Error | undefined;
     try {
       await client.query("BEGIN");
       await client.query("SELECT set_config('app.tenant_id', $1, true)", [
@@ -81,7 +82,6 @@ export class PgStoreBase {
       return result;
     } catch (error) {
       markTenantTransactionFailed(error);
-      let releaseError: Error | undefined;
       try {
         await client.query("ROLLBACK");
       } catch (rollbackError) {

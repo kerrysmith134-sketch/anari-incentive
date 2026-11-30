@@ -15,9 +15,9 @@ export function createPlatformPool(connectionString?: string): Pool {
 }
 
 /**
- * Dedicated lock-only pool for guarded settlement execution.
- * Keeping lock holders off the business/platform pools prevents a guarded
- * callback from exhausting the pool while it needs a second connection.
+ * Dedicated outer transaction pool for guarded settlement execution.
+ * The authorization locks and every nested PgStore/PgPlatformStore read/write
+ * enlist on the same PoolClient through tenant-transaction-context.
  */
 export function createSettlementExecutionPool(connectionString?: string): Pool {
   const max = Number(process.env.SETTLEMENT_EXECUTION_POOL_MAX ?? 4);
