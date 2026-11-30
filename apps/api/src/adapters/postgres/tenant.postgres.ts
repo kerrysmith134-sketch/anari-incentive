@@ -4,6 +4,12 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import {
+  assertTenantTransactionHealthy,
+  getTenantTransactionContext,
+  markTenantTransactionFailed,
+  runWithTenantTransactionContext,
+} from "../../tenant-transaction-context.js";
+import {
   divRound,
   formatDecimal,
   parseDecimal,
@@ -889,6 +895,11 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
       },
       operation: () => Promise<T>,
     ): Promise<{ authorized: false } | { authorized: true; value: T }> {
+      if (getTenantTransactionContext()) {
+        const error = new Error("NESTED_SETTLEMENT_GO_AUTHORIZATION_NOT_ALLOWED");
+        markTenantTransactionFailed(error);
+        throw error;
+      }
       const client = await this.settlementExecutionPool.connect();
       let releaseError: Error | undefined;
       try {
@@ -896,46 +907,51 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [
           input.tenantId,
         ]);
-        const decision = await activeSettlementGoForClient(
-          client,
+        const result = await runWithTenantTransactionContext(
           input.tenantId,
-          true,
+          client,
+          async (context) => {
+            const decision = await activeSettlementGoForClient(
+              client,
+              input.tenantId,
+              true,
+            );
+            if (!decision || !decision.payoutScopes.includes(input.payoutScope)) {
+              return { authorized: false } as const;
+            }
+
+            // Resolve source currency/entity only after the authorization and
+            // pilot-cycle locks are held. Every PostgreSQL adapter below now
+            // reuses this same client until the business operation commits.
+            const actualScope = await input.resolveScope();
+            assertTenantTransactionHealthy(context);
+            const actualCurrency = typeof actualScope.currency === "string"
+              ? actualScope.currency.trim().toUpperCase()
+              : "";
+            if (!actualCurrency || !decision.currencies.includes(actualCurrency)) {
+              return { authorized: false } as const;
+            }
+            const actualLegalEntityRefs = Array.isArray(actualScope.legalEntityRefs)
+              ? actualScope.legalEntityRefs.map((value) =>
+                  typeof value === "string" ? value.trim() : "",
+                )
+              : [];
+            if (
+              actualLegalEntityRefs.length === 0 ||
+              actualLegalEntityRefs.some(
+                (value) => !value || !decision.legalEntityRefs.includes(value),
+              )
+            ) {
+              return { authorized: false } as const;
+            }
+
+            const value = await operation();
+            assertTenantTransactionHealthy(context);
+            return { authorized: true, value } as const;
+          },
         );
-        if (!decision || !decision.payoutScopes.includes(input.payoutScope)) {
-          await client.query("COMMIT");
-          return { authorized: false };
-        }
-
-        // Resolve source currency/entity only after the authorization and
-        // pilot-cycle locks are held; this prevents stale preflight values.
-        const actualScope = await input.resolveScope();
-        const actualCurrency = typeof actualScope.currency === "string"
-          ? actualScope.currency.trim().toUpperCase()
-          : "";
-        if (!actualCurrency || !decision.currencies.includes(actualCurrency)) {
-          await client.query("COMMIT");
-          return { authorized: false };
-        }
-        const actualLegalEntityRefs = Array.isArray(actualScope.legalEntityRefs)
-          ? actualScope.legalEntityRefs.map((value) =>
-              typeof value === "string" ? value.trim() : "",
-            )
-          : [];
-        // D-07 must prove legal-entity ownership for every execution. Missing,
-        // empty or blank values are NO-GO, never an omitted optional check.
-        if (
-          actualLegalEntityRefs.length === 0 ||
-          actualLegalEntityRefs.some(
-            (value) => !value || !decision.legalEntityRefs.includes(value),
-          )
-        ) {
-          await client.query("COMMIT");
-          return { authorized: false };
-        }
-
-        const value = await operation();
         await client.query("COMMIT");
-        return { authorized: true, value };
+        return result;
       } catch (error) {
         try {
           await client.query("ROLLBACK");

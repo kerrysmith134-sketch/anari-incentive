@@ -20,6 +20,12 @@ import type {
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
 import {
+  assertTenantTransactionHealthy,
+  getTenantTransactionContext,
+  markTenantTransactionFailed,
+  runWithTenantTransactionContext,
+} from "../../tenant-transaction-context.js";
+import {
   divRound,
   formatDecimal,
   parseDecimal,
@@ -463,6 +469,14 @@ export class PgPlatformStoreBase {
   protected async transaction<T>(
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
+    const activeTenantContext = getTenantTransactionContext();
+    if (activeTenantContext) {
+      const error = new Error(
+        "PLATFORM_ELEVATION_NOT_ALLOWED_IN_TENANT_TRANSACTION",
+      );
+      markTenantTransactionFailed(error);
+      throw error;
+    }
     const client = await this.pool.connect();
     let releaseError: Error | undefined;
     try {
@@ -497,6 +511,23 @@ export class PgPlatformStoreBase {
     tenantId: string,
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
+    const activeTenantContext = getTenantTransactionContext();
+    if (activeTenantContext) {
+      if (activeTenantContext.tenantId !== tenantId) {
+        const error = new Error("TENANT_TRANSACTION_CONTEXT_MISMATCH");
+        markTenantTransactionFailed(error);
+        throw error;
+      }
+      try {
+        assertTenantTransactionHealthy(activeTenantContext);
+        const result = await fn(activeTenantContext.client);
+        assertTenantTransactionHealthy(activeTenantContext);
+        return result;
+      } catch (error) {
+        markTenantTransactionFailed(error);
+        throw error;
+      }
+    }
     const client = await this.pool.connect();
     let releaseError: Error | undefined;
     try {
@@ -504,10 +535,19 @@ export class PgPlatformStoreBase {
       await client.query("SELECT set_config('app.tenant_id', $1, true)", [
         tenantId,
       ]);
-      const result = await fn(client);
+      const result = await runWithTenantTransactionContext(
+        tenantId,
+        client,
+        async (context) => {
+          const value = await fn(client);
+          assertTenantTransactionHealthy(context);
+          return value;
+        },
+      );
       await client.query("COMMIT");
       return result;
     } catch (error) {
+      markTenantTransactionFailed(error);
       try {
         await client.query("ROLLBACK");
       } catch (rollbackError) {
