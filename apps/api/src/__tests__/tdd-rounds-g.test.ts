@@ -240,7 +240,7 @@ describe("round 77: reversing twice with the same key replays once", () => {
 describe("round 78: locking a RECOVERY batch without confirmations is blocked", () => {
   it("refuses LOCK until every affected person confirms", async () => {
     await moneyPath();
-await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
     const batch = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });

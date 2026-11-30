@@ -403,8 +403,9 @@ describePg("PgStore vertical slice", () => {
     expect(batch.status).toBe("DRAFT");
     expect(batch.lineCount).toBe(2);
     expect(batch.totalAmount).toBe("5000");
-    expect(batch.lines).toHaveLength(2);
-    expect(batch.lines.every((line) =>
+    const batchLines = batch.lines ?? [];
+    expect(batchLines).toHaveLength(2);
+    expect(batchLines.every((line) =>
       Boolean(line.contractId) && line.legalEntityRef === "N-Perform Test Entity",
     )).toBe(true);
 
@@ -437,7 +438,7 @@ describePg("PgStore vertical slice", () => {
         })
       ).batch.status,
     ).toBe("LOCKED");
-    const immutableSourceLine = batch.lines[0]!;
+    const immutableSourceLine = batchLines[0]!;
     await expect(
       pool.query(
         `UPDATE settlement_lines

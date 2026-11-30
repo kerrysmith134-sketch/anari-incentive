@@ -24,20 +24,26 @@ export async function seedSettlementContracts(
   },
 ): Promise<void> {
   const currency = (input.currency ?? "CNY").toUpperCase();
-  const cycleStart = Date.parse("2026-10-01T00:00:00.000Z");
-  const cycleEnd = Date.parse("2026-10-31T23:59:59.000Z");
+  const cycleStartDay = "2026-10-01";
+  const cycleEndDay = "2026-10-31";
+  const utcDay = (value: string) => {
+    const parsed = new Date(value);
+    return Number.isFinite(parsed.getTime())
+      ? parsed.toISOString().slice(0, 10)
+      : undefined;
+  };
   const existing = await platformStore.listEmploymentContracts(input.tenantId);
   for (const personId of [...new Set(input.personIds)]) {
     const eligible = existing.filter((contract) => {
-      const start = Date.parse(contract.startDate);
-      const end = contract.endDate ? Date.parse(contract.endDate) : Number.POSITIVE_INFINITY;
+      const startDay = utcDay(contract.startDate);
+      const endDay = contract.endDate ? utcDay(contract.endDate) : undefined;
       return contract.tenantId === input.tenantId &&
         contract.personId === personId &&
         contract.status === "ACTIVE" &&
         contract.currency.trim().toUpperCase() === currency &&
-        Number.isFinite(start) &&
-        start <= cycleStart &&
-        end >= cycleEnd;
+        !!startDay &&
+        startDay <= cycleStartDay &&
+        (contract.endDate == null || (!!endDay && endDay >= cycleEndDay));
     });
     // Keep existing ambiguous/incomplete source data visible to the resolver.
     // Seed only when there is no candidate covering the whole test cycle.

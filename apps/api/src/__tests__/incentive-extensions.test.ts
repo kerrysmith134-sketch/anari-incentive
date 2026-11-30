@@ -63,6 +63,7 @@ describe("strategic pool lifecycle (INC-09)", () => {
       poolAmount: "500000",
       capAmount: "600000",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       requestedBy: OWNER,
       rationale: "A-class contribution profit pool for DC charging sales",
     });
@@ -74,6 +75,7 @@ describe("strategic pool lifecycle (INC-09)", () => {
       poolAmount: "700000",
       capAmount: "600000",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       requestedBy: OWNER,
       rationale: "too big",
     });

@@ -137,7 +137,7 @@ describe("round 33: locking a calculation twice is refused", () => {
 describe("round 34: the same ledger entry cannot settle into two active batches", () => {
   it("rejects the second STANDARD batch for the cycle", async () => {
     await moneyPath();
-await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
     const first = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });
