@@ -38,6 +38,16 @@ BASELINE_COUNT=$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc 
   'select count(*) from schema_migrations')
 echo "baseline applied: ${BASELINE_COUNT} migrations"
 
+# 132 的回填验收必须先在旧 schema 上创建历史结算数据，再升级到 132。
+# 该路径固定覆盖上一版 089，避免 seed 在 132 之后执行而绕过 backfill。
+if [ "$PREVIOUS_RELEASE" != "089" ]; then
+  echo "historical settlement provenance fixture requires PREVIOUS_RELEASE=089" >&2
+  exit 1
+fi
+echo "== phase 1a: create pre-132 legacy settlement rows =="
+docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
+  < scripts/fixtures/settlement-contract-provenance-pre132.sql
+
 echo "== phase 2: rolling upgrade (apply remainder, idempotent) =="
 DATABASE_URL="$MIGRATION_URL" npm run db:migrate
 # 二次幂等：全部 skip，checksum 必须一致（历史迁移不可变）
@@ -53,7 +63,7 @@ fi
 echo "== phase 3: live RLS / manifest gate on upgraded schema =="
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migration-manifest.ts --check
 
-echo "== phase 4: incremental schema invariants (090/091/092/123-131) =="
+echo "== phase 4: incremental schema invariants (090/091/092/123-132 + legacy backfill) =="
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 DECLARE
@@ -330,9 +340,128 @@ BEGIN
   IF missing IS NOT NULL THEN
     RAISE EXCEPTION 'D-07 audit tables missing or not FORCE RLS: %', missing;
   END IF;
-END $$;
+
+  -- 132：结算明细必须持久化合同和来源法人，且存在复合 FK、来源索引与三个数据库守卫。
+  SELECT string_agg(item, ',') INTO missing FROM (
+    SELECT 'settlement_lines.contract_id'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='settlement_lines'
+          AND column_name='contract_id')
+    UNION ALL
+    SELECT 'settlement_lines.legal_entity_ref'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='settlement_lines'
+          AND column_name='legal_entity_ref')
+    UNION ALL
+    SELECT 'fk_settlement_lines_contract_person'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pg_constraint
+        WHERE conrelid='settlement_lines'::regclass
+          AND conname='fk_settlement_lines_contract_person'
+          AND contype='f')
+    UNION ALL
+    SELECT 'idx_settlement_lines_contract_source'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pg_indexes
+        WHERE schemaname='public' AND indexname='idx_settlement_lines_contract_source')
+    UNION ALL
+    SELECT 'settlement_line_contract_source_guard'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pg_trigger tg
+        JOIN pg_class c ON c.oid=tg.tgrelid
+        WHERE c.relname='settlement_lines' AND NOT tg.tgisinternal
+          AND tg.tgname='settlement_line_contract_source_guard')
+    UNION ALL
+    SELECT 'settlement_line_source_delete_guard'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pg_trigger tg
+        JOIN pg_class c ON c.oid=tg.tgrelid
+        WHERE c.relname='settlement_lines' AND NOT tg.tgisinternal
+          AND tg.tgname='settlement_line_source_delete_guard')
+    UNION ALL
+    SELECT 'settlement_batch_source_complete_guard'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pg_trigger tg
+        JOIN pg_class c ON c.oid=tg.tgrelid
+        WHERE c.relname='settlement_batches' AND NOT tg.tgisinternal
+          AND tg.tgname='settlement_batch_source_complete_guard')
+    UNION ALL
+    SELECT 'guard_settlement_line_contract_source'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='public' AND p.proname='guard_settlement_line_contract_source')
+    UNION ALL
+    SELECT 'guard_settlement_line_source_delete'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='public' AND p.proname='guard_settlement_line_source_delete')
+    UNION ALL
+    SELECT 'guard_settlement_batch_source_complete'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='public' AND p.proname='guard_settlement_batch_source_complete')
+  ) gaps;
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'migration 132 schema gaps: %', missing;
+  END IF;
+
+  -- Backfill fixture created at migration 089, before 132 was applied.
+  IF NOT EXISTS (
+    SELECT 1 FROM settlement_lines
+     WHERE id='00000000-0000-4000-8000-000000000500'
+       AND contract_id='00000000-0000-4000-8000-000000000200'
+       AND legal_entity_ref='LEGACY_ANARI_CN'
+  ) THEN
+    RAISE EXCEPTION 'migration 132 did not backfill the unique full-cycle contract';
+  END IF;
+
+  SELECT string_agg(case_name, ',') INTO missing
+    FROM (VALUES
+      ('ambiguous', '00000000-0000-4000-8000-000000000501'::uuid),
+      ('partial_period', '00000000-0000-4000-8000-000000000502'::uuid),
+      ('currency_mismatch', '00000000-0000-4000-8000-000000000503'::uuid),
+      ('ended_contract', '00000000-0000-4000-8000-000000000504'::uuid),
+      ('blank_legal_entity', '00000000-0000-4000-8000-000000000505'::uuid),
+      ('missing_contract', '00000000-0000-4000-8000-000000000506'::uuid)
+    ) AS expected(case_name, line_id)
+    LEFT JOIN settlement_lines sl ON sl.id=expected.line_id
+   WHERE sl.id IS NULL
+      OR sl.contract_id IS NOT NULL
+      OR sl.legal_entity_ref IS NOT NULL;
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'migration 132 incorrectly backfilled legacy lines: %', missing;
+  END IF;
+END $;
 SQL
-echo "incremental invariants OK"
+
+# Exercise the new trigger on pre-existing rows, not only on rows created by PgStore.
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
+DO $legacy_source_guard$
+BEGIN
+  BEGIN
+    UPDATE settlement_lines
+       SET legal_entity_ref='FORGED_ENTITY'
+     WHERE id='00000000-0000-4000-8000-000000000500';
+    RAISE EXCEPTION 'migration 132 accepted a forged entity snapshot'
+      USING ERRCODE='P0001';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+
+  BEGIN
+    UPDATE settlement_lines
+       SET legal_entity_ref='CALLER_SELECTED_ENTITY'
+     WHERE id='00000000-0000-4000-8000-000000000506';
+    RAISE EXCEPTION 'migration 132 accepted an unbound historical line'
+      USING ERRCODE='P0001';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+END $legacy_source_guard$;
+SQL
+echo "incremental invariants and migration 132 legacy backfill OK"
 
 echo "== phase 5: store contract on the upgraded database =="
 DATABASE_URL="$MIGRATION_URL" npm run db:seed
