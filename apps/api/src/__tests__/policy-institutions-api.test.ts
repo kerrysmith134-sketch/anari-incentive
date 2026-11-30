@@ -806,7 +806,7 @@ describe("incentive award batches", () => {
       "/api/v1/incentive-award-batches",
       payload("AWARD-001"),
     );
-    expect(created.status).toBe(201);
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
     expect(created.body.data.status).toBe("DRAFT");
     expect(created.body.data.totalAmount).toBe("500");
     const id = created.body.data.id;

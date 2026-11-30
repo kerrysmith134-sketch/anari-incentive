@@ -61,6 +61,7 @@ async function award(batchNo: string, source: string, note?: string) {
       {
         personId: MEMBER,
         amount: "500",
+        legalEntityRef: "ANARI_TEST",
         sourceRecordId: source,
         sourceLineRef: "l1",
         note,

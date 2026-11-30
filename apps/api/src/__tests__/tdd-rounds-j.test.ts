@@ -54,7 +54,6 @@ beforeEach(async () => {
     },
   });
   await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
-  await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
   app = buildApp(appStore, undefined, undefined, platformStore, {
     sessionSecret: SECRET,
   });
@@ -484,6 +483,7 @@ const ADJUDICATOR_NAME = ADMIN;
 describe("round 128: settlement batch reconciles and exports CSV", () => {
   it("walks RECONCILE → APPROVE → EXPORT with headers", async () => {
     await moneyPathLocked();
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
     const batch = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });
@@ -516,6 +516,7 @@ describe("round 128: settlement batch reconciles and exports CSV", () => {
 describe("round 129: double LOCK on a settlement batch is refused", () => {
   it("returns 409", async () => {
     await moneyPathLocked();
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
     const batch = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });
