@@ -22,7 +22,7 @@
 | 锁文件完整性 | `security.yml` → `dependency-audit` | 同上 | lock 缺 integrity、workspace 缺失、`npm ci` 改写 lock |
 | 门禁存在性断言 | `security.yml` → `ci-gate-coverage` | 同上 | `ci.yml` 不再运行 `npm run typecheck` / `npm test` |
 | 镜像构建 + 漏洞扫描 | `security.yml` → `container-scan` | 同上 | Trivy 在 HIGH/CRITICAL（有修复版本）上非零 |
-| 发布：SBOM + keyless 签名 | `release.yml` → `release` | push tag `v*.*.*` | 依赖审计失败、构建/签名/SBOM 失败 |
+| 发布：main ancestry + 全量测试 + SBOM / keyless 签名 | `release.yml` → `release` | push tag `v*.*.*` | tag commit 不在 origin/main、type/unit/PG/PG upgrade/E2E/最新 schema restore/audit 任一失败 |
 
 两个刻意的设计选择：
 
@@ -31,6 +31,22 @@
    若将来把测试迁到别处，请同步修改该断言（这是唯一的耦合点）。
 2. **HIGH/CRITICAL 才阻断。** 依赖审计按 `--audit-level=high`（moderate 只记录不阻断）；镜像扫描 `severity=HIGH,CRITICAL` + `ignore-unfixed=true`
    —— "有修复版本才 fail"，避免上游尚未发补丁的 CVE 把所有 PR 长期卡红。两者的取舍都在 §8 有复审节奏。
+
+### 1.1 Tag 发布必须来源于 main，并通过完整数据库门禁
+
+Tag workflow 不是 PR CI 的替代品。当前 release.yml 在发布前应执行：
+
+1. checkout 完整历史并验证 tag commit 是 origin/main 的祖先；
+2. npm ci、typecheck、npm test、migration manifest 检查；
+3. PostgreSQL 集成与上一版本升级路径；
+4. Playwright E2E；
+5. 使用仓库最高 migration 执行逻辑备份/恢复演练；
+6. npm audit HIGH/CRITICAL 门禁；
+7. 所有门禁通过后，才允许 buildx push、SBOM、cosign keyless 签名和上传 artifact。
+
+若候选 commit 仅存在于 feature branch，即使对应分支的 CI 是绿的，也不能打 tag 直接发布。必须先经过 main 的 PR/review/required checks。
+
+备份演练的最新迁移边界和限制见 [2026-12-01 backup / restore runbook](backup-restore-drill-2026-12-01.md)。该逻辑演练不能替代生产 WAL/PITR、异地备份或真实规模 RTO 测试。
 
 ## 2. 分支保护建议（main）
 
