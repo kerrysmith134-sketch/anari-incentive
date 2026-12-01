@@ -56,10 +56,7 @@ describe("validateRuntimeConfig", () => {
   });
 
   it("accepts OIDC only when issuer, audience and JWKS are all configured", () => {
-    const env = {
-      ...productionEnv(),
-      OIDC_AUDIENCE: "anari-incentive-api",
-    };
+    const env = productionEnv();
     expect(validateRuntimeConfig(env).fatal).toEqual([]);
     delete env.OIDC_AUDIENCE;
     expect(validateRuntimeConfig(env).fatal).toContain(
