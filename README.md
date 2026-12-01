@@ -236,7 +236,7 @@ docker compose up -d postgres
 export DATABASE_URL="postgres://anari:anari@localhost:5432/anari_incentive"
 npm run db:migrate
 # Explicit opt-in for a disposable local database only; never use in production.
-ALLOW_DEV_APP_ROLE_BOOTSTRAP=true npm run db:seed
+NODE_ENV=development ALLOW_DEV_APP_ROLE_BOOTSTRAP=true npm run db:seed
 # Optional: import example policy packs (DRAFT by default)
 APPROVED_BY=00000000-0000-4000-8000-000000000003 npm run seed:packs
 STORE=postgres DATABASE_URL="$DATABASE_URL" npm run dev
