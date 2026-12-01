@@ -46,7 +46,7 @@ case "${1:-}" in
       exit 125
     fi
     printf '%s\n' "$name" >> "$MOCK_DOCKER_EXISTING"
-    echo "mock-container-id"
+    echo "mock-container-id-$name"
     ;;
   rm)
     [ "${2:-}" = "-f" ] || exit 92
@@ -118,12 +118,14 @@ assert_no_removals
 new_case
 for name in "$SRC_CONTAINER" "$DST_CONTAINER"; do
   drill_assert_container_name_available "$name"
-  docker run -d --name "$name" postgres:16 >/dev/null
-  drill_mark_container_created "$name"
+  container_id="$(docker run -d --name "$name" postgres:16)"
+  drill_mark_container_created "$name" "$container_id"
 done
 drill_cleanup_owned_containers
-grep -Fxq "$SRC_CONTAINER" "$TMP/removals.log"
-grep -Fxq "$DST_CONTAINER" "$TMP/removals.log"
+grep -Fxq "mock-container-id-$SRC_CONTAINER" "$TMP/removals.log"
+grep -Fxq "mock-container-id-$DST_CONTAINER" "$TMP/removals.log"
+! grep -Fxq "$SRC_CONTAINER" "$TMP/removals.log"
+! grep -Fxq "$DST_CONTAINER" "$TMP/removals.log"
 [ "$(wc -l < "$TMP/removals.log" | tr -d ' ')" = "2" ]
 
 echo "backup restore container ownership contract OK"
