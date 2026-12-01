@@ -9,7 +9,12 @@ COPY scripts ./scripts
 COPY examples ./examples
 COPY fixtures ./fixtures
 COPY db ./db
-RUN npm ci && npm run web:build
+# Refresh the Alpine security repositories and upgrade inherited OS packages
+# in the builder image; CI and release Trivy gates verify fixable HIGH/CRITICAL.
+RUN apk upgrade --no-cache \
+ && apk info -v libcrypto3 libssl3 \
+ && npm ci \
+ && npm run web:build
 
 FROM node:22-alpine
 WORKDIR /app
@@ -22,7 +27,10 @@ COPY examples ./examples
 COPY fixtures ./fixtures
 COPY db ./db
 COPY --from=build /app/apps/web/dist ./apps/web/dist
-RUN npm ci --omit=dev \
+# Do not ship stale OpenSSL packages inherited from a cached Alpine base layer.
+RUN apk upgrade --no-cache \
+ && apk info -v libcrypto3 libssl3 \
+ && npm ci --omit=dev \
  && npm install -g npm@latest
 USER node
 EXPOSE 3000 3100
