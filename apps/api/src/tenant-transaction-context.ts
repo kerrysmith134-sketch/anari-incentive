@@ -16,6 +16,33 @@ export interface TenantTransactionContext {
 const tenantTransactionStorage =
   new AsyncLocalStorage<TenantTransactionContext>();
 
+// A node-postgres PoolClient can emit its terminal socket error after a query
+// promise has rejected and after the owning transaction callback has unwound.
+// Keep exactly one listener for the lifetime of each PoolClient so that late
+// error events never become process-level unhandled errors. The WeakMap keeps
+// the currently active transaction context without retaining completed runs.
+const clientsWithErrorListener = new WeakSet<object>();
+const activeClientContexts = new WeakMap<object, TenantTransactionContext>();
+
+function observeClientErrors(client: PoolClient): void {
+  const eventClient = client as PoolClient & {
+    on?: (event: "error", listener: (error: Error) => void) => unknown;
+  };
+  if (typeof eventClient.on !== "function") return;
+  if (!clientsWithErrorListener.has(eventClient)) {
+    eventClient.on("error", (error: Error) => {
+      const context = activeClientContexts.get(eventClient);
+      if (context && !context.failed) {
+        context.failed = true;
+        context.failure = error;
+      }
+      // Deliberately keep this listener installed after the transaction ends:
+      // the pool may deliver the terminal connection error on a later tick.
+    });
+    clientsWithErrorListener.add(eventClient);
+  }
+}
+
 export function getTenantTransactionContext():
   | TenantTransactionContext
   | undefined {
@@ -67,40 +94,14 @@ export async function runWithTenantTransactionContext<T>(
     failed: false,
   };
   return tenantTransactionStorage.run(context, async () => {
-    // node-postgres emits asynchronous client errors when a backend is
-    // terminated or a socket drops. PoolClient is an EventEmitter; without
-    // this listener the error becomes process-level unhandled even though the
-    // transaction callback will also observe a rejected query.
-    const onClientError = (error: Error) => {
-      if (!context.failed) {
-        context.failed = true;
-        context.failure = error;
-      }
-    };
-    // Tests and narrow adapters may supply a structural PoolClient mock
-    // without EventEmitter methods. Real node-postgres PoolClients expose
-    // both methods; use them when present without making mocks invalid.
-    const eventClient = client as PoolClient & {
-      on?: (event: "error", listener: (error: Error) => void) => unknown;
-      removeListener?: (
-        event: "error",
-        listener: (error: Error) => void,
-      ) => unknown;
-    };
-    const supportsClientErrors =
-      typeof eventClient.on === "function" &&
-      typeof eventClient.removeListener === "function";
-    if (supportsClientErrors) {
-      eventClient.on!("error", onClientError);
-    }
+    observeClientErrors(client);
+    activeClientContexts.set(client, context);
     try {
       const result = await operation(context);
       assertTenantTransactionHealthy(context);
       return result;
     } finally {
-      if (supportsClientErrors) {
-        eventClient.removeListener!("error", onClientError);
-      }
+      activeClientContexts.delete(client);
     }
   });
 }
