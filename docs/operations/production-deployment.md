@@ -20,8 +20,7 @@
 | `STORE=postgres` | ✅ | 生产禁用内存 store |
 | `DATABASE_URL` | ✅ | 应用连接串(使用 `anari_app`,非 superuser) |
 | `AUTH_MODE=oidc` | ✅ | 生产禁用 dev 头认证 |
-| `OIDC_ISSUER` / `OIDC_JWKS_URL` | ✅(oidc) | JWT 校验 |
-| `OIDC_AUDIENCE` | 建议 | JWT audience 校验 |
+| `OIDC_ISSUER` / `OIDC_AUDIENCE` / `OIDC_JWKS_URL` | ✅(oidc) | JWT 校验；audience 必须与 IdP 签发的 API access token `aud` 一致，缺失时 API 拒绝启动 |
 | `LOG_LEVEL=info` | 建议 | 请求日志 |
 | `RATE_LIMIT_PER_MINUTE` | 建议 | 单副本限流;多副本在网关层做共享限流 |
 | `REQUIRE_APPROVAL_FOR` | 按治理 | 强制审批的动作清单 |
