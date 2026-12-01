@@ -7,7 +7,7 @@
 
 ## 1. 前置条件
 
-- PostgreSQL 16(或兼容版本),已创建数据库与 `anari_app` 角色(见 `db/seed/`);
+- PostgreSQL 16(或兼容版本),已创建数据库；**必须在运行 seed 前**通过 secret manager 预建 `anari_app`，使用高熵独立密码，并设置 `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`。seed 中 `anari_app/anari_app` 仅为本地开发 fallback，生产不得依赖该 fallback；
 - OIDC 提供方(IdP):签发包含 `tenant_id` claim 的 JWT,暴露 JWKS 端点;
 - 容器运行时(推荐)或 Node.js 22+;
 - 网关/负载均衡:TLS 终止、共享限流、静态 console 资源缓存。
@@ -18,7 +18,8 @@
 |---|---|---|
 | `NODE_ENV=production` | ✅ | 触发启动安全校验(见 §3) |
 | `STORE=postgres` | ✅ | 生产禁用内存 store |
-| `DATABASE_URL` | ✅ | 应用连接串(使用 `anari_app`,非 superuser) |
+| `DATABASE_URL` | ✅ | API/Worker 运行时连接串(使用 secret manager 中的 `anari_app` 强密码,非 superuser) |
+| `MIGRATOR_DATABASE_URL` | 迁移/seed 任务必填 | 一次性迁移任务使用的独立 DDL/migration 角色连接串；不得注入 API/Worker 运行时容器 |
 | `AUTH_MODE=oidc` | ✅ | 生产禁用 dev 头认证 |
 | `OIDC_ISSUER` / `OIDC_AUDIENCE` / `OIDC_JWKS_URL` | ✅(oidc) | JWT 校验；audience 必须与 IdP 签发的 API access token `aud` 一致，缺失时 API 拒绝启动 |
 | `LOG_LEVEL=info` | 建议 | 请求日志 |
@@ -52,7 +53,7 @@ API replicas × 24
 
 - `NODE_ENV=production` + `AUTH_MODE=dev`(除非 `ALLOW_UNSAFE_DEV_AUTH=true`);
 - `NODE_ENV=production` + 内存 store(除非 `ALLOW_MEMORY_STORE=true`);
-- `AUTH_MODE=oidc` 缺 `OIDC_ISSUER`/`OIDC_JWKS_URL`;
+- `AUTH_MODE=oidc` 缺 `OIDC_ISSUER`/`OIDC_AUDIENCE`/`OIDC_JWKS_URL`;
 - `STORE=postgres` 缺 `DATABASE_URL`。
 
 worker 在生产环境缺 `WORKER_TOKEN`/OAuth client credentials 同样拒绝启动。
@@ -66,8 +67,12 @@ worker 在生产环境缺 `WORKER_TOKEN`/OAuth client credentials 同样拒绝�
 
 ```bash
 # 1) 迁移 + 种子(checksum 跟踪,幂等;已应用文件被修改会失败)
-DATABASE_URL=postgres://anari:anari@db-host:5432/anari_incentive \
-  npm run db:migrate && npm run db:seed
+# 前置:已由 secret manager/DB 管理流程预建 anari_app 强密码角色；seed 会
+# 重设该角色的 least-privilege 属性，但不会更改它的密码。
+DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
+  npm run db:migrate && \
+DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
+  npm run db:seed
 
 # 2) (可选)导入策略包
 APPROVED_BY=<person-uuid> npm run seed:packs
@@ -159,6 +164,8 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 
 - [ ] `NODE_ENV=production` 且无覆盖标志;
 - [ ] OIDC issuer/audience/JWKS 与 IdP 一致,token 含 `tenant_id`;
+- [ ] `anari_app` 已使用 secret manager 强密码预建且 `NOSUPERUSER NOBYPASSRLS`; seed fallback 默认口令未用于生产;
+- [ ] API/Worker 使用 app-role `DATABASE_URL`; migrator-only `MIGRATOR_DATABASE_URL` 未注入运行时容器;
 - [ ] 迁移已应用,`schema_migrations` 无失败记录;
 - [ ] 审计耐久性配置就绪(`GET /audit-events/durability`,WORM/镜像/TSA);
 - [ ] 备份计划与恢复演练完成(见 backup-restore.md);
