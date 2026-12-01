@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-RUN_SUFFIX="$(date +%s)-$BASHPID"
+RUN_SUFFIX="$(date +%s)-$-$RANDOM"
 CONTAINER="${CONTAINER:-anari-incentive-pg-test-$RUN_SUFFIX}"
 PORT="${PORT:-$((55000 + RANDOM % 1000))}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
