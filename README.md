@@ -123,7 +123,7 @@ This repository is the implementation baseline for PRD V4.1. The core is **insti
 
 - **Console**: `npm run web:build` writes `apps/web/dist`; start the API afterwards so Fastify can register the hashed asset routes and serve `/console/` with SPA fallback. For hot reload use `npm run web:dev` (Vite on 5173, `/api` proxied to 3000). The Docker image builds the console before starting.
 - **Migrations**: `npm run db:migrate` tracks each file in `schema_migrations` with a SHA-256 checksum. Applied files are skipped; a modified applied file fails. A database created before the runner existed needs a one-time manual baseline stamp; do not point the runner at an unstamped non-empty schema.
-- **Seed**: `npm run db:seed` is idempotent and runs the SQL files under `db/seed/`.
+- **Seed**: `npm run db:seed` validates the pre-provisioned least-privilege `anari_app` role before applying SQL. It never creates a default-password role from SQL. Local disposable development may explicitly opt in with `ALLOW_DEV_APP_ROLE_BOOTSTRAP=true`; this flag is forbidden with `NODE_ENV=production`. Production must pre-create `anari_app` via DBA/secret manager.
 - **Shutdown**: API and worker handle `SIGINT`/`SIGTERM`, close HTTP/DB resources and exit.
 - **Sync runner**: run `npm run sync:runner` on a timer with `API_BASE_URL`, `TENANT_ID`, and `API_TOKEN`/`WORKER_TOKEN`; it atomically claims due schedules and queues sync runs for the provider-specific connector runner. OAuth client-credentials providers can set `OAUTH_TOKEN_URL` / `OAUTH_CLIENT_ID` / `OAUTH_CLIENT_SECRET` / `OAUTH_SCOPE`; 401 responses invalidate the token and retry once.
 - **Webhook key management**: see [`docs/security/key-management.md`](docs/security/key-management.md) for `WEBHOOK_SIGNING_SECRET` / `WEBHOOK_RAW_KEY`, keyring rotation, dual-signature window, and KMS/Vault file projection.
@@ -235,18 +235,14 @@ The `migrate` service applies checksum-tracked migrations and the demo seed, the
 docker compose up -d postgres
 export DATABASE_URL="postgres://anari:anari@localhost:5432/anari_incentive"
 npm run db:migrate
-npm run db:seed
+# Explicit opt-in for a disposable local database only; never use in production.
+ALLOW_DEV_APP_ROLE_BOOTSTRAP=true npm run db:seed
 # Optional: import example policy packs (DRAFT by default)
 APPROVED_BY=00000000-0000-4000-8000-000000000003 npm run seed:packs
 STORE=postgres DATABASE_URL="$DATABASE_URL" npm run dev
 ```
 
-The seed creates:
-- tenant `00000000-0000-4000-8000-000000000001`;
-- people `...0001` (owner), `...0002` (contributor), `...0003` (adjudicator);
-- cycle `...0020`;
-- reference policy `...0100`;
-- a non-superuser `anari_app` role (password `anari_app`) with `NOBYPASSRLS` for RLS testing.
+The seed creates the reference tenant, people, cycle and policy records. The local-only bootstrap flag above may also create a non-superuser `anari_app` role with the development password `anari_app` for RLS testing. In production, create `anari_app` through a DBA/secret manager with a high-entropy password and least-privilege attributes before running the seed; the seed fails closed if the role is missing or unsafe.
 
 ### PostgreSQL integration tests
 
