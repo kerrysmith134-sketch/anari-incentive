@@ -139,7 +139,12 @@ async function main(): Promise<void> {
       decisions[0]?.managementApprovedBy ||
       decisions[0]?.legalApprovedBy ||
       decisions[0]?.rejectedBy ||
-      decisions[0]?.revokedBy
+      decisions[0]?.rejectedAt ||
+      decisions[0]?.rejectedStage ||
+      decisions[0]?.rejectionReason ||
+      decisions[0]?.revokedBy ||
+      decisions[0]?.revokedAt ||
+      decisions[0]?.revokeReason
     ) {
       throw new Error("D-07 backup seed must persist exactly one REQUESTED-only decision");
     }
