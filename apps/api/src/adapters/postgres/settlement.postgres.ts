@@ -682,20 +682,26 @@ export function PgSettlementMixin(Base: abstract new (...args: ConstructorParame
     async getPayrollRun(
       tenantId: string,
       runId: string,
+      options: { lockForUpdate?: boolean } = {},
     ): Promise<PayrollRun> {
-      const { rows } = await this.tenantQuery(tenantId, 
-        "SELECT * FROM payroll_runs WHERE tenant_id=$1 AND id=$2",
-        [tenantId, runId],
-      );
-      if (!rows[0]) notFound("PayrollRun", runId);
-      const { rows: lines } = await this.tenantQuery(tenantId, 
-        "SELECT * FROM payroll_lines WHERE tenant_id=$1 AND run_id=$2 ORDER BY person_id",
-        [tenantId, runId],
-      );
-      return this.mapPayrollRun(
-        rows[0],
-        lines.map((line) => this.mapPayrollLine(line)),
-      );
+      // D-07 payroll scope resolution runs inside the GO transaction. Lock the
+      // parent run before reading its lines so calculation/re-approval cannot
+      // replace the contract membership between authorization and payout.
+      return this.transactionFor(tenantId, async (client) => {
+        const { rows } = await client.query(
+          `SELECT * FROM payroll_runs WHERE tenant_id=$1 AND id=$2${options.lockForUpdate ? " FOR UPDATE" : ""}`,
+          [tenantId, runId],
+        );
+        if (!rows[0]) notFound("PayrollRun", runId);
+        const { rows: lines } = await client.query(
+          `SELECT * FROM payroll_lines WHERE tenant_id=$1 AND run_id=$2 ORDER BY person_id${options.lockForUpdate ? " FOR UPDATE" : ""}`,
+          [tenantId, runId],
+        );
+        return this.mapPayrollRun(
+          rows[0],
+          lines.map((line) => this.mapPayrollLine(line)),
+        );
+      });
     }
     
     async savePayrollCalculation(input: {
