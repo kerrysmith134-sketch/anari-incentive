@@ -2,25 +2,7 @@
 
 > 本文区分本地演练结果和生产恢复目标。小型本地 dump/restore 的观察值不能作为生产 RPO/RTO 承诺。
 
-## 当前自动化演练基线（2026-12-01）
-
-当前候选迁移链为 **001–133**。自动化脚本默认读取仓库最新 migration，不再把 121 固定为恢复目标：
-
-```bash
-npm run drill:backup-restore
-```
-
-脚本现已增加以下检查：
-- migration manifest 对应的实际数据库版本；
-- 132/133 的结算合同来源快照、唯一 ACTIVE 合同、法人绑定和 UTC 日期语义；
-- 129/130 的奖励明细法人绑定与批次 DRAFT→ACKNOWLEDGED 顺序；
-- D-07 pilot acceptance、REQUESTED 决策和 event hash chain；
-- 恢复后 settlement lines、D-07 decisions/events、pilot runs 的租户隔离行为；
-- 容器命名隔离：拒绝覆盖既有容器，只清理本轮创建的容器。
-
-最新逐项验收范围与边界见 [2026-12-01 最新迁移备份/恢复 runbook](../runbooks/backup-restore-drill-2026-12-01.md)。本次最新基线的 CI 结果应以该 runbook/PR 对应的 GitHub Actions 结果为准；历史演练不能替代当前基线。
-
-## 历史演练记录（2026-11-27；不是当前发布基线）
+## 最近一次已记录演练（2026-11-27）
 
 - PostgreSQL 16；迁移基线 **001–121**。
 - 122 号迁移在演练时已存在于仓库，但脚本显式以 `DRILL_MAX_MIGRATION=121` 排除；因此该演练**不覆盖 122**。
@@ -29,6 +11,24 @@ npm run drill:backup-restore
 - 校验包含：迁移版本与 checksum、76 项 schema 指纹、144 条 RLS policies、144 张 FORCE RLS 表、29 个 trigger、23 张代表表行数与数据指纹、GL 平衡、奖励支付与批次行、JEV 证据/决定、审计与账本哈希链，以及恢复后以 `NOBYPASSRLS` 应用角色执行的 RLS 负向检查。
 
 完整逐项日志与边界说明见 [`../runbooks/backup-restore-drill-2026-11-27.md`](../runbooks/backup-restore-drill-2026-11-27.md)。
+
+## 当前完整迁移头恢复验收（001–最新迁移）
+
+仓库中的 `scripts/backup-restore-drill.sh` 已升级为默认发现当前工作树中的最高数字迁移版本，
+不再默认停留在 121。脚本仍允许通过 `DRILL_MAX_MIGRATION` 显式选择历史基线，但只应
+用于有意执行历史版本演练。
+
+当前候选改动还扩展了样本与恢复验证：
+
+- 奖励明细在 DRAFT 批次内插入，并写入 `legal_entity_ref`；全部行与来源占用完成后才冻结批次；
+- 增加 employment contract → amount ledger → settlement line 的持久化合同/法人来源链；
+- 备份和恢复后比较合同、结算批次、结算明细数据指纹；
+- 在恢复库上实际尝试篡改已 ACKNOWLEDGED 奖励行和非 DRAFT 结算来源，必须被数据库触发器拒绝；
+- 继续校验完整迁移 checksum、GL 平衡、JEV 证据、审计链、账本哈希链和应用角色 RLS 隔离。
+
+该完整 001–最新迁移演练已经加入候选分支 CI，**执行状态须以该候选 HEAD 的 GitHub Actions 结果为准**。
+在 workflow 尚未通过前，不得把它登记为一次成功恢复演练，也不得将本地 2026-11-27 的
+121 号迁移结果替代新基线证据。
 
 ## RPO / RTO 口径
 
@@ -43,15 +43,10 @@ npm run drill:backup-restore
 1. 从空库应用全部迁移并校验 manifest/checksum；
 2. 从上一生产版本执行 upgrade path；
 3. 进行全新数据库 restore drill，并验证账本、审计链、GL 平衡、RLS 和关键业务数据；
-4. 演练基线必须与候选 release 的**最高 migration 一致**。当前脚本默认自动选择仓库中的最高 migration，标准执行为：
-
-```bash
-npm run drill:backup-restore
-```
-
-仅在明确验证历史迁移截点时才设置 DRILL_MAX_MIGRATION。不能用旧的 001–121 / 122 演练记录替代当前候选的最新迁移恢复结果。
-
-5. 将演练日志、快照 ID、源/目标版本、checksum、恢复库验证结果和负责人归档；并将生产规模 WAL/PITR 演练证据独立归档。
+4. 演练基线必须与候选 release 的**最高 migration 一致**。默认脚本自动使用当前工作树的迁移头；
+   仅在有意复现历史版本时指定 `DRILL_MAX_MIGRATION`。
+5. 将演练日志、dump SHA-256、源/目标迁移版本、schema_migrations checksum、
+   恢复库验证结果和负责人归档。不能用旧的 121 基线记录替代新版本证据。
 
 ## 生产建议
 

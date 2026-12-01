@@ -26,6 +26,7 @@
 | `RATE_LIMIT_PER_MINUTE` | 建议 | 单副本限流;多副本在网关层做共享限流 |
 | `REQUIRE_APPROVAL_FOR` | 按治理 | 强制审批的动作清单 |
 | `ENFORCE_BUDGET_POOLS` | 按治理 | FORMAL 计算强制预算池 |
+| `SETTLEMENT_EXECUTION_POOL_MAX` | 可选 | 结算执行专用连接池上限，1–32，默认 4；纳入 API 副本总连接预算 |
 | `WEBHOOK_SECRET_<SOURCE>` / `WEBHOOK_SCHEME_<SOURCE>` | 按集成 | webhook 验签 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | 可选 | OTLP 追踪导出 |
 | worker:`WORKER_TOKEN` 或 `OIDC_TOKEN_URL`+`OIDC_CLIENT_ID`+`OIDC_CLIENT_SECRET` | ✅ | worker 调 API 的凭证;token 的 tenant claim 必须匹配 `TENANT_ID` |
@@ -98,27 +99,40 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 
 ## 6. 升级与回滚
 
-### 发布前必须满足
+### 6.1 发布顺序与兼容性检查
 
-1. Release tag 对应的 commit 必须是 origin/main 的祖先；release workflow 会拒绝不在 main 历史中的 tag。
-2. Release workflow 在镜像 push 前必须通过 typecheck、unit、migration manifest、PostgreSQL 集成、PostgreSQL upgrade、Playwright E2E 和最新 migration 的 backup/restore drill。
-3. 恢复演练必须使用候选 release 的最高 migration；不能复用 121/122 等旧基线的 PASS 记录。
-4. 生产数据库先完成独立备份与可查询恢复验证；确认数据库角色、RLS、trigger、序列、扩展和连接池容量。
+1. 从 release manifest 固定镜像 digest，核对候选版本对应的迁移最高版本与
+   manifest checksum；先完成备份与可恢复性检查。
+2. 识别所有数据库写入者：API、Worker、定时任务、集成回调及人工运维脚本。
+   涉及迁移 127–132 时，安排维护窗口，暂停新的资金/结算写入，停止并 drain
+   Worker/outbox/队列消费者，确认旧版本写事务已经退出。
+3. 以单一迁移任务执行 `npm run db:migrate`。迁移 runner 使用 PostgreSQL
+   session advisory lock 串行化新版本迁移任务，并将迁移 DDL 与 checksum
+   ledger row 放在同一事务中；不得绕过 runner 手工执行部分 DDL。
+4. 部署与新 schema 匹配的 API 和 Worker，逐项检查 `/ready`、数据库错误、
+   RLS、来源法人/合同校验和队列积压。确认所有旧写入者均退出后，才恢复写入。
+5. 发布后执行一次真实但隔离的 payout/export rehearsal；生产 GO 保持关闭，
+   直至财务与管理审批完成独立 sign-off。
 
-### 部署顺序
+### 6.2 迁移 127–133 的回滚边界
 
-1. 冻结迁移窗口并检查没有其他迁移 job 正在运行；
-2. 使用专用迁移 job 执行迁移，并验证 schema_migrations 版本 / checksum；
-3. 滚动替换 API 副本，观察 /ready、错误率、连接池等待和 PostgreSQL 锁等待；
-4. 替换 worker，验证 outbox / 队列消费、租户上下文和任务幂等性；
-5. 完成只读核查和隔离资金路径演练后，才由授权责任人决定是否开启 D-07 GO。
+**不能把“回滚镜像即可”视为普遍安全策略。** 这些迁移不仅增加可选列：
 
-### 回滚原则
+- 127 对新 employment contract/equity grant 设置必需且不可漂移的来源法人；
+- 128/129/131 对 bounty、award line、strategic-pool 来源法人设置必需和不可变守卫；
+- 130 在奖励批次离开 DRAFT 后冻结行内容与批次成员；
+- 132 要求结算明细绑定唯一、完整周期有效的 ACTIVE 合同，并冻结来源字段；
+- 133 将数据库合同覆盖计算固定为 UTC 日历语义。
 
-- 对仅包含向后兼容增量迁移的发布，优先回滚应用镜像；**不要运行未经验证的 down migration**。
-- 对已发生不可逆资金事件、append-only 审计事件或 D-07 授权事件的数据库，不能用旧 schema 或旧备份直接覆盖当前数据库来“回滚”。先冻结相关写入，保留当前库快照与审计证据，在隔离数据库恢复备份并核对 ledger、settlement line、payment receipt、GO event/hash chain，再制定经批准的数据修复 / 切换计划。
-- 如果迁移包含破坏性变更，必须拆分为多个发布周期（先停止旧版本写入并验证双读/双写边界，后移除旧结构）；破坏性变更不能与应用切换绑定为一次不可逆操作。
-- 生产演练必须覆盖“迁移完成但 API 未切换”“部分 API 已切换”“worker 仍运行旧版本”“新版本写入后需要恢复”等中断点，明确恢复决策和证据保留责任人。
+迁移完成后，旧二进制若未写入这些来源字段、或试图修改已冻结行，会被数据库触发器拒绝。因而：
+
+- 只允许回滚到**已在当前 schema 上经过写路径验证**的兼容镜像；不能默认回滚到迁移前版本。
+- 若没有兼容旧 schema 的镜像，保持资金/结算写入暂停，优先 forward-fix 新版本；不要禁用触发器或手工放宽约束来恢复流量。
+- 不执行“反向删除列/触发器”来回滚不可变财务事实、来源证明或 D-07 审计记录。
+- 只有在业务批准数据丢失窗口、外部银行付款已对账且完成隔离验证时，才考虑把数据库恢复到发布前快照。恢复旧快照会丢失快照后的写入；银行侧已发生的付款不会随数据库恢复而撤销，必须逐笔 reconciliation。
+- 若新版本已经写入财务数据，恢复快照前必须导出并保全期间的账本、回执、银行流水及审计证据，建立差异清单和重放/补录方案。
+
+每次涉及 127–133 的发布都必须留存：迁移前备份 ID、schema migration head、镜像 digest、旧写入者 drain 证据、迁移日志、迁移后 smoke test、回滚兼容性结论和资金路径 sign-off。
 
 ## 7. 密钥管理
 
@@ -133,12 +147,7 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 - [ ] OIDC issuer/audience/JWKS 与 IdP 一致,token 含 `tenant_id`;
 - [ ] 迁移已应用,`schema_migrations` 无失败记录;
 - [ ] 审计耐久性配置就绪(`GET /audit-events/durability`,WORM/镜像/TSA);
-- [ ] 候选 commit 在 main 中，CI / PG / PG Upgrade / E2E 全通过；
-- [ ] 候选最高 migration 的 backup/restore drill 通过（见 backup-restore.md 和 2026-12-01 runbook）；
-- [ ] 生产数据副本备份恢复成功，并验证关键财务数据、D-07 event hash、RLS、triggers 和 extensions；
-- [ ] WAL/PITR 或其他获批的恢复点策略已实测；未验证的 RPO/RTO 不得写为 SLA；
-- [ ] 多实例 API / Worker / settlement execution pool 的总连接数小于 PostgreSQL 预算；
-- [ ] 隔离环境 payout/export/GO 撤销与并发快照演练完成；生产 GO 仍默认关闭，直到签字放行；
+- [ ] 备份计划与恢复演练完成(见 backup-restore.md);
 - [ ] 网关限流、TLS、安全头(产品已内置 CSP/nosniff/frame denial);
 - [ ] 告警接通,`/metrics` 被采集;
 - [ ] 法务门禁材料(民主程序、告知签收、DPIA)按 PRD LG-01..10 落档。

@@ -2,18 +2,23 @@
 # NPV2-010 / AUD-018：升级路径实测。
 #
 # 生产是滚动升级：库中已有上一版基线（默认到 089），新版本再应用增量
-# 迁移（090+，含 123-126 D-07/股权授权）并保持 schema 不变量。本脚本在全新容器里复现这条路径：
+# 迁移（090+，含 D-07 和结算来源证明）并保持 schema 不变量。本脚本验证：
+#   0) 并发迁移 runner 互斥；失败迁移的 DDL 和 checksum ledger 原子回滚；
 #   1) 应用 --until 基线（PREVIOUS_RELEASE，默认 089）；
 #   2) 全量应用（幂等：已应用跳过、checksum 必须一致）；
 #   3) 活动 RLS 门禁（migration-manifest --check，需 DATABASE_URL）；
-#   4) 增量 schema 不变量冒烟（090/091/092、123-131 的表/列/索引/触发器 + FORCE RLS）；
+#   4) 增量 schema 不变量冒烟（090/091/092、123-133 的表/列/索引/触发器 + FORCE RLS）；
 #   5) 在升级后的库上跑 store 契约套件（Memory/PG 双跑中的 PG 侧）。
 set -euo pipefail
 
 CONTAINER="${CONTAINER:-anari-incentive-pg-upgrade}"
 PORT="${PORT:-$((56500 + RANDOM % 500))}"
 PREVIOUS_RELEASE="${PREVIOUS_RELEASE:-089}"
-cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
+TEST_WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/anari-migrate-runner.XXXXXX")"
+cleanup() {
+  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  rm -rf "$TEST_WORKDIR"
+}
 trap cleanup EXIT
 cleanup
 
@@ -31,6 +36,104 @@ docker exec "$CONTAINER" psql -U anari -d anari_incentive -c 'select 1' >/dev/nu
 
 MIGRATION_URL="postgres://anari:anari@localhost:${PORT}/anari_incentive"
 APP_URL="postgres://anari_app:anari_app@localhost:${PORT}/anari_incentive"
+
+echo "== phase 0: migration runner concurrency + atomicity contract =="
+docker exec "$CONTAINER" psql -U anari -d postgres -v ON_ERROR_STOP=1 \
+  -c "CREATE DATABASE anari_migration_runner_test" >/dev/null
+RUNNER_TEST_URL="postgres://anari:anari@localhost:${PORT}/anari_migration_runner_test"
+LOCK_FIXTURES="$TEST_WORKDIR/lock-fixtures"
+mkdir -p "$LOCK_FIXTURES"
+cat > "$LOCK_FIXTURES/001_lock_probe.sql" <<'SQL'
+BEGIN;
+SELECT pg_sleep(1.5);
+CREATE TABLE migration_runner_lock_probe (id integer PRIMARY KEY);
+COMMIT;
+SQL
+
+# Two processes start together against a clean schema. Exactly one applies the
+# migration; the other must wait for the advisory lock, refresh the ledger and
+# skip it rather than racing on CREATE TABLE.
+MIGRATIONS_DIR="$LOCK_FIXTURES" DATABASE_URL="$RUNNER_TEST_URL" \
+  npx tsx scripts/migrate.ts > "$TEST_WORKDIR/migrate-lock-a.log" 2>&1 &
+LOCK_PID_A=$!
+MIGRATIONS_DIR="$LOCK_FIXTURES" DATABASE_URL="$RUNNER_TEST_URL" \
+  npx tsx scripts/migrate.ts > "$TEST_WORKDIR/migrate-lock-b.log" 2>&1 &
+LOCK_PID_B=$!
+if ! wait "$LOCK_PID_A"; then
+  cat "$TEST_WORKDIR/migrate-lock-a.log"
+  cat "$TEST_WORKDIR/migrate-lock-b.log"
+  echo "concurrent migration runner A failed" >&2
+  exit 1
+fi
+if ! wait "$LOCK_PID_B"; then
+  cat "$TEST_WORKDIR/migrate-lock-a.log"
+  cat "$TEST_WORKDIR/migrate-lock-b.log"
+  echo "concurrent migration runner B failed" >&2
+  exit 1
+fi
+LOCK_COUNT="$(docker exec "$CONTAINER" psql -U anari -d anari_migration_runner_test -tAc \
+  "SELECT count(*) FROM schema_migrations WHERE version='001_lock_probe'")"
+LOCK_TABLE="$(docker exec "$CONTAINER" psql -U anari -d anari_migration_runner_test -tAc \
+  "SELECT to_regclass('public.migration_runner_lock_probe') IS NOT NULL")"
+if [ "$LOCK_COUNT" != "1" ] || [ "$LOCK_TABLE" != "t" ]; then
+  echo "advisory-lock test failed (ledger=$LOCK_COUNT table=$LOCK_TABLE)" >&2
+  exit 1
+fi
+echo "migration advisory lock OK: concurrent runners produced one migration row"
+
+# A migration's own BEGIN/COMMIT must be folded into the runner transaction so
+# DDL and schema_migrations commit together. The same guarantee applies to
+# migrations that do not declare an envelope.
+cat > "$LOCK_FIXTURES/002_wrapped_failure.sql" <<'SQL'
+BEGIN;
+CREATE TABLE migration_wrapped_partial (id integer PRIMARY KEY);
+SELECT 1 / 0;
+COMMIT;
+SQL
+set +e
+MIGRATIONS_DIR="$LOCK_FIXTURES" DATABASE_URL="$RUNNER_TEST_URL" \
+  npx tsx scripts/migrate.ts > "$TEST_WORKDIR/migrate-wrapped-failure.log" 2>&1
+WRAPPED_STATUS=$?
+set -e
+if [ "$WRAPPED_STATUS" -eq 0 ]; then
+  cat "$TEST_WORKDIR/migrate-wrapped-failure.log"
+  echo "wrapped failing migration unexpectedly succeeded" >&2
+  exit 1
+fi
+WRAPPED_ROWS="$(docker exec "$CONTAINER" psql -U anari -d anari_migration_runner_test -tAc \
+  "SELECT count(*) FROM schema_migrations WHERE version='002_wrapped_failure'")"
+WRAPPED_TABLE="$(docker exec "$CONTAINER" psql -U anari -d anari_migration_runner_test -tAc \
+  "SELECT to_regclass('public.migration_wrapped_partial') IS NOT NULL")"
+if [ "$WRAPPED_ROWS" != "0" ] || [ "$WRAPPED_TABLE" != "f" ]; then
+  cat "$TEST_WORKDIR/migrate-wrapped-failure.log"
+  echo "wrapped migration rollback failed (ledger=$WRAPPED_ROWS table=$WRAPPED_TABLE)" >&2
+  exit 1
+fi
+rm "$LOCK_FIXTURES/002_wrapped_failure.sql"
+cat > "$LOCK_FIXTURES/002_unwrapped_failure.sql" <<'SQL'
+CREATE TABLE migration_unwrapped_partial (id integer PRIMARY KEY);
+SELECT 1 / 0;
+SQL
+set +e
+MIGRATIONS_DIR="$LOCK_FIXTURES" DATABASE_URL="$RUNNER_TEST_URL" \
+  npx tsx scripts/migrate.ts > "$TEST_WORKDIR/migrate-unwrapped-failure.log" 2>&1
+UNWRAPPED_STATUS=$?
+set -e
+if [ "$UNWRAPPED_STATUS" -eq 0 ]; then
+  cat "$TEST_WORKDIR/migrate-unwrapped-failure.log"
+  echo "unwrapped failing migration unexpectedly succeeded" >&2
+  exit 1
+fi
+UNWRAPPED_ROWS="$(docker exec "$CONTAINER" psql -U anari -d anari_migration_runner_test -tAc \
+  "SELECT count(*) FROM schema_migrations WHERE version='002_unwrapped_failure'")"
+UNWRAPPED_TABLE="$(docker exec "$CONTAINER" psql -U anari -d anari_migration_runner_test -tAc \
+  "SELECT to_regclass('public.migration_unwrapped_partial') IS NOT NULL")"
+if [ "$UNWRAPPED_ROWS" != "0" ] || [ "$UNWRAPPED_TABLE" != "f" ]; then
+  cat "$TEST_WORKDIR/migrate-unwrapped-failure.log"
+  echo "unwrapped migration rollback failed (ledger=$UNWRAPPED_ROWS table=$UNWRAPPED_TABLE)" >&2
+  exit 1
+fi
+echo "migration atomicity OK: wrapped and unwrapped failed DDL left no objects or ledger rows"
 
 echo "== phase 1: apply baseline up to ${PREVIOUS_RELEASE} (previous release) =="
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migrate.ts --until "$PREVIOUS_RELEASE"
