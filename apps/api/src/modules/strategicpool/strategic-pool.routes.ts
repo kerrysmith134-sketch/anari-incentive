@@ -209,7 +209,7 @@ export function registerStrategicPoolRoutes(deps: {
     app.post("/api/v1/strategic-pool-cases/:id/settle", async (request) => {
       requireRoles(request, "finance");
       let guardedRecord: StrategicPoolCase | undefined;
-      return withSettlementGoExecution(
+      const updated = await withSettlementGoExecution(
         request,
         platformStore,
         "STRATEGIC_POOL",
@@ -220,7 +220,7 @@ export function registerStrategicPoolRoutes(deps: {
               `STRATEGIC_POOL_NOT_ACTIVE: case is ${record.status}`,
             );
           }
-          const updated = await platformStore.updateStrategicPoolCase({
+          return platformStore.updateStrategicPoolCase({
             tenantId: tenantOf(request),
             caseId: record.id,
             patch: {
@@ -228,8 +228,6 @@ export function registerStrategicPoolRoutes(deps: {
               settledAt: new Date().toISOString(),
             },
           });
-          countEvent("strategic_pool_settled");
-          return data(updated, request);
         },
         async () => {
           guardedRecord = (await strategicPoolOf(request)).record;
@@ -240,6 +238,8 @@ export function registerStrategicPoolRoutes(deps: {
           };
         },
       );
+      countEvent("strategic_pool_settled");
+      return data(updated, request);
     });
   };
 }
