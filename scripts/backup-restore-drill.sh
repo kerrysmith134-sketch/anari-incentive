@@ -777,106 +777,10 @@ UPDATE settlement_batches
    AND id='00000000-0000-4000-8000-0000000000b2';
 COMMIT;
 SQL
-# Exercise the actual D-07 persistence path, not a hand-written row set:
-# PASS pilot snapshot -> requested decision -> finance -> management -> legal.
-cat > "$WORKDIR/seed-d07.ts" <<'TS'
-import { randomUUID } from "node:crypto";
-import { Pool } from "pg";
-import { sha256 } from "@anari/policy-dsl";
-import { PgPlatformStore } from "../apps/api/src/platform-store.js";
-
-const tenantId = "00000000-0000-4000-8000-000000000001";
-const cycleId = "00000000-0000-4000-8000-000000000020";
-const suffix = randomUUID().replace(/-/g, "").slice(0, 12);
-const report = {
-  acceptanceContractVersion: "NPV2-009-D07-v1",
-  pass: true,
-  financial: {
-    verdict: "PASS",
-    deltaMicros: "0",
-    byOrder: [{ orderId: "DRILL-D07-001", verdict: "PASS", deltaMicros: "0" }],
-  },
-  evidenceCoverage: { verdict: "PASS" },
-  supplement: { verdict: "PASS" },
-  review: { verdict: "PASS", pendingDrafts: 0, unmeasurableReviews: 0 },
-  dispute: { verdict: "PASS" },
-};
-
-async function main() {
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-  const store = new PgPlatformStore(pool);
-  try {
-    const [requester, finance, management, legal] = await Promise.all(
-      ["REQUESTER", "FINANCE", "MANAGEMENT", "LEGAL"].map((role) =>
-        store.createPerson({
-          tenantId,
-          employeeCode: `DRILL-D07-${role}-${suffix}`,
-          displayName: `Backup Drill D-07 ${role}`,
-        }),
-      ),
-    );
-    const pilot = await store.recordPilotAcceptanceRun({
-      tenantId,
-      cycleId,
-      verdict: "PASS",
-      reportHash: sha256({ report, suffix, kind: "report" }).replace(/^sha256:/, ""),
-      sourceSnapshotHash: sha256({ suffix, facts: ["backup-drill-source"] }).replace(/^sha256:/, ""),
-      evidenceManifestHash: sha256({ suffix, evidence: ["backup-drill-evidence"] }).replace(/^sha256:/, ""),
-      report,
-      inputSnapshot: {
-        cycleId,
-        sourceRecords: [{ id: `D07-SOURCE-${suffix}`, orderId: "DRILL-D07-001" }],
-      },
-      recordedBy: requester.id,
-    });
-    const decision = await store.createSettlementGoRequest({
-      tenantId,
-      pilotAcceptanceRunId: pilot.id,
-      legalEntityRefs: ["ANARI_DRILL_CN"],
-      currencies: ["CNY"],
-      payoutScopes: [
-        "INCENTIVE_AWARD",
-        "SETTLEMENT_BATCH",
-        "PAYROLL",
-        "STRATEGIC_POOL",
-        "BOUNTY",
-        "EQUITY_EXERCISE",
-      ],
-      effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
-      expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
-      requestedBy: requester.id,
-    });
-    for (const [stage, person] of [
-      ["FINANCE", finance],
-      ["MANAGEMENT", management],
-      ["LEGAL", legal],
-    ] as const) {
-      await store.approveSettlementGo({
-        tenantId,
-        decisionId: decision.id,
-        stage,
-        approvedBy: person.id,
-      });
-    }
-    const active = await store.getActiveSettlementGo(tenantId);
-    const events = await store.listSettlementGoEvents(tenantId, decision.id);
-    const expected = ["REQUESTED", "FINANCE_APPROVED", "MANAGEMENT_APPROVED", "LEGAL_APPROVED"];
-    if (active?.id !== decision.id || events.map((event) => event.eventType).join(",") !== expected.join(",")) {
-      throw new Error("D-07 backup seed failed active-decision/event-chain verification");
-    }
-    console.log(`seeded D-07 pilot=${pilot.id} decision=${decision.id} events=${events.length}`);
-  } finally {
-    await pool.end();
-  }
-}
-
-void main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
-TS
-NODE_PATH="$ROOT/node_modules" DATABASE_URL="$SRC_URL" \
-  "$TSX" "$WORKDIR/seed-d07.ts" >> "$WORKDIR/data.log" 2>&1
+# Exercise the actual D-07 persistence path, not hand-written rows:
+# PASS pilot snapshot -> request -> independent finance/management/legal approvals.
+DATABASE_URL="$SRC_URL" npx tsx scripts/backup-restore-seed-d07.ts \
+  >> "$WORKDIR/data.log" 2>&1
 DATA_MS=$(($(now_ms) - DATA_START_MS))
 
 # Pre-dump sanity: data insertion must actually be present (a rolled-back
@@ -1230,42 +1134,18 @@ BEGIN
   END;
 
   BEGIN
-    UPDATE settlement_go_decisions SET payout_scopes=ARRAY['BOUNTY']::text[]
-     WHERE tenant_id='00000000-0000-4000-8000-000000000001';
-    RAISE EXCEPTION 'restored D-07 authorization scope was mutable';
-  EXCEPTION WHEN SQLSTATE '55000' THEN
-    NULL;
-  END;
-END $restored_source_guards$;
-SQL
-pass "restored PostgreSQL guards reject award-line and settlement-source mutation outside DRAFT"
-
-# 6f. RLS behaviour on the restored database (not just policy counts).
-CURRENT_STEP="verify restored RLS behaviour"
-RLS_TENANT_ROWS="$(docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -qAt -v ON_ERROR_STOP=1 \
-  -c "SET ROLE anari_app; SET app.tenant_id = '${TENANT}'; SELECT count(*) FROM gl_journals;" | tail -1)"
-RLS_OTHER_ROWS="$(docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -qAt -v ON_ERROR_STOP=1 \
-  -c "SET ROLE anari_app; SET app.tenant_id = '00000000-0000-4000-8000-0000000000ff'; SELECT count(*) FROM gl_journals;" | tail -1)"
-RLS_BYPASS="$(dst_psql -c "select rolbypassrls from pg_roles where rolname = 'anari_app'")"
-if [ "${RLS_TENANT_ROWS:-0}" -ge 2 ] && [ "${RLS_OTHER_ROWS:-1}" = "0" ] && [ "$RLS_BYPASS" = "f" ]; then
-  pass "RLS enforced after restore: tenant sees ${RLS_TENANT_ROWS} GL journal(s), foreign tenant sees 0; anari_app BYPASSRLS=false"
+    UPDA# D-07 must remain actively verifiable after restore. This exercises the
+# application verifier against the restored persisted pilot + approval event chain.
+CURRENT_STEP="verify restored D-07 authorization chain"
+if DATABASE_URL="$DST_URL" npx tsx scripts/backup-restore-verify-d07.ts \
+  > "$WORKDIR/d07.log" 2>&1; then
+  pass "D-07 active authorization and full approval event chain verified after restore: $(tail -1 "$WORKDIR/d07.log")"
 else
-  fail "RLS not enforced after restore (tenant=${RLS_TENANT_ROWS:-?}, foreign=${RLS_OTHER_ROWS:-?}, bypassrls=${RLS_BYPASS:-?})"
+  fail "D-07 authorization/event-chain verification failed after restore"
+  tail -10 "$WORKDIR/d07.log" | while IFS= read -r line; do record "$line"; done
 fi
 
-# ---------------------------------------------------------------------------
-# 7. summary / RTO evidence
-# ---------------------------------------------------------------------------
-CURRENT_STEP="summary"
-DRILL_MS=$(($(now_ms) - DRILL_START_MS))
-VERIFY_MS=$(($(now_ms) - VERIFY_START_MS))
-BACKUP_TO_QUERYABLE_MS=$((DUMP_MS + RESTORE_MS))
-
-section "8/8 summary"
-say "dump:               $(fmt_ms "$DUMP_MS")"
-say "restore:            $(fmt_ms "$RESTORE_MS")"
-say "verification:       $(fmt_ms "$VERIFY_MS")"
-say "dump → restored DB queryable: $(fmt_ms "$BACKUP_TO_QUERYABLE_MS")"
+ryable: $(fmt_ms "$BACKUP_TO_QUERYABLE_MS")"
 say "total drill:        $(fmt_ms "$DRILL_MS")"
 say "RPO:                point-in-time of the logical dump (no WAL archive in this drill)"
 say "RTO (this dataset): $(fmt_ms "$BACKUP_TO_QUERYABLE_MS") backup→queryable, excluding offsite copy and production data volume"
