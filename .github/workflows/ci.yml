@@ -30,6 +30,9 @@ jobs:
           NODE
           bash -n scripts/backup-restore-drill.sh
           bash -n scripts/test-pg-upgrade.sh
+          bash -n scripts/backup-restore-container-ownership.sh
+          bash -n scripts/test-backup-restore-container-ownership.sh
+          bash scripts/test-backup-restore-container-ownership.sh
       - run: npm run typecheck
       - run: npm test
       # AUD-018：迁移不可变 + 静态 RLS 策略审计（历史迁移被改写/宽策略即 fail）。
