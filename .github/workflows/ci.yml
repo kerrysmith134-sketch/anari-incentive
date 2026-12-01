@@ -30,8 +30,9 @@ jobs:
           NODE
           bash -n scripts/backup-restore-drill.sh
           bash -n scripts/test-pg-upgrade.sh
-          bash -n scripts/backup-restore-container-ownership.sh
+          bash -n scripts/docker-container-ownership.sh
           bash -n scripts/test-backup-restore-container-ownership.sh
+          bash -n scripts/test-pg.sh
           bash scripts/test-backup-restore-container-ownership.sh
       - run: npm run typecheck
       - run: npm test
