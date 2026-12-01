@@ -1119,7 +1119,8 @@ BEGIN
   END;
 
   BEGIN
-    UPDATE pilot_acceptance_runs SET verdict='FAIL'
+    UPDATE pilot_acceptance_runs
+       SET verdict='FAIL'
      WHERE tenant_id='00000000-0000-4000-8000-000000000001';
     RAISE EXCEPTION 'restored pilot acceptance snapshot was mutable';
   EXCEPTION WHEN SQLSTATE '55000' THEN
@@ -1127,7 +1128,8 @@ BEGIN
   END;
 
   BEGIN
-    UPDATE settlement_go_events SET actor_role='FORGED'
+    UPDATE settlement_go_events
+       SET actor_role='FORGED'
      WHERE tenant_id='00000000-0000-4000-8000-000000000001';
     RAISE EXCEPTION 'restored D-07 events were mutable';
   EXCEPTION WHEN SQLSTATE '55000' THEN
@@ -1135,27 +1137,52 @@ BEGIN
   END;
 
   BEGIN
-    UPDA# D-07 must remain actively verifiable after restore. This exercises the
-# application verifier against the restored persisted pilot + approval event chain.
-CURRENT_STEP="verify restored D-07 authorization chain"
-if DATABASE_URL="$DST_URL" npx tsx scripts/backup-restore-verify-d07.ts \
-  > "$WORKDIR/d07.log" 2>&1; then
-  pass "D-07 active authorization and full approval event chain verified after restore: $(tail -1 "$WORKDIR/d07.log")"
+    UPDATE settlement_go_decisions
+       SET payout_scopes=ARRAY['BOUNTY']::text[]
+     WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'restored D-07 authorization scope was mutable';
+  EXCEPTION WHEN SQLSTATE '55000' THEN
+    NULL;
+  END;
+END $restored_source_guards$;
+SQL
+pass "restored PostgreSQL guards reject award/source/pilot/event/GO-scope mutation"
+
+# 6f. RLS behaviour on the restored database (not just policy counts).
+CURRENT_STEP="verify restored RLS behaviour"
+RLS_TENANT_ROWS="$(docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -qAt -v ON_ERROR_STOP=1 \
+  -c "SET ROLE anari_app; SET app.tenant_id = '${TENANT}'; SELECT count(*) FROM gl_journals;" | tail -1)"
+RLS_OTHER_ROWS="$(docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -qAt -v ON_ERROR_STOP=1 \
+  -c "SET ROLE anari_app; SET app.tenant_id = '00000000-0000-4000-8000-0000000000ff'; SELECT count(*) FROM gl_journals;" | tail -1)"
+RLS_BYPASS="$(dst_psql -c "select rolbypassrls from pg_roles where rolname = 'anari_app'")"
+if [ "${RLS_TENANT_ROWS:-0}" -ge 2 ] && [ "${RLS_OTHER_ROWS:-1}" = "0" ] && [ "$RLS_BYPASS" = "f" ]; then
+  pass "RLS enforced after restore: tenant sees ${RLS_TENANT_ROWS} GL journal(s), foreign tenant sees 0; anari_app BYPASSRLS=false"
 else
-  fail "D-07 authorization/event-chain verification failed after restore"
-  tail -10 "$WORKDIR/d07.log" | while IFS= read -r line; do record "$line"; done
+  fail "RLS not enforced after restore (tenant=${RLS_TENANT_ROWS:-?}, foreign=${RLS_OTHER_ROWS:-?}, bypassrls=${RLS_BYPASS:-?})"
 fi
 
-ryable: $(fmt_ms "$BACKUP_TO_QUERYABLE_MS")"
+# ---------------------------------------------------------------------------
+# 7. summary / RTO evidence
+# ---------------------------------------------------------------------------
+CURRENT_STEP="summary"
+DRILL_MS=$(($(now_ms) - DRILL_START_MS))
+VERIFY_MS=$(($(now_ms) - VERIFY_START_MS))
+BACKUP_TO_QUERYABLE_MS=$((DUMP_MS + RESTORE_MS))
+
+section "8/8 summary"
+say "dump:               $(fmt_ms "$DUMP_MS")"
+say "restore:            $(fmt_ms "$RESTORE_MS")"
+say "verification:       $(fmt_ms "$VERIFY_MS")"
+say "dump → restored DB queryable: $(fmt_ms "$BACKUP_TO_QUERYABLE_MS")"
 say "total drill:        $(fmt_ms "$DRILL_MS")"
 say "RPO:                point-in-time of the logical dump (no WAL archive in this drill)"
 say "RTO (this dataset): $(fmt_ms "$BACKUP_TO_QUERYABLE_MS") backup→queryable, excluding offsite copy and production data volume"
 
 if [ "$FAILURES" -eq 0 ]; then
-  printf '\nRESULT: PASS — %s migrated, dumped, restored and verified.\n' "$EXPECTED_MIGRATIONS"
-  printf 'Evidence: %s representative tables compared, %s RLS policies, %s triggers, GL debit=%s credit=%s.\n' \
+  printf '\\nRESULT: PASS — %s migrated, dumped, restored and verified.\\n' "$EXPECTED_MIGRATIONS"
+  printf 'Evidence: %s representative tables compared, %s RLS policies, %s triggers, GL debit=%s credit=%s.\\n' \
     "$ROWS_CHECKED" "$RLS_POLICIES" "$TRIGGERS" "$GL_DEBIT" "$GL_CREDIT"
   exit 0
 fi
-printf '\nRESULT: FAIL — %s check(s) failed.\n' "$FAILURES"
+printf '\\nRESULT: FAIL — %s check(s) failed.\\n' "$FAILURES"
 exit 1
