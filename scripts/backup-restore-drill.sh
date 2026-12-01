@@ -273,11 +273,11 @@ SELECT 'rows.metric_measurement_snapshots=' || count(*) FROM metric_measurement_
 SELECT 'data.metric_measurement_snapshots=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM metric_measurement_snapshots t;
 SELECT 'rows.calculation_runs=' || count(*) FROM calculation_runs;
 SELECT 'rows.employment_contracts=' || count(*) FROM employment_contracts WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
-SELECT 'data.employment_contracts=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM employment_contracts t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.employment_contracts=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM employment_contracts t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'rows.settlement_batches=' || count(*) FROM settlement_batches WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
-SELECT 'data.settlement_batches=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_batches t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.settlement_batches=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_batches t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'rows.settlement_lines=' || count(*) FROM settlement_lines WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
-SELECT 'data.settlement_lines=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_lines t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.settlement_lines=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_lines t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'data.calculation_runs=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM calculation_runs t;
 
 -- money / governance invariants
