@@ -285,6 +285,12 @@ SELECT 'rows.settlement_batches=' || count(*) FROM settlement_batches WHERE tena
 SELECT 'data.settlement_batches=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_batches t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'rows.settlement_lines=' || count(*) FROM settlement_lines WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'data.settlement_lines=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_lines t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'rows.pilot_acceptance_runs=' || count(*) FROM pilot_acceptance_runs WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.pilot_acceptance_runs=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM pilot_acceptance_runs t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'rows.settlement_go_decisions=' || count(*) FROM settlement_go_decisions WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.settlement_go_decisions=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_go_decisions t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'rows.settlement_go_events=' || count(*) FROM settlement_go_events WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.settlement_go_events=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY sequence), ''), 'sha256'), 'hex') FROM settlement_go_events t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'data.calculation_runs=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM calculation_runs t;
 
 -- money / governance invariants
@@ -894,6 +900,9 @@ pre_count decision_records 1
 pre_count raw_source_records 1
 pre_count amount_ledger 3
 pre_count settlement_lines 1
+pre_count pilot_acceptance_runs 1
+pre_count settlement_go_decisions 1
+pre_count settlement_go_events 4
 pre_count audit_events 3
 pre_count metric_measurement_snapshots 1
 pass "representative data inserted (financial facts / GL / JEV / award + legal entity / payment / ledger / contract-provenance settlement / audit)"
@@ -1129,6 +1138,56 @@ else
 fi
 record "ledger rows: ${LEDGER_ROWS}"
 
+# D-07 must remain actively verifiable after restore. This exercises the
+# application verifier against the restored persisted pilot + approval event chain.
+CURRENT_STEP="verify restored D-07 authorization chain"
+cat > "$WORKDIR/verify-d07.ts" <<'TS'
+import { Pool } from "pg";
+import { PgPlatformStore } from "../apps/api/src/platform-store.js";
+
+const tenantId = "00000000-0000-4000-8000-000000000001";
+
+async function main() {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const store = new PgPlatformStore(pool);
+  try {
+    const active = await store.getActiveSettlementGo(tenantId);
+    if (!active) throw new Error("restored D-07 decision is not active/verifiable");
+    const events = await store.listSettlementGoEvents(tenantId, active.id);
+    const expected = [
+      "REQUESTED",
+      "FINANCE_APPROVED",
+      "MANAGEMENT_APPROVED",
+      "LEGAL_APPROVED",
+    ];
+    if (events.map((event) => event.eventType).join(",") !== expected.join(",")) {
+      throw new Error("restored D-07 approval event sequence mismatch");
+    }
+    if (
+      active.legalEntityRefs.join(",") !== "ANARI_DRILL_CN" ||
+      active.currencies.join(",") !== "CNY" ||
+      !active.payoutScopes.includes("EQUITY_EXERCISE")
+    ) {
+      throw new Error("restored D-07 authorization scope mismatch");
+    }
+    console.log(`D-07 restored and verified: decision=${active.id}, events=${events.length}`);
+  } finally {
+    await pool.end();
+  }
+}
+void main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
+TS
+if NODE_PATH="$ROOT/node_modules" DATABASE_URL="$DST_URL" \
+  "$TSX" "$WORKDIR/verify-d07.ts" > "$WORKDIR/d07.log" 2>&1; then
+  pass "D-07 active authorization and full approval event chain verified after restore: $(tail -1 "$WORKDIR/d07.log")"
+else
+  fail "D-07 authorization/event-chain verification failed after restore"
+  tail -10 "$WORKDIR/d07.log" | while IFS= read -r line; do record "$line"; done
+fi
+
 # 6e. Re-test financial source immutability after restore, not just schema counts.
 CURRENT_STEP="verify restored financial source guards"
 docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -v ON_ERROR_STOP=1 <<'SQL'
@@ -1151,6 +1210,30 @@ BEGIN
        AND id='00000000-0000-4000-8000-0000000000b3';
     RAISE EXCEPTION 'restored non-DRAFT settlement line accepted a source-entity mutation';
   EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+
+  BEGIN
+    UPDATE pilot_acceptance_runs SET verdict='FAIL'
+     WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'restored pilot acceptance snapshot was mutable';
+  EXCEPTION WHEN SQLSTATE '55000' THEN
+    NULL;
+  END;
+
+  BEGIN
+    UPDATE settlement_go_events SET actor_role='FORGED'
+     WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'restored D-07 events were mutable';
+  EXCEPTION WHEN SQLSTATE '55000' THEN
+    NULL;
+  END;
+
+  BEGIN
+    UPDATE settlement_go_decisions SET payout_scopes=ARRAY['BOUNTY']::text[]
+     WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'restored D-07 authorization scope was mutable';
+  EXCEPTION WHEN SQLSTATE '55000' THEN
     NULL;
   END;
 END $restored_source_guards$;
