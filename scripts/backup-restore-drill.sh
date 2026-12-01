@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # =============================================================================
-# ANARI incentive — backup / restore drill (migration baseline 001–121)
+# ANARI incentive — backup / restore drill (defaults to the latest migration)
 #
 # 演练内容（全临时容器，不触碰任何既有数据库）：
-#   1. docker postgres:16 启动源库 → 应用 001–121 迁移 → seed；
+#   1. docker postgres:16 启动源库 → 应用完整迁移链（默认到仓库最新迁移）→ seed；
 #   2. 写入代表性业务数据：财务事实 / GL 凭证 / JEV case+record /
 #      奖励批次+支付 / raw ledger（amount_ledger 用应用同款哈希函数生成）；
 #   3. pg_dump 逻辑全量备份 → 恢复到全新库（新 database + 新容器）；
@@ -25,15 +25,15 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-SRC_CONTAINER="${SRC_CONTAINER:-anari-backup-drill-src}"
-DST_CONTAINER="${DST_CONTAINER:-anari-backup-drill-dst}"
+DRILL_SUFFIX="${DRILL_RUN_ID:-$(date -u +%Y%m%dT%H%M%S)-$$-${RANDOM}}"
+SRC_CONTAINER="${SRC_CONTAINER:-anari-backup-drill-src-${DRILL_SUFFIX}}"
+DST_CONTAINER="${DST_CONTAINER:-anari-backup-drill-dst-${DRILL_SUFFIX}}"
 SRC_DB="${SRC_DB:-anari_incentive}"
 DST_DB="${DST_DB:-anari_restore}"
 PG_IMAGE="${PG_IMAGE:-postgres:16}"
 TENANT="00000000-0000-4000-8000-000000000001"
-# Drill baseline pinned to the 121 migration release. Override to include later
-# migrations that may exist in the working tree (e.g. 122).
-MAX_MIGRATION="${DRILL_MAX_MIGRATION:-121}"
+# Empty means use the highest numbered migration in db/migrations.
+MAX_MIGRATION="${DRILL_MAX_MIGRATION:-}"
 TSX="$ROOT/node_modules/.bin/tsx"
 KEEP_ARTIFACTS="${DRILL_KEEP_ARTIFACTS:-0}"
 
@@ -103,9 +103,18 @@ on_error() {
 }
 trap on_error ERR
 
+SRC_STARTED=0
+DST_STARTED=0
 cleanup() {
   local code=$?
-  docker rm -f "$SRC_CONTAINER" "$DST_CONTAINER" >/dev/null 2>&1 || true
+  # Remove only containers created by this run. Never delete a pre-existing
+  # user container just because it happens to use the same conventional name.
+  if [ "$SRC_STARTED" = "1" ]; then
+    docker rm -f "$SRC_CONTAINER" >/dev/null 2>&1 || true
+  fi
+  if [ "$DST_STARTED" = "1" ]; then
+    docker rm -f "$DST_CONTAINER" >/dev/null 2>&1 || true
+  fi
   if [ "$KEEP_ARTIFACTS" = "1" ]; then
     printf '\nArtifacts kept at %s\n' "$WORKDIR"
   else
@@ -121,7 +130,10 @@ trap cleanup EXIT
 STARTED_PORT=""
 start_pg() {
   local name="$1" db="$2" port=""
-  docker rm -f "$name" >/dev/null 2>&1 || true
+  if docker inspect "$name" >/dev/null 2>&1; then
+    say "refusing to overwrite pre-existing container $name" >&2
+    return 1
+  fi
   if ! docker run -d --name "$name" \
     -e POSTGRES_USER=anari \
     -e POSTGRES_PASSWORD=anari \
@@ -129,6 +141,15 @@ start_pg() {
     -p 127.0.0.1::5432 \
     "$PG_IMAGE" >/dev/null; then
     say "failed to start container $name with image $PG_IMAGE" >&2
+    return 1
+  fi
+  if [ "$name" = "$SRC_CONTAINER" ]; then
+    SRC_STARTED=1
+  elif [ "$name" = "$DST_CONTAINER" ]; then
+    DST_STARTED=1
+  else
+    say "unexpected drill container name: $name" >&2
+    docker rm -f "$name" >/dev/null 2>&1 || true
     return 1
   fi
   if ! port="$(docker port "$name" 5432/tcp | head -1 | awk -F: '{print $NF}')"; then
@@ -364,7 +385,7 @@ SQL
 # 1. preflight
 # ---------------------------------------------------------------------------
 DRILL_START_MS=$(now_ms)
-section "ANARI backup/restore drill — baseline 001–121"
+section "ANARI backup/restore drill — baseline 001–${MAX_MIGRATION}"
 say "workspace:        $ROOT"
 say "postgres image:   $PG_IMAGE"
 say "source container: $SRC_CONTAINER"
@@ -380,11 +401,30 @@ command -v docker >/dev/null 2>&1 || {
   say "missing $TSX — run npm install first" >&2
   exit 2
 }
+LATEST_MIGRATION=0
+for file in db/migrations/*.sql; do
+  version="$(basename "$file" | cut -d_ -f1)"
+  numeric_version=$((10#$version))
+  if [ "$numeric_version" -gt "$LATEST_MIGRATION" ]; then
+    LATEST_MIGRATION="$numeric_version"
+  fi
+done
+if [ "$LATEST_MIGRATION" -eq 0 ]; then
+  say "no migration files found in db/migrations" >&2
+  exit 2
+fi
+if [ -z "$MAX_MIGRATION" ]; then
+  MAX_MIGRATION="$LATEST_MIGRATION"
+fi
+if ! [[ "$MAX_MIGRATION" =~ ^[0-9]+$ ]] || [ "$MAX_MIGRATION" -lt 1 ] || [ "$MAX_MIGRATION" -gt "$LATEST_MIGRATION" ]; then
+  say "DRILL_MAX_MIGRATION must be an integer between 1 and the latest migration ($LATEST_MIGRATION)" >&2
+  exit 2
+fi
 EXPECTED_MIGRATIONS=0
 EXPECTED_MAX=""
 for file in db/migrations/*.sql; do
   version="$(basename "$file" | cut -d_ -f1)"
-  if [ "$((10#$version))" -le "$((10#$MAX_MIGRATION))" ]; then
+  if [ "$((10#$version))" -le "$MAX_MIGRATION" ]; then
     EXPECTED_MIGRATIONS=$((EXPECTED_MIGRATIONS + 1))
     EXPECTED_MAX="$(basename "$file" .sql)"
   fi
@@ -411,7 +451,7 @@ say "source ready on 127.0.0.1:${SRC_PORT} (${SRC_DB})"
 say "source version: $(src_psql -c 'select version()')"
 
 CURRENT_STEP="apply migrations"
-section "2/8 apply migrations 001–121"
+section "2/8 apply migrations 001–${MAX_MIGRATION}"
 MIGRATE_START_MS=$(now_ms)
 DATABASE_URL="$SRC_URL" "$TSX" scripts/migrate.ts --until "$MAX_MIGRATION" \
   > "$WORKDIR/migrate.log" 2>&1
@@ -510,15 +550,21 @@ INSERT INTO incentive_award_batches
    approved_at, locked_at, exported_at, acknowledged_at)
 VALUES
   ('00000000-0000-4000-8000-000000000060','00000000-0000-4000-8000-000000000001',
-   'AWARD-2026-11-001','PERFORMANCE','2026-11','00000000-0000-4000-8000-000000000020','CNY','ACKNOWLEDGED',
+   'AWARD-2026-11-001','PERFORMANCE','2026-11','00000000-0000-4000-8000-000000000020','CNY','DRAFT',
    2000.000000,2,'["SRC-2026-001","SRC-2026-002"]'::jsonb,'drill','drill-approver',
    '2026-11-26T10:00:00Z','2026-11-26T10:05:00Z','2026-11-26T10:10:00Z','2026-11-26T10:20:00Z');
 
 INSERT INTO incentive_award_lines
-  (id, tenant_id, batch_id, person_id, amount, currency, source_record_id, source_line_ref, note)
+  (id, tenant_id, batch_id, person_id, amount, currency, source_record_id, source_line_ref, note, legal_entity_ref)
 VALUES
-  ('00000000-0000-4000-8000-000000000061','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000060','00000000-0000-4000-8000-000000000001',1200.000000,'CNY','SRC-2026-001','SRC-2026-001-L1','drill line 1'),
-  ('00000000-0000-4000-8000-000000000062','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000060','00000000-0000-4000-8000-000000000002',800.000000,'CNY','SRC-2026-002','SRC-2026-002-L1','drill line 2');
+  ('00000000-0000-4000-8000-000000000061','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000060','00000000-0000-4000-8000-000000000001',1200.000000,'CNY','SRC-2026-001','SRC-2026-001-L1','drill line 1','CN01'),
+  ('00000000-0000-4000-8000-000000000062','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000060','00000000-0000-4000-8000-000000000002',800.000000,'CNY','SRC-2026-002','SRC-2026-002-L1','drill line 2','CN01');
+
+-- Migration 130 freezes award-line membership as soon as the parent leaves DRAFT.
+UPDATE incentive_award_batches
+   SET status='ACKNOWLEDGED'
+ WHERE tenant_id='00000000-0000-4000-8000-000000000001'
+   AND id='00000000-0000-4000-8000-000000000060';
 
 INSERT INTO incentive_award_source_reservations (tenant_id, source_record_id, batch_id)
 VALUES
@@ -671,6 +717,10 @@ void main().catch((error) => {
 TS
 NODE_PATH="$ROOT/node_modules" DATABASE_URL="$SRC_URL" \
   "$TSX" "$WORKDIR/seed-ledger.ts" >> "$WORKDIR/data.log" 2>&1
+NODE_PATH="$ROOT/node_modules" DATABASE_URL="$SRC_URL" \
+  "$TSX" scripts/backup-restore-drill-current-fixtures.ts seed >> "$WORKDIR/data.log" 2>&1
+NODE_PATH="$ROOT/node_modules" DATABASE_URL="$SRC_URL" \
+  "$TSX" scripts/backup-restore-drill-current-fixtures.ts verify >> "$WORKDIR/data.log" 2>&1
 DATA_MS=$(($(now_ms) - DATA_START_MS))
 
 # Pre-dump sanity: data insertion must actually be present (a rolled-back
@@ -685,6 +735,16 @@ pre_count() {
   fi
 }
 pre_count financial_facts 2
+pre_count employment_contracts 1
+pre_count settlement_batches 1
+pre_count settlement_lines 1
+pre_count pilot_acceptance_runs 1
+pre_count settlement_go_decisions 1
+pre_count settlement_go_events 1
+pre_count equity_grants 1
+pre_count equity_exercises 1
+pre_count bounties 1
+pre_count strategic_pool_cases 1
 pre_count gl_journals 2
 pre_count gl_journal_lines 5
 pre_count incentive_award_batches 1
@@ -918,6 +978,10 @@ void main().catch((error) => {
 });
 TS
 if NODE_PATH="$ROOT/node_modules" DATABASE_URL="$DST_URL" \
+  "$TSX" scripts/backup-restore-drill-current-fixtures.ts verify > "$WORKDIR/d07-restore.log" 2>&1
+pass "D-07 / settlement provenance fixture verified after restore: $(tail -1 "$WORKDIR/d07-restore.log")"
+
+NODE_PATH="$ROOT/node_modules" DATABASE_URL="$DST_URL" \
   "$TSX" "$WORKDIR/verify-ledger.ts" > "$WORKDIR/ledger.log" 2>&1; then
   pass "amount_ledger hash chain recomputed on restored data: $(tail -1 "$WORKDIR/ledger.log")"
 else
