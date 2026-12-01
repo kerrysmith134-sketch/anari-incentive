@@ -45,6 +45,14 @@ MAX_MIGRATION="${DRILL_MAX_MIGRATION:-$LATEST_MIGRATION}"
 TSX="$ROOT/node_modules/.bin/tsx"
 KEEP_ARTIFACTS="${DRILL_KEEP_ARTIFACTS:-0}"
 
+# Ownership-aware cleanup: only containers successfully created by this drill
+# may be removed. A caller-supplied name that already exists is never touched.
+source "$ROOT/scripts/backup-restore-container-ownership.sh"
+if [ "$SRC_CONTAINER" = "$DST_CONTAINER" ]; then
+  printf '[FAIL] source and restore container names must differ: %s\\n' "$SRC_CONTAINER" >&2
+  exit 2
+fi
+
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/anari-backup-drill.XXXXXX")"
 DUMP="$WORKDIR/dump.sql"
 LOG="$WORKDIR/drill.log"
@@ -112,7 +120,7 @@ trap on_error ERR
 
 cleanup() {
   local code=$?
-  docker rm -f "$SRC_CONTAINER" "$DST_CONTAINER" >/dev/null 2>&1 || true
+  drill_cleanup_owned_containers
   if [ "$KEEP_ARTIFACTS" = "1" ]; then
     printf '\nArtifacts kept at %s\n' "$WORKDIR"
   else
@@ -128,7 +136,7 @@ trap cleanup EXIT
 STARTED_PORT=""
 start_pg() {
   local name="$1" db="$2" port=""
-  docker rm -f "$name" >/dev/null 2>&1 || true
+  drill_assert_container_name_available "$name"
   if ! docker run -d --name "$name" \
     -e POSTGRES_USER=anari \
     -e POSTGRES_PASSWORD=anari \
@@ -138,6 +146,8 @@ start_pg() {
     say "failed to start container $name with image $PG_IMAGE" >&2
     return 1
   fi
+  # From here on the name is owned by this process and cleanup may remove it.
+  drill_mark_container_created "$name"
   if ! port="$(docker port "$name" 5432/tcp | head -1 | awk -F: '{print $NF}')"; then
     say "could not read mapped port for $name" >&2
     return 1
