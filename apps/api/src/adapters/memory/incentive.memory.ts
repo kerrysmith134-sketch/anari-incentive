@@ -809,10 +809,22 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
     async settleEquityExercise(input: {
       tenantId: string;
       exerciseId: string;
+      expectedCurrency: string;
+      expectedLegalEntityRef: string;
     }): Promise<EquityExercise> {
       const exercise = this.equityExercises.get(input.exerciseId);
       if (!exercise || exercise.tenantId !== input.tenantId) {
         notFound("EquityExercise", input.exerciseId);
+      }
+      const grant = await this.getEquityGrant(
+        input.tenantId,
+        exercise.grantId,
+      );
+      if (
+        exercise.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
+        grant.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
+      ) {
+        throw new ConflictError("EQUITY_EXERCISE_SCOPE_CHANGED");
       }
       if (exercise.status !== "APPROVED") {
         throw new ConflictError(
@@ -823,10 +835,6 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       exercise.settledAt = now();
       exercise.updatedAt = exercise.settledAt;
       exercise.version += 1;
-      const grant = await this.getEquityGrant(
-        input.tenantId,
-        exercise.grantId,
-      );
       const settled = [...this.equityExercises.values()]
         .filter(
           (candidate) =>
