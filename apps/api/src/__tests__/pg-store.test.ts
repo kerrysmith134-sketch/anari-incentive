@@ -3716,6 +3716,55 @@ evidenceOpened: 1,rationale: "Self",
       totalNet: calculation.totalNet,
       blockedCount: calculation.blockedCount,
     });
+
+    // A payroll recalculation must not replace the contract/source membership
+    // after the GO resolver has locked the payroll run and captured its scope.
+    const payrollScopeLock = new PgPlatformTransactionProbe(
+      settlementExecutionPool,
+      settlementExecutionPool,
+    );
+    let signalLocked!: () => void;
+    let releaseLock!: () => void;
+    const locked = new Promise<void>((resolve) => { signalLocked = resolve; });
+    const hold = new Promise<void>((resolve) => { releaseLock = resolve; });
+    const scopeTransaction = payrollScopeLock.runTenant(DEMO_TENANT_ID, async () => {
+      const snapshot = await platform.getPayrollRun(
+        DEMO_TENANT_ID,
+        run.id,
+        { lockForUpdate: true },
+      );
+      expect(snapshot.lines?.map((line) => line.contractId)).toEqual(
+        calculated.lines?.map((line) => line.contractId),
+      );
+      signalLocked();
+      await hold;
+    });
+    await locked;
+    let recalculationFinishedBeforeGoCommit = false;
+    let recalculationError: unknown;
+    const concurrentRecalculation = platform.savePayrollCalculation({
+      tenantId: DEMO_TENANT_ID,
+      runId: run.id,
+      lines: calculation.lines,
+      totalGross: calculation.totalGross,
+      totalDeductions: calculation.totalDeductions,
+      totalTax: calculation.totalTax,
+      totalSocialInsurance: calculation.totalSocialInsurance,
+      totalNet: calculation.totalNet,
+      blockedCount: calculation.blockedCount,
+    }).then(() => {
+      recalculationFinishedBeforeGoCommit = true;
+    }).catch((error: unknown) => {
+      recalculationError = error;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const wasBlockedByGoScopeLock = !recalculationFinishedBeforeGoCommit;
+    releaseLock();
+    await scopeTransaction;
+    await concurrentRecalculation;
+    if (recalculationError) throw recalculationError;
+    expect(wasBlockedByGoScopeLock).toBe(true);
+
     expect(calculated.status).toBe("CALCULATED");
     expect(calculated.lines?.length).toBe(calculation.lines.length);
     expect(calculated.lines?.[0]?.variableShareCapRate).toBe("1");
