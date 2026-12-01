@@ -30,15 +30,11 @@ async function main(): Promise<void> {
   const pool = new Pool({ connectionString });
   const store = new PgPlatformStore(pool);
   try {
-    const [requester, finance] = await Promise.all(
-      ["REQUESTER", "FINANCE"].map((role) =>
-        store.createPerson({
-          tenantId,
-          employeeCode: `DRILL-D07-${role}-${suffix}`,
-          displayName: `Backup Drill D-07 ${role}`,
-        }),
-      ),
-    );
+    const requester = await store.createPerson({
+      tenantId,
+      employeeCode: `DRILL-D07-REQUESTER-${suffix}`,
+      displayName: "Backup Drill D-07 REQUESTER",
+    });
 
     const pilot = await store.recordPilotAcceptanceRun({
       tenantId,
