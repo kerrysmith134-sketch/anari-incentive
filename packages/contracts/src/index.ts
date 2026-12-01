@@ -3822,6 +3822,7 @@ export const requestSchemaRegistry = {
   CreateDataSource: createDataSourceSchema,
   CreateDsar: createDsarSchema,
   CreateEmploymentContract: createEmploymentContractSchema,
+  CreateEquityGrant: createEquityGrantSchema,
   CreateEvidence: createEvidenceSchema,
   CreateFinancialFact: createFinancialFactSchema,
   CreateFinancialInvoice: createFinancialInvoiceSchema,
