@@ -969,6 +969,8 @@ export interface IncentivePort {
   settleStrategicPoolCase(input: {
     tenantId: string;
     caseId: string;
+    expectedCurrency: string;
+    expectedLegalEntityRef: string;
   }): Promise<StrategicPoolCase>;
   createClawbackCase(input: {
     tenantId: string;
