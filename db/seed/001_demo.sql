@@ -101,13 +101,21 @@ COMMIT;
 
 -- Application role for RLS tests / local API. The role deliberately has
 -- NOBYPASSRLS so tenant policies actually apply.
-DO $$
+DO $
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anari_app') THEN
-    CREATE ROLE anari_app LOGIN PASSWORD 'anari_app' NOBYPASSRLS;
+    -- Development-only fallback. Production must pre-create anari_app with a
+    -- high-entropy password from the secret manager before running this seed.
+    CREATE ROLE anari_app LOGIN PASSWORD 'anari_app';
   END IF;
 END
-$$;
+$;
+
+-- Enforce the application's RLS boundary even when the role pre-existed.
+-- This deliberately does not change its password; production credentials are
+-- provisioned/rotated independently and must never use the development fallback.
+ALTER ROLE anari_app
+  WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
 GRANT USAGE ON SCHEMA public TO anari_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anari_app;
