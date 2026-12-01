@@ -100,6 +100,27 @@ fi
 drill_cleanup_owned_containers
 assert_no_removals
 
+# Stand-alone PostgreSQL test suites use the same ownership contract.
+new_case
+PG_TEST_CONTAINER="anari-incentive-pg-test"
+printf '%s\\n' "$PG_TEST_CONTAINER" > "$MOCK_DOCKER_EXISTING"
+if drill_assert_container_name_available "$PG_TEST_CONTAINER"; then
+  echo "pre-existing PG test container was incorrectly accepted" >&2
+  exit 1
+fi
+drill_cleanup_owned_containers
+assert_no_removals
+
+new_case
+PG_UPGRADE_CONTAINER="anari-incentive-pg-upgrade"
+printf '%s\\n' "$PG_UPGRADE_CONTAINER" > "$MOCK_DOCKER_EXISTING"
+if drill_assert_container_name_available "$PG_UPGRADE_CONTAINER"; then
+  echo "pre-existing PG upgrade container was incorrectly accepted" >&2
+  exit 1
+fi
+drill_cleanup_owned_containers
+assert_no_removals
+
 # Simulate a race: inspect says free, another actor claims the name, docker run
 # fails. Because this process never received a successful run result, cleanup
 # must not remove the concurrent actor's container.
