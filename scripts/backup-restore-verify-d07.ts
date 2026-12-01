@@ -33,8 +33,34 @@ async function main(): Promise<void> {
     ) {
       throw new Error("restored D-07 authorization scope mismatch");
     }
+    const { rows: entitySources } = await pool.query(
+      `SELECT
+         (SELECT count(*)::int FROM equity_grants
+           WHERE tenant_id=$1 AND legal_entity_ref=$2) AS equity_grants,
+         (SELECT count(*)::int
+            FROM equity_exercises x
+            JOIN equity_grants g
+              ON g.tenant_id=x.tenant_id AND g.id=x.grant_id
+           WHERE x.tenant_id=$1 AND g.legal_entity_ref=$2) AS equity_exercises,
+         (SELECT count(*)::int FROM bounties
+           WHERE tenant_id=$1 AND legal_entity_ref=$2) AS bounties,
+         (SELECT count(*)::int FROM strategic_pool_cases
+           WHERE tenant_id=$1 AND legal_entity_ref=$2) AS strategic_pool_cases`,
+      [tenantId, "ANARI_DRILL_CN"],
+    );
+    const sources = entitySources[0]!;
+    for (const key of [
+      "equity_grants",
+      "equity_exercises",
+      "bounties",
+      "strategic_pool_cases",
+    ] as const) {
+      if (Number(sources[key]) < 1) {
+        throw new Error(`restored D-07 legal-entity source missing: ${key}`);
+      }
+    }
     console.log(
-      `D-07 restored and verified: decision=${active.id}, events=${events.length}`,
+      `D-07 restored and verified: decision=${active.id}, events=${events.length}, entitySources=${JSON.stringify(sources)}`,
     );
   } finally {
     await pool.end();
