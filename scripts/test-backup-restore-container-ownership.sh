@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/anari-container-ownership-test.XXXXXX")"
+export TMP
 trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$TMP/bin"
