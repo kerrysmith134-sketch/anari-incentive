@@ -232,6 +232,8 @@ export function registerRewardsRoutes(deps: {
   equity.post("/api/v1/equity-exercises/:id/settle", async (request) => {
     requireRoles(request, "finance");
     const tenantId = tenantOf(request);
+    let approvedCurrency: string | undefined;
+    let approvedLegalEntityRef: string | undefined;
     return data(
       await withSettlementGoExecution(
         request,
@@ -241,6 +243,8 @@ export function registerRewardsRoutes(deps: {
           platformStore.settleEquityExercise({
             tenantId,
             exerciseId: idOf(request),
+            expectedCurrency: approvedCurrency!,
+            expectedLegalEntityRef: approvedLegalEntityRef!,
           }),
         async () => {
           const exercise = await platformStore.getEquityExercise(
@@ -254,6 +258,8 @@ export function registerRewardsRoutes(deps: {
           const legalEntityRef = grant.legalEntityRef?.trim();
           // Historical grants without a persisted legal entity remain NO-GO.
           if (!legalEntityRef) throw new SettlementGoRequiredError();
+          approvedCurrency = exercise.currency;
+          approvedLegalEntityRef = legalEntityRef;
           return {
             currency: exercise.currency,
             legalEntityRefs: [legalEntityRef],
