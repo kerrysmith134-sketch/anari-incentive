@@ -46,7 +46,12 @@ async function main(): Promise<void> {
       decision.legalApprovedBy ||
       decision.legalApprovedAt ||
       decision.rejectedBy ||
-      decision.revokedBy
+      decision.rejectedAt ||
+      decision.rejectedStage ||
+      decision.rejectionReason ||
+      decision.revokedBy ||
+      decision.revokedAt ||
+      decision.revokeReason
     ) {
       throw new Error("restored D-07 request is not REQUESTED-only");
     }
