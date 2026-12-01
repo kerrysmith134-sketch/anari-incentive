@@ -292,38 +292,45 @@ export function registerPayrollRunRoutes(deps: {
     requireRoles(request, "finance");
     assertExportAllowed(request);
     let guardedRun: PayrollRun | undefined;
-    return withSettlementGoExecution(request, platformStore, "PAYROLL", async () => {
-      const query = request.query as {
-        approvalRequestId?: string;
-        dlpApprovalRequestId?: string;
-      };
-      await ensureApproval(request, "PAYROLL_TAX_FILING", query.approvalRequestId);
-      if (query.approvalRequestId) {
-        await consumeApprovalForAction(request, {
-          approvalRequestId: query.approvalRequestId,
-          actionType: "PAYROLL_TAX_FILING",
-          targetType: "PAYROLL_RUN",
-          targetId: idOf(request),
-        });
-      }
-      const run = guardedRun ?? await platformStore.getPayrollRun(tenantOf(request), idOf(request));
-      assertPayrollExportable(run);
-      const csv = payrollTaxFilingCsv(run);
-      await assertExportDlp(request, csv, "PAYROLL_RUN", run.id, query.dlpApprovalRequestId);
-      countEvent("payroll_tax_filing_exported");
-      await auditExport(request, "PAYROLL_TAX_FILING_EXPORTED", "PAYROLL_RUN", run.id);
-      return reply
-        .type("text/csv; charset=utf-8")
-        .headers(exportHeaders(request, csv, "RESTRICTED"))
-        .header(
-          "content-disposition",
-          `attachment; filename="payroll-tax-filing-${run.id}.csv"`,
-        )
-        .send(csv);
-    }, async () => {
-      guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
-      return payrollGoScope(guardedRun);
-    });
+    const csv = await withSettlementGoExecution(
+      request,
+      platformStore,
+      "PAYROLL",
+      async () => {
+        const query = request.query as {
+          approvalRequestId?: string;
+          dlpApprovalRequestId?: string;
+        };
+        await ensureApproval(request, "PAYROLL_TAX_FILING", query.approvalRequestId);
+        if (query.approvalRequestId) {
+          await consumeApprovalForAction(request, {
+            approvalRequestId: query.approvalRequestId,
+            actionType: "PAYROLL_TAX_FILING",
+            targetType: "PAYROLL_RUN",
+            targetId: idOf(request),
+          });
+        }
+        const run = guardedRun ?? await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+        assertPayrollExportable(run);
+        const csv = payrollTaxFilingCsv(run);
+        await assertExportDlp(request, csv, "PAYROLL_RUN", run.id, query.dlpApprovalRequestId);
+        await auditExport(request, "PAYROLL_TAX_FILING_EXPORTED", "PAYROLL_RUN", run.id);
+        return csv;
+      },
+      async () => {
+        guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+        return payrollGoScope(guardedRun);
+      },
+    );
+    countEvent("payroll_tax_filing_exported");
+    return reply
+      .type("text/csv; charset=utf-8")
+      .headers(exportHeaders(request, csv, "RESTRICTED"))
+      .header(
+        "content-disposition",
+        `attachment; filename="payroll-tax-filing-${guardedRun!.id}.csv"`,
+      )
+      .send(csv);
   });
 
   app.get("/api/v1/payroll-runs/:id/payslips/:personId", async (request, reply) => {
@@ -586,23 +593,22 @@ export function registerPayrollRunRoutes(deps: {
   app.post("/api/v1/payroll-runs/:id/pay", async (request) => {
     requireRoles(request, "finance");
     let guardedRun: PayrollRun | undefined;
-    return withSettlementGoExecution(
+    const run = await withSettlementGoExecution(
       request,
       platformStore,
       "PAYROLL",
-      async () => {
-        const run = await platformStore.payPayrollRun({
+      () =>
+        platformStore.payPayrollRun({
           tenantId: tenantOf(request),
           runId: idOf(request),
-        });
-        countEvent("payroll_run_paid");
-        return data(run, request);
-      },
+        }),
       async () => {
         guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
         return payrollGoScope(guardedRun);
       },
     );
+    countEvent("payroll_run_paid");
+    return data(run, request);
   });
 
   app.post("/api/v1/payroll-runs/:id/reverse", async (request) => {
@@ -610,25 +616,24 @@ export function registerPayrollRunRoutes(deps: {
     let guardedRun: PayrollRun | undefined;
     const body = parse(reversePayrollRunSchema, request.body);
     const reversedBy = requireActorRequired(request, body.reversedBy, "reversing a payroll run");
-    return withSettlementGoExecution(
+    const run = await withSettlementGoExecution(
       request,
       platformStore,
       "PAYROLL",
-      async () => {
-        const run = await platformStore.reversePayrollRun({
+      () =>
+        platformStore.reversePayrollRun({
           tenantId: tenantOf(request),
           runId: idOf(request),
           reason: body.reason,
           reversedBy,
-        });
-        countEvent("payroll_run_reversed");
-        return data(run, request);
-      },
+        }),
       async () => {
         guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
         return payrollGoScope(guardedRun);
       },
     );
+    countEvent("payroll_run_reversed");
+    return data(run, request);
   });
 
   app.post("/api/v1/payroll-runs/:id/cancel", async (request) => {
