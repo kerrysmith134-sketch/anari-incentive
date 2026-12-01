@@ -752,7 +752,7 @@ UPDATE settlement_batches
 COMMIT;
 SQL
 # Exercise the actual D-07 persistence path, not hand-written rows:
-# PASS pilot snapshot -> request -> independent finance/management/legal approvals.
+# PASS pilot snapshot -> REQUESTED-only request; never activate settlement GO.
 DATABASE_URL="$SRC_URL" npx tsx scripts/backup-restore-seed-d07.ts \
   >> "$WORKDIR/data.log" 2>&1
 DATA_MS=$(($(now_ms) - DATA_START_MS))
@@ -780,7 +780,7 @@ pre_count amount_ledger 3
 pre_count settlement_lines 1
 pre_count pilot_acceptance_runs 1
 pre_count settlement_go_decisions 1
-pre_count settlement_go_events 4
+pre_count settlement_go_events 1
 pre_count equity_grants 1
 pre_count equity_exercises 1
 pre_count bounties 1
