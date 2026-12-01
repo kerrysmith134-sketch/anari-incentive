@@ -30,8 +30,8 @@ async function main(): Promise<void> {
   const pool = new Pool({ connectionString });
   const store = new PgPlatformStore(pool);
   try {
-    const [requester, finance, management, legal] = await Promise.all(
-      ["REQUESTER", "FINANCE", "MANAGEMENT", "LEGAL"].map((role) =>
+    const [requester, finance] = await Promise.all(
+      ["REQUESTER", "FINANCE"].map((role) =>
         store.createPerson({
           tenantId,
           employeeCode: `DRILL-D07-${role}-${suffix}`,
@@ -63,6 +63,8 @@ async function main(): Promise<void> {
       recordedBy: requester.id,
     });
 
+    // Record a REQUESTED decision only. The backup drill verifies the persisted
+    // request payload and its hash chain, but must never activate a settlement GO.
     const decision = await store.createSettlementGoRequest({
       tenantId,
       pilotAcceptanceRunId: pilot.id,
@@ -81,22 +83,8 @@ async function main(): Promise<void> {
       requestedBy: requester.id,
     });
 
-    for (const [stage, person] of [
-      ["FINANCE", finance],
-      ["MANAGEMENT", management],
-      ["LEGAL", legal],
-    ] as const) {
-      await store.approveSettlementGo({
-        tenantId,
-        decisionId: decision.id,
-        stage,
-        approvedBy: person.id,
-      });
-    }
-
     // Exercise every D-07 payout-source legal-entity binding. These are
-    // synthetic, un-disbursed records; the active GO is evidence only and no
-    // payout/export endpoint is invoked by this drill.
+    // synthetic, un-disbursed records; no approval, payout or export is performed.
     const grant = await store.createEquityGrant({
       tenantId,
       personId: requester.id,
@@ -116,11 +104,6 @@ async function main(): Promise<void> {
       grantId: grant.id,
       units: "10",
       requestedBy: requester.id,
-    });
-    await store.approveEquityExercise({
-      tenantId,
-      exerciseId: exercise.id,
-      approvedBy: finance.id,
     });
 
     const bounty = await store.createBounty({
@@ -143,22 +126,39 @@ async function main(): Promise<void> {
       requestedBy: requester.id,
     });
 
-    const active = await store.getActiveSettlementGo(tenantId);
-    const events = await store.listSettlementGoEvents(tenantId, decision.id);
-    const expected = [
-      "REQUESTED",
-      "FINANCE_APPROVED",
-      "MANAGEMENT_APPROVED",
-      "LEGAL_APPROVED",
-    ];
-    if (
-      active?.id !== decision.id ||
-      events.map((event) => event.eventType).join(",") !== expected.join(",")
-    ) {
-      throw new Error("D-07 backup seed failed active-decision/event-chain verification");
+    const [active, decisions, events] = await Promise.all([
+      store.getActiveSettlementGo(tenantId),
+      store.listSettlementGoDecisions(tenantId),
+      store.listSettlementGoEvents(tenantId, decision.id),
+    ]);
+    if (active !== null) {
+      throw new Error("D-07 backup seed unexpectedly activated a settlement GO");
     }
+    if (
+      decisions.length !== 1 ||
+      decisions[0]?.id !== decision.id ||
+      decisions[0]?.status !== "REQUESTED" ||
+      decisions[0]?.version !== 1 ||
+      decisions[0]?.financeApprovedBy ||
+      decisions[0]?.managementApprovedBy ||
+      decisions[0]?.legalApprovedBy ||
+      decisions[0]?.rejectedBy ||
+      decisions[0]?.revokedBy
+    ) {
+      throw new Error("D-07 backup seed must persist exactly one REQUESTED-only decision");
+    }
+    if (
+      events.length !== 1 ||
+      events[0]?.eventType !== "REQUESTED" ||
+      events[0]?.sequence !== 1 ||
+      events[0]?.actorPersonId !== requester.id ||
+      events[0]?.actorRole !== "TENANT_ADMIN"
+    ) {
+      throw new Error("D-07 backup seed must persist exactly one REQUESTED event");
+    }
+
     console.log(
-      `seeded D-07 pilot=${pilot.id} decision=${decision.id} events=${events.length} equityGrant=${grant.id} equityExercise=${exercise.id} bounty=${bounty.id} strategicPoolCase=${strategicPoolCase.id}`,
+      `seeded D-07 REQUESTED-only pilot=${pilot.id} decision=${decision.id} events=${events.length} equityGrant=${grant.id} equityExercise=${exercise.id} bounty=${bounty.id} strategicPoolCase=${strategicPoolCase.id}; no active GO`,
     );
   } finally {
     await pool.end();
