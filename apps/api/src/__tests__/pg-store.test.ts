@@ -6098,6 +6098,39 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
           patch: { legalEntityRef: "ANARI_US" },
         }),
       ).rejects.toThrow("STRATEGIC_POOL_LEGAL_ENTITY_IMMUTABLE");
+
+      await platform.updateStrategicPoolCase({
+        tenantId: DEMO_TENANT_ID,
+        caseId: created.id,
+        patch: { status: "ACTIVE" },
+      });
+      const concurrentSettlements = await Promise.allSettled([
+        platform.settleStrategicPoolCase({
+          tenantId: DEMO_TENANT_ID,
+          caseId: created.id,
+        }),
+        platform.settleStrategicPoolCase({
+          tenantId: DEMO_TENANT_ID,
+          caseId: created.id,
+        }),
+      ]);
+      expect(
+        concurrentSettlements.filter((result) => result.status === "fulfilled"),
+      ).toHaveLength(1);
+      const rejectedSettlement = concurrentSettlements.find(
+        (result) => result.status === "rejected",
+      );
+      expect(rejectedSettlement?.status).toBe("rejected");
+      if (rejectedSettlement?.status === "rejected") {
+        expect(String(rejectedSettlement.reason)).toContain(
+          "STRATEGIC_POOL_NOT_ACTIVE",
+        );
+      }
+      const settled = await platform.getStrategicPoolCase(
+        DEMO_TENANT_ID,
+        created.id,
+      );
+      expect(settled.status).toBe("SETTLED");
     } finally {
       if (caseId) {
         const client = await pool.connect();
