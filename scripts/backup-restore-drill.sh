@@ -295,6 +295,27 @@ SELECT 'data.metric_measurement_snapshots=' || encode(digest(COALESCE(string_agg
 SELECT 'rows.calculation_runs=' || count(*) FROM calculation_runs;
 SELECT 'data.calculation_runs=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM calculation_runs t;
 
+SELECT 'rows.employment_contracts=' || count(*) FROM employment_contracts;
+SELECT 'data.employment_contracts=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM employment_contracts t;
+SELECT 'rows.settlement_batches=' || count(*) FROM settlement_batches;
+SELECT 'data.settlement_batches=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_batches t;
+SELECT 'rows.settlement_lines=' || count(*) FROM settlement_lines;
+SELECT 'data.settlement_lines=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_lines t;
+SELECT 'rows.pilot_acceptance_runs=' || count(*) FROM pilot_acceptance_runs;
+SELECT 'data.pilot_acceptance_runs=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM pilot_acceptance_runs t;
+SELECT 'rows.settlement_go_decisions=' || count(*) FROM settlement_go_decisions;
+SELECT 'data.settlement_go_decisions=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_go_decisions t;
+SELECT 'rows.settlement_go_events=' || count(*) FROM settlement_go_events;
+SELECT 'data.settlement_go_events=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_go_events t;
+SELECT 'rows.equity_grants=' || count(*) FROM equity_grants;
+SELECT 'data.equity_grants=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM equity_grants t;
+SELECT 'rows.equity_exercises=' || count(*) FROM equity_exercises;
+SELECT 'data.equity_exercises=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM equity_exercises t;
+SELECT 'rows.bounties=' || count(*) FROM bounties;
+SELECT 'data.bounties=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM bounties t;
+SELECT 'rows.strategic_pool_cases=' || count(*) FROM strategic_pool_cases;
+SELECT 'data.strategic_pool_cases=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM strategic_pool_cases t;
+
 -- money / governance invariants
 SELECT 'money.financial_facts_total=' || COALESCE(sum(amount), 0)::text FROM financial_facts;
 SELECT 'money.gl_journal_debit=' || COALESCE(sum(debit), 0)::text FROM gl_journal_lines;
@@ -329,6 +350,77 @@ SELECT 'check.amount_ledger_links=' || NOT EXISTS (
      WHERE tenant_id = '00000000-0000-4000-8000-000000000001'
   ) chain
   WHERE prev_hash <> COALESCE(previous_hash, 'GENESIS'));
+
+SELECT 'check.award_line_entity_bound=' || (
+  EXISTS (SELECT 1 FROM incentive_award_lines
+           WHERE tenant_id = '00000000-0000-4000-8000-000000000001')
+  AND NOT EXISTS (
+    SELECT 1 FROM incentive_award_lines
+     WHERE tenant_id = '00000000-0000-4000-8000-000000000001'
+       AND length(btrim(coalesce(legal_entity_ref,''))) NOT BETWEEN 1 AND 128
+  )
+);
+
+SELECT 'check.settlement_line_contract_provenance=' || (
+  EXISTS (SELECT 1 FROM settlement_lines
+           WHERE tenant_id = '00000000-0000-4000-8000-000000000001')
+  AND NOT EXISTS (
+    SELECT 1
+      FROM settlement_lines sl
+      JOIN settlement_batches sb
+        ON sb.tenant_id=sl.tenant_id AND sb.id=sl.batch_id
+      JOIN evaluation_cycles cy
+        ON cy.tenant_id=sb.tenant_id AND cy.id=sb.cycle_id
+     WHERE sl.tenant_id='00000000-0000-4000-8000-000000000001'
+       AND (
+         sl.contract_id IS NULL
+         OR length(btrim(coalesce(sl.legal_entity_ref,''))) NOT BETWEEN 1 AND 128
+         OR NOT EXISTS (
+           SELECT 1 FROM employment_contracts ec
+            WHERE ec.tenant_id=sl.tenant_id
+              AND ec.id=sl.contract_id
+              AND ec.person_id=sl.person_id
+              AND ec.status='ACTIVE'
+              AND upper(btrim(ec.currency))=upper(btrim(sl.currency))
+              AND settlement_utc_calendar_day(ec.start_date)
+                  <= settlement_utc_calendar_day(cy.starts_at)
+              AND (ec.end_date IS NULL OR
+                   settlement_utc_calendar_day(ec.end_date)
+                   >= settlement_utc_calendar_day(cy.ends_at))
+              AND btrim(coalesce(ec.legal_entity,''))=btrim(sl.legal_entity_ref)
+         )
+         OR (
+           SELECT count(*) FROM employment_contracts ec
+            WHERE ec.tenant_id=sl.tenant_id
+              AND ec.person_id=sl.person_id
+              AND ec.status='ACTIVE'
+              AND upper(btrim(ec.currency))=upper(btrim(sl.currency))
+              AND settlement_utc_calendar_day(ec.start_date)
+                  <= settlement_utc_calendar_day(cy.starts_at)
+              AND (ec.end_date IS NULL OR
+                   settlement_utc_calendar_day(ec.end_date)
+                   >= settlement_utc_calendar_day(cy.ends_at))
+         ) <> 1
+         OR NOT EXISTS (
+           SELECT 1 FROM amount_ledger al
+            WHERE al.tenant_id=sl.tenant_id AND al.id=sl.ledger_id
+              AND al.person_id=sl.person_id AND al.cycle_id=sb.cycle_id
+              AND al.status='LOCKED' AND al.amount=sl.amount
+              AND upper(btrim(al.currency))=upper(btrim(sl.currency))
+         )
+       )
+  )
+);
+
+SELECT 'check.d07_request_not_activated=' || (
+  EXISTS (SELECT 1 FROM settlement_go_decisions
+           WHERE tenant_id='00000000-0000-4000-8000-000000000001'
+             AND status='REQUESTED')
+  AND NOT EXISTS (SELECT 1 FROM settlement_go_decisions
+                   WHERE tenant_id='00000000-0000-4000-8000-000000000001'
+                     AND status='APPROVED'
+                     AND effective_from <= now() AND expires_at > now())
+);
 
 SELECT 'check.gl_balanced=' || (
   (SELECT COALESCE(sum(debit), 0) FROM gl_journal_lines WHERE tenant_id = '00000000-0000-4000-8000-000000000001')
@@ -875,6 +967,9 @@ assert_true() {
 assert_true check.audit_chain_ok
 assert_true check.audit_sequence_ok
 assert_true check.amount_ledger_links
+assert_true check.award_line_entity_bound
+assert_true check.settlement_line_contract_provenance
+assert_true check.d07_request_not_activated
 assert_true check.gl_balanced
 assert_true check.award_payments_match_lines
 assert_true check.jev_record_link
@@ -997,10 +1092,35 @@ RLS_TENANT_ROWS="$(docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -q
 RLS_OTHER_ROWS="$(docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -qAt -v ON_ERROR_STOP=1 \
   -c "SET ROLE anari_app; SET app.tenant_id = '00000000-0000-4000-8000-0000000000ff'; SELECT count(*) FROM gl_journals;" | tail -1)"
 RLS_BYPASS="$(dst_psql -c "select rolbypassrls from pg_roles where rolname = 'anari_app'")"
+rls_count() {
+  local tenant="$1" table="$2"
+  docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -qAt -v ON_ERROR_STOP=1 \
+    -c "SET ROLE anari_app; SET app.tenant_id = '$tenant'; SELECT count(*) FROM $table;" | tail -1
+}
+RLS_LINES_TENANT="$(rls_count "$TENANT" settlement_lines)"
+RLS_LINES_OTHER="$(rls_count "00000000-0000-4000-8000-0000000000ff" settlement_lines)"
+RLS_GO_TENANT="$(rls_count "$TENANT" settlement_go_decisions)"
+RLS_GO_OTHER="$(rls_count "00000000-0000-4000-8000-0000000000ff" settlement_go_decisions)"
+RLS_EVENTS_TENANT="$(rls_count "$TENANT" settlement_go_events)"
+RLS_EVENTS_OTHER="$(rls_count "00000000-0000-4000-8000-0000000000ff" settlement_go_events)"
+RLS_PILOT_TENANT="$(rls_count "$TENANT" pilot_acceptance_runs)"
+RLS_PILOT_OTHER="$(rls_count "00000000-0000-4000-8000-0000000000ff" pilot_acceptance_runs)"
 if [ "${RLS_TENANT_ROWS:-0}" -ge 2 ] && [ "${RLS_OTHER_ROWS:-1}" = "0" ] && [ "$RLS_BYPASS" = "f" ]; then
   pass "RLS enforced after restore: tenant sees ${RLS_TENANT_ROWS} GL journal(s), foreign tenant sees 0; anari_app BYPASSRLS=false"
 else
   fail "RLS not enforced after restore (tenant=${RLS_TENANT_ROWS:-?}, foreign=${RLS_OTHER_ROWS:-?}, bypassrls=${RLS_BYPASS:-?})"
+fi
+if [ "${RLS_LINES_TENANT:-0}" -ge 1 ] && [ "${RLS_LINES_OTHER:-1}" = "0" ]; then
+  pass "settlement_lines RLS: tenant=${RLS_LINES_TENANT}, foreign=0"
+else
+  fail "settlement_lines RLS leak or missing source (tenant=${RLS_LINES_TENANT:-?}, foreign=${RLS_LINES_OTHER:-?})"
+fi
+if [ "${RLS_GO_TENANT:-0}" -ge 1 ] && [ "${RLS_GO_OTHER:-1}" = "0" ] &&
+   [ "${RLS_EVENTS_TENANT:-0}" -ge 1 ] && [ "${RLS_EVENTS_OTHER:-1}" = "0" ] &&
+   [ "${RLS_PILOT_TENANT:-0}" -ge 1 ] && [ "${RLS_PILOT_OTHER:-1}" = "0" ]; then
+  pass "D-07 RLS: decisions/events/pilot rows visible only in owning tenant"
+else
+  fail "D-07 RLS failed (decision=${RLS_GO_TENANT:-?}/${RLS_GO_OTHER:-?}, events=${RLS_EVENTS_TENANT:-?}/${RLS_EVENTS_OTHER:-?}, pilot=${RLS_PILOT_TENANT:-?}/${RLS_PILOT_OTHER:-?})"
 fi
 
 # ---------------------------------------------------------------------------
