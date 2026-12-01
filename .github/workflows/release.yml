@@ -33,7 +33,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify release commit is reachable from main
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main; then
+            echo "::error::Refusing to publish: the tagged commit is not contained in origin/main."
+            exit 1
+          fi
+          echo "Release commit $RELEASE_SHA is contained in origin/main."
 
       - uses: actions/setup-node@v4
         with:
@@ -46,6 +59,25 @@ jobs:
       - name: Release gate — dependency audit (high/critical)
         # tag push 不会触发 security.yml 的 branches 过滤，因此在发布路径上再断言一次。
         run: npm audit --audit-level=high
+
+      - name: Release gate — type, unit, migration and PostgreSQL verification
+        run: |
+          set -euo pipefail
+          npm run typecheck
+          npm test
+          npx tsx scripts/migration-manifest.ts --check
+          docker compose config >/dev/null
+          npm run test:pg
+          npm run test:pg-upgrade
+
+      - name: Install Playwright browser dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Release gate — end-to-end and latest-schema restore
+        run: |
+          set -euo pipefail
+          npm run test:e2e
+          npm run drill:backup-restore
 
       - name: Generate application SBOM (npm sbom, CycloneDX)
         run: |
