@@ -1057,16 +1057,34 @@ SQL
 pass "restored PostgreSQL guards reject award/source/pilot/event/GO-scope mutation"
 
 # 6f. RLS behaviour on the restored database (not just policy counts).
+# Exercise every financial/D-07 table seeded by this drill under the real
+# NOBYPASSRLS application role; the tenant sees its rows and a foreign tenant
+# sees none. Policy counts alone do not prove the restored role/context works.
 CURRENT_STEP="verify restored RLS behaviour"
-RLS_TENANT_ROWS="$(docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -qAt -v ON_ERROR_STOP=1 \
-  -c "SET ROLE anari_app; SET app.tenant_id = '${TENANT}'; SELECT count(*) FROM gl_journals;" | tail -1)"
-RLS_OTHER_ROWS="$(docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -qAt -v ON_ERROR_STOP=1 \
-  -c "SET ROLE anari_app; SET app.tenant_id = '00000000-0000-4000-8000-0000000000ff'; SELECT count(*) FROM gl_journals;" | tail -1)"
+assert_restored_rls() {
+  local table="$1" minimum_rows="$2" own_rows foreign_rows
+  own_rows="$(docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -qAt -v ON_ERROR_STOP=1 \
+    -c "SET ROLE anari_app; SET app.tenant_id = '${TENANT}'; SELECT count(*) FROM ${table};" | tail -1)"
+  foreign_rows="$(docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -qAt -v ON_ERROR_STOP=1 \
+    -c "SET ROLE anari_app; SET app.tenant_id = '00000000-0000-4000-8000-0000000000ff'; SELECT count(*) FROM ${table};" | tail -1)"
+  if [[ "$own_rows" =~ ^[0-9]+$ ]] && [[ "$foreign_rows" =~ ^[0-9]+$ ]] &&
+     [ "$own_rows" -ge "$minimum_rows" ] && [ "$foreign_rows" = "0" ]; then
+    pass "RLS enforced after restore for ${table}: tenant sees ${own_rows}, foreign tenant sees 0"
+  else
+    fail "RLS isolation failed for ${table} (tenant=${own_rows:-?}, foreign=${foreign_rows:-?}, expected tenant >= ${minimum_rows})"
+  fi
+}
+assert_restored_rls gl_journals 2
+assert_restored_rls settlement_lines 1
+assert_restored_rls settlement_go_decisions 1
+assert_restored_rls settlement_go_events 1
+assert_restored_rls pilot_acceptance_runs 1
+
 RLS_BYPASS="$(dst_psql -c "select rolbypassrls from pg_roles where rolname = 'anari_app'")"
-if [ "${RLS_TENANT_ROWS:-0}" -ge 2 ] && [ "${RLS_OTHER_ROWS:-1}" = "0" ] && [ "$RLS_BYPASS" = "f" ]; then
-  pass "RLS enforced after restore: tenant sees ${RLS_TENANT_ROWS} GL journal(s), foreign tenant sees 0; anari_app BYPASSRLS=false"
+if [ "$RLS_BYPASS" = "f" ]; then
+  pass "restored anari_app role has BYPASSRLS=false"
 else
-  fail "RLS not enforced after restore (tenant=${RLS_TENANT_ROWS:-?}, foreign=${RLS_OTHER_ROWS:-?}, bypassrls=${RLS_BYPASS:-?})"
+  fail "restored anari_app role unexpectedly has BYPASSRLS=${RLS_BYPASS:-?}"
 fi
 
 # ---------------------------------------------------------------------------
