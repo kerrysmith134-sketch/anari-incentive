@@ -498,6 +498,12 @@ else
 fi
 record "migration time: $(fmt_ms "$MIGRATE_MS")"
 
+CURRENT_STEP="provision isolated source app role"
+# This drill runs against a disposable local PostgreSQL cluster. Provision the
+# RLS test role explicitly here; the SQL seed itself never creates a password.
+src_psql -c "CREATE ROLE anari_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'anari_app'"
+pass "disposable source anari_app role provisioned for RLS verification"
+
 CURRENT_STEP="seed reference data"
 section "3/8 seed reference data"
 SEED_START_MS=$(now_ms)
@@ -822,7 +828,7 @@ say "restore target ready on 127.0.0.1:${DST_PORT}"
 # Roles are cluster-level and are not part of pg_dump. A fresh cluster needs the
 # application role before the dump's GRANT statements can be replayed.
 docker exec "$DST_CONTAINER" psql -U anari -d postgres -q -v ON_ERROR_STOP=1 \
-  -c "CREATE ROLE anari_app LOGIN PASSWORD 'anari_app' NOBYPASSRLS"
+  -c "CREATE ROLE anari_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'anari_app'"
 docker exec "$DST_CONTAINER" psql -U anari -d postgres -q -v ON_ERROR_STOP=1 \
   -c "CREATE DATABASE ${DST_DB} OWNER anari"
 pass "fresh database ${DST_DB} created; application role anari_app (NOBYPASSRLS) created"
