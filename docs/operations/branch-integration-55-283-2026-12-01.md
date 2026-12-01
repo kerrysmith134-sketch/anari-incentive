@@ -110,17 +110,24 @@ Two API-level equity scope regressions were absent as explicit tests on the feat
 
 The feature branch already tests the PostgreSQL adapter's expected currency/entity snapshot mismatch (`EQUITY_EXERCISE_SCOPE_CHANGED`) and verifies that the exercise remains APPROVED.
 
-## Validation and release gate
+## Integration and validation result
 
-This commit is a test-only integration candidate. The changes have not yet been proven by a fresh complete CI run on this new HEAD. The baseline `e503fd2` is the user-designated validated baseline; the new branch requires its own test evidence.
+The semantic integration was merged into `fix/settlement-go-pilot-contract` by PR #16 on 2026-12-01. Squash merge commit: `1ec485a989fb48580b2c243e7410629a10e7adf6`. The merge target was the feature baseline branch, not `main` and not a production deployment branch.
 
-Required before merging this candidate:
+Candidate HEAD tested: `726975adfd681e45953c60ebdcb906a498445e91`.
 
-1. Full CI and typecheck on the candidate HEAD.
-2. `npm run test:pg`, including the new/current D-07 PostgreSQL cross-store and upgrade-sensitive suites.
-3. `npm run test:pg:upgrade` or the repository's canonical `scripts/test-pg-upgrade.sh` against both empty and populated predecessor schemas.
-4. Full Playwright E2E and API-level D-07 payout/export cases.
-5. Verify generated migration manifest checksums and that migrations 123–133 apply in order without drift.
-6. Only after tests pass, perform a production-like backup, restore into an isolated database, verify row counts/checksums/RLS/triggers, rehearse release rollback, and then review production secrets, pool limits, OIDC, database roles and GO activation controls.
+GitHub Actions results on that exact tree:
 
-No production deployment or live settlement GO activation is authorized by this integration candidate.
+- CI #798: **success** — `npm ci`, `npm run typecheck`, `npm test`, migration manifest check, Docker Compose config, `npm run test:pg`, `npm run test:pg-upgrade`, and Playwright `npm run test:e2e`.
+- Security & supply chain #794: **success** — lockfile integrity, `npm audit --audit-level=high`, Docker image build, and Trivy scan for fixable HIGH/CRITICAL findings.
+
+The migration manifest check passed for the preserved 123–133 chain. The employment-contract `start_date/end_date` and evaluation-cycle `starts_at/ends_at` columns are all `timestamptz`; migration 133's UTC calendar helper therefore receives matching timestamp types and does not require a follow-up migration.
+
+## Remaining production release gate
+
+The functional branch integration is complete, but this merge does **not** authorize production deployment or live settlement GO activation. Before production:
+
+1. Verify actual production environment/secrets, OIDC issuer/JWKS, database roles/RLS, worker/API identity, and aggregate connection budgets across replicas.
+2. Perform a production-like database backup and isolated restore; validate row counts, checksums, RLS policies, constraints and triggers.
+3. Rehearse deployment rollback and the data/migration rollback strategy against a restored copy, including forward-only treatment of immutable financial evidence.
+4. Run an isolated production-like payout/export rehearsal with GO scope, revocation and pilot-snapshot race checks. Keep live GO disabled until the evidence and sign-off are complete.
