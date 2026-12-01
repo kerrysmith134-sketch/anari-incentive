@@ -100,10 +100,12 @@ jobs:
           # GHCR 要求仓库名小写；tag 去掉前缀 v 作为 semver 版本。
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           version="${GITHUB_REF_NAME#v}"
+          candidate_tag="candidate-${GITHUB_SHA::12}-${GITHUB_RUN_ID}"
           test -n "$image" || { echo "::error::无法解析镜像名"; exit 1; }
           echo "IMAGE=$image" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "镜像: $image，版本: $version"
+          echo "CANDIDATE_TAG=$candidate_tag" >> "$GITHUB_ENV"
+          echo "镜像: $image，版本: $version，候选 tag: $candidate_tag"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
@@ -113,24 +115,51 @@ jobs:
           set -euo pipefail
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: Build and push image (max provenance)
+      - name: Build and push immutable candidate image (fresh base, max provenance)
         run: |
           set -euo pipefail
+          # Candidate tag is not the release tag. The release tag is only published
+          # after Trivy scans this exact immutable digest successfully.
           docker buildx build \
+            --pull \
+            --no-cache \
             --push \
             --provenance=mode=max \
             --metadata-file build-metadata.json \
-            --tag "$IMAGE:$VERSION" \
-            --tag "$IMAGE:sha-${GITHUB_SHA::12}" \
+            --tag "$IMAGE:$CANDIDATE_TAG" \
             .
           digest="$(node -e 'const m=require("./build-metadata.json");process.stdout.write(m["containerimage.digest"]||"")')"
-          if [ -z "$digest" ]; then
-            ref="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")"
-            digest="${ref##*@}"
-          fi
-          test -n "$digest" || { echo "::error::拿不到镜像 digest，无法签名"; exit 1; }
+          test -n "$digest" || { echo "::error::拿不到候选镜像 digest，拒绝继续发布"; exit 1; }
           echo "DIGEST=$digest" >> "$GITHUB_ENV"
-          echo "镜像 digest: $digest"
+          echo "候选镜像: $IMAGE:$CANDIDATE_TAG"
+          echo "候选 digest: $digest"
+
+      - name: Release gate — scan exact candidate image (fixable HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ env.CANDIDATE_TAG }}
+          format: table
+          output: trivy-release.txt
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          vuln-type: os,library
+          scanners: vuln
+          exit-code: "1"
+
+      - name: Show release Trivy report
+        if: always()
+        run: cat trivy-release.txt 2>/dev/null || echo "no release Trivy report produced"
+
+      - name: Promote scanned digest to immutable release tags
+        run: |
+          set -euo pipefail
+          test -n "$DIGEST" || { echo "::error::候选 digest 缺失"; exit 1; }
+          docker buildx imagetools create \
+            --tag "$IMAGE:$VERSION" \
+            --tag "$IMAGE:sha-${GITHUB_SHA::12}" \
+            "$IMAGE@$DIGEST"
+          echo "已提升经 Trivy 扫描的同一 digest: $IMAGE@$DIGEST"
+          echo "release tags: $IMAGE:$VERSION, $IMAGE:sha-${GITHUB_SHA::12}"
 
       - name: Install syft
         uses: anchore/sbom-action/download-syft@v0.24.4
@@ -200,6 +229,7 @@ jobs:
           path: |
             sbom/
             build-metadata.json
+            trivy-release.txt
           retention-days: 90
           if-no-files-found: error
 
