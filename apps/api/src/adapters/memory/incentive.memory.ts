@@ -330,6 +330,30 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       return updated;
     }
 
+    async settleStrategicPoolCase(input: {
+      tenantId: string;
+      caseId: string;
+    }): Promise<StrategicPoolCase> {
+      const record = this.strategicPoolCases.get(input.caseId);
+      if (!record || record.tenantId !== input.tenantId) {
+        notFound("StrategicPoolCase", input.caseId);
+      }
+      if (record.status !== "ACTIVE") {
+        throw new ConflictError(
+          `STRATEGIC_POOL_NOT_ACTIVE: case is ${record.status}`,
+        );
+      }
+      const timestamp = now();
+      const updated: StrategicPoolCase = {
+        ...record,
+        status: "SETTLED",
+        settledAt: timestamp,
+        updatedAt: timestamp,
+      };
+      this.strategicPoolCases.set(record.id, updated);
+      return updated;
+    }
+
     async createClawbackCase(input: {
       tenantId: string;
       personId: string;
