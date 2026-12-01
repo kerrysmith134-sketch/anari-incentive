@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
-CONTAINER="${CONTAINER:-anari-incentive-pg-test}"
+RUN_SUFFIX="$(date +%s)-$RANDOM-$RANDOM"
+CONTAINER="${CONTAINER:-anari-incentive-pg-test-$RUN_SUFFIX}"
 PORT="${PORT:-$((55000 + RANDOM % 1000))}"
-cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/docker-container-ownership.sh"
+
+cleanup() { drill_cleanup_owned_containers; }
 trap cleanup EXIT
-cleanup
-docker run -d --name "$CONTAINER" \
+
+drill_assert_container_name_available "$CONTAINER"
+if ! CONTAINER_ID="$(docker run -d --name "$CONTAINER" \
   -e POSTGRES_USER=anari \
   -e POSTGRES_PASSWORD=anari \
   -e POSTGRES_DB=anari_incentive \
   -p "${PORT}:5432" \
-  postgres:16-alpine >/dev/null
+  postgres:16-alpine)"; then
+  echo "failed to start PostgreSQL test container $CONTAINER" >&2
+  exit 1
+fi
+drill_mark_container_created "$CONTAINER" "$CONTAINER_ID"
 for _ in $(seq 1 60); do
   docker exec "$CONTAINER" psql -U anari -d anari_incentive -c 'select 1' >/dev/null 2>&1 && break
   sleep 1
