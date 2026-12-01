@@ -55,7 +55,7 @@ export function registerSettlementExportRoutes(deps: {
     // D-07：结算导出必须匹配该结算批次的批准币种范围。
     const body = parse(recordSettlementExportSchema, request.body);
     let guardedBatch: Awaited<ReturnType<IncentiveStore["getSettlementBatch"]>> | undefined;
-    return withSettlementGoExecution(
+    const exportRecord = await withSettlementGoExecution(
       request,
       platformStore,
       "SETTLEMENT_BATCH",
@@ -76,24 +76,20 @@ export function registerSettlementExportRoutes(deps: {
           body.exportedBy,
           "exporting a settlement batch",
         );
-        return reply.status(201).send(
-          data(
-            await platformStore.createSettlementExport({
-              tenantId: tenantOf(request),
-              batchId: batch.id,
-              exportRef: body.exportRef ?? `EXPORT-${batch.batchNo}-${Date.now()}`,
-              exportHash: sha256(csv),
-              exportedBy,
-            }),
-            request,
-          ),
-        );
+        return platformStore.createSettlementExport({
+          tenantId: tenantOf(request),
+          batchId: batch.id,
+          exportRef: body.exportRef ?? `EXPORT-${batch.batchNo}-${Date.now()}`,
+          exportHash: sha256(csv),
+          exportedBy,
+        });
       },
       async () => {
         guardedBatch = await storeFor(request).getSettlementBatch(idOf(request));
         return settlementBatchLegalEntityScope(guardedBatch);
       },
     );
+    return reply.status(201).send(data(exportRecord, request));
   });
 
   app.get("/api/v1/settlement-exports", async (request) => {
