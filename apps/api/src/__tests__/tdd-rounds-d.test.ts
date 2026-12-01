@@ -100,7 +100,7 @@ describe("round 41: cliff means zero vested before month 12", () => {
 
 describe("round 42: exercises cannot exceed available units", () => {
   it("rejects over-exercise at creation and tracks availability", async () => {
-    // Start 2025-01-01, cliff 12, 48-month schedule → vested today (22 months) = 550.
+    // Pin the valuation date: 22 completed months after 2025-01-01 → 550 vested.
     const grant = await call("POST", "/api/v1/equity-grants", {
       personId: OWNER,
       grantCode: "G-TDD-EX",
@@ -131,7 +131,7 @@ describe("round 42: exercises cannot exceed available units", () => {
     );
     expect([200, 201]).toContain(approve.status);
 
-    const vesting = await call("GET", `/api/v1/equity-grants/${grantId}/vesting`);
+    const vesting = await call("GET", `/api/v1/equity-grants/${grantId}/vesting?asOf=2026-11-01T00:00:00Z`);
     expect(vesting.body.data.availableUnits).toBe("450");
 
     const over = await call(
