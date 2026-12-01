@@ -7,7 +7,7 @@
 
 ## 1. 前置条件
 
-- PostgreSQL 16(或兼容版本),已创建数据库；**必须在运行 seed 前**通过 DBA/secret manager 预建 `anari_app`，使用高熵独立密码，并设置 `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，且不得加入其他 PostgreSQL 角色。seed 中 `anari_app/anari_app` 仅为本地开发 fallback；seed 只验证权限与 role-level RLS 设置，发现不安全角色就失败，不尝试自行修改角色；
+- PostgreSQL 16(或兼容版本),已创建数据库；**必须在运行 seed 前**通过 DBA/secret manager 预建 `anari_app`，使用高熵独立密码，并设置 `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，且不得加入其他 PostgreSQL 角色。SQL seed 不创建应用角色；本地开发如需默认口令，必须显式设置 `ALLOW_DEV_APP_ROLE_BOOTSTRAP=true` 且 `NODE_ENV` 不能是 production。生产 seed 只验证 DBA 预置角色，缺失或不安全立即失败；
 - OIDC 提供方(IdP):签发包含 `tenant_id` claim 的 JWT,暴露 JWKS 端点;
 - 容器运行时(推荐)或 Node.js 22+;
 - 网关/负载均衡:TLS 终止、共享限流、静态 console 资源缓存。
@@ -83,10 +83,10 @@ CREATE ROLE anari_app
 # 1) 迁移 + 种子(checksum 跟踪,幂等;已应用文件被修改会失败)
 # 前置:由 DBA/secret manager 预建 anari_app 强密码角色；seed 仅验证 least-privilege
 # 属性、无角色成员关系且无 role-level app.platform_admin/app.tenant_id 默认值。
-# 发现不安全配置时 seed fail-closed；由 DBA 修复后再运行迁移/seed。
-DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
+# 发现角色缺失或不安全配置时 seed fail-closed；开发默认口令开关不得用于生产。
+NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
   npm run db:migrate && \
-DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
+NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
   npm run db:seed
 
 # 2) (可选)导入策略包
@@ -179,7 +179,7 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 
 - [ ] `NODE_ENV=production` 且无覆盖标志;
 - [ ] OIDC issuer/audience/JWKS 与 IdP 一致,token 含 `tenant_id`;
-- [ ] `anari_app` 已由 DBA 以 secret manager 强密码预建，`NOSUPERUSER NOBYPASSRLS`、无角色成员关系/持久 RLS GUC；seed fallback 默认口令未用于生产;
+- [ ] `anari_app` 已由 DBA 以 secret manager 强密码预建，`NOSUPERUSER NOBYPASSRLS`、无角色成员关系/持久 RLS GUC；生产 seed 的 `NODE_ENV=production` 已设置且 `ALLOW_DEV_APP_ROLE_BOOTSTRAP` 未开启;
 - [ ] API/Worker 使用 app-role `DATABASE_URL`; migrator-only `MIGRATOR_DATABASE_URL` 未注入运行时容器;
 - [ ] 迁移已应用,`schema_migrations` 无失败记录;
 - [ ] 审计耐久性配置就绪(`GET /audit-events/durability`,WORM/镜像/TSA);
