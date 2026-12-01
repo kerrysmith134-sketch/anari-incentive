@@ -333,10 +333,18 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
     async settleStrategicPoolCase(input: {
       tenantId: string;
       caseId: string;
+      expectedCurrency: string;
+      expectedLegalEntityRef: string;
     }): Promise<StrategicPoolCase> {
       const record = this.strategicPoolCases.get(input.caseId);
       if (!record || record.tenantId !== input.tenantId) {
         notFound("StrategicPoolCase", input.caseId);
+      }
+      if (
+        record.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
+        record.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
+      ) {
+        throw new ConflictError("STRATEGIC_POOL_SCOPE_CHANGED");
       }
       if (record.status !== "ACTIVE") {
         throw new ConflictError(
