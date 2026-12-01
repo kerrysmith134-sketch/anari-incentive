@@ -136,6 +136,12 @@ async function main(): Promise<void> {
             JOIN equity_grants g
               ON g.tenant_id=x.tenant_id AND g.id=x.grant_id
            WHERE x.tenant_id=$1 AND g.legal_entity_ref=$2) AS equity_exercises,
+         (SELECT count(*)::int
+            FROM equity_exercises x
+            JOIN equity_grants g
+              ON g.tenant_id=x.tenant_id AND g.id=x.grant_id
+           WHERE x.tenant_id=$1 AND g.legal_entity_ref=$2
+             AND x.status='PENDING') AS pending_equity_exercises,
          (SELECT count(*)::int FROM bounties
            WHERE tenant_id=$1 AND legal_entity_ref=$2) AS bounties,
          (SELECT count(*)::int FROM strategic_pool_cases
@@ -152,6 +158,9 @@ async function main(): Promise<void> {
       if (Number(sources[key]) < 1) {
         throw new Error(`restored D-07 legal-entity source missing: ${key}`);
       }
+    }
+    if (Number(sources.pending_equity_exercises) !== 1) {
+      throw new Error("restored synthetic equity exercise must remain PENDING and unapproved");
     }
 
     console.log(
