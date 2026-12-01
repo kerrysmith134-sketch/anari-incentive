@@ -8,7 +8,7 @@ Use `e503fd2c45d0288301b890eee5f287fb01fba0ab` (branch `fix/settlement-go-pilot-
 
 Do **not** merge or cherry-pick the 55 commits from `feat/auditable-settlement-go` wholesale. The branches diverged from `ee119cb9fc1376ffad8badd7d5fc1d148536b722`; the base-only branch has 55 unique commits and the feature branch has 283. All 24 paths changed by the 55-commit branch are also changed by the feature branch. File-level inspection shows the feature branch contains later and stricter implementations, not an additive patch set. The safe integration is therefore a semantic backport of any uncovered regression assertions, not a source merge that would overwrite later work.
 
-This branch is cut directly from the verified feature baseline. The only code change so far is a test-only restoration of API-level equity D-07 scope assertions. No production branch has been changed.
+At the time of this initial audit snapshot, the candidate had been cut directly from the verified feature baseline and contained only the API-level equity D-07 regression-test restoration. The subsequent implementation and validation state is recorded in the addendum below. No production branch has been changed.
 
 ## Commit-set disposition
 
@@ -112,7 +112,7 @@ The feature branch already tests the PostgreSQL adapter's expected currency/enti
 
 ## Validation and release gate
 
-This commit is a test-only integration candidate. The changes have not yet been proven by a fresh complete CI run on this new HEAD. The baseline `e503fd2` is the user-designated validated baseline; the new branch requires its own test evidence.
+The initial test-only candidate described in this snapshot was subsequently expanded by the implementation recorded in the addendum below. The baseline `e503fd2` remains the user-designated validated functional baseline; every later candidate HEAD still requires its own complete CI and security evidence.
 
 Required before merging this candidate:
 
@@ -124,3 +124,37 @@ Required before merging this candidate:
 6. Only after tests pass, perform a production-like backup, restore into an isolated database, verify row counts/checksums/RLS/triggers, rehearse release rollback, and then review production secrets, pool limits, OIDC, database roles and GO activation controls.
 
 No production deployment or live settlement GO activation is authorized by this integration candidate.
+
+## Subsequent implementation and validation addendum (2026-12-01)
+
+This addendum supersedes the initial candidate-scope and validation-status statements above; it does not change the 55-commit semantic disposition.
+
+### Candidate changes after the initial snapshot
+
+The integration branch remains based on `e503fd2c45d0288301b890eee5f287fb01fba0ab`; no change was pushed to `main` or to the original feature branch.
+
+Additional changes include:
+
+- Restored `CreateEquityGrant` in `requestSchemaRegistry` and regenerated the 75-entry request contract manifest. The required `legalEntityRef` field remains mandatory; the feature-side stricter employment-contract and strategic-pool legal-entity contracts are retained.
+- Backported the PR #17 latest-schema backup/restore drill, migration-runner hardening, container ownership tests, release-gate workflow, and Docker/Trivy hardening by file, not by merging the PR's unrelated commit history.
+- The Dockerfile upgrades Alpine packages in both stages; CI and release builds use fresh base pulls and no cache; the release flow scans and signs the same immutable candidate digest before promoting release tags.
+- The D-07 restore fixture was corrected after source review found that the historical PR #17 fixture actually issued Finance, Management and Legal approvals and therefore created a synthetic APPROVED GO, despite its REQUESTED-only documentation. The current integration fixture creates only a REQUESTED decision/event, verifies the complete request payload and event hash, requires no approval/rejection/revocation metadata, and asserts `getActiveSettlementGo() === null`. It creates no paid/exported source obligations.
+- The backup restore runner now expects exactly one D-07 request event and performs real tenant/foreign-tenant RLS behavior assertions on `gl_journals`, `settlement_lines`, `settlement_go_decisions`, `settlement_go_events`, and `pilot_acceptance_runs`, plus `anari_app BYPASSRLS=false`.
+- The restore verifier checks that the synthetic Equity Exercise remains `PENDING`, not approved or settled.
+- Production OIDC configuration now fails fast unless issuer, audience and JWKS URL are all provided. The API's JWT verifier always validates the configured audience; the previous “audience recommended” deployment wording was unsafe/inconsistent with runtime verification.
+- Production runbook records the current pool layout: three API pools (business max 10, platform max 10, settlement execution default max 4) and one Worker pool (default max 10), with migration/backup/monitoring/rolling-deploy reserves.
+
+### Evidence boundaries
+
+The PR #17 historical head `8a7b84713b28544e353ccb93ba8f0707020dbaa5` did pass its then-current CI, E2E, dependency audit, Docker build and Trivy scan, and its 133-migration backup/restore drill. However, that historical fixture incorrectly created a synthetic APPROVED GO; its RLS behavior check only exercised `gl_journals`. Those historical green results are useful evidence for the original backup/restore infrastructure, but **must not be treated as proof of the corrected REQUESTED-only fixture or the expanded five-table RLS checks**.
+
+The latest integration branch HEAD must have its own completed CI and Security workflow runs. A canceled or pending workflow, or a green run attached to an earlier SHA, is not a pass for the latest HEAD. In particular, do not carry forward the PR #17 Trivy result after changing the Dockerfile/workflow or the PR #17 restore result after changing the seed/verifier/RLS checks.
+
+### Release decision
+
+The branch remains an integration candidate only. Do not merge it to `main`, deploy it to production, or activate real settlement GO until the exact candidate HEAD passes:
+
+1. CI: typecheck, unit tests, migration-manifest check, compose config, PostgreSQL integration, PostgreSQL upgrade, full-schema backup/restore and E2E.
+2. Security: dependency/lockfile audit and Docker build plus Trivy scan for fixable HIGH/CRITICAL findings.
+3. Production rehearsal: secrets/OIDC/database-role and connection-budget review, encrypted offsite and WAL/PITR restore, production-scale recovery, and data-aware rollback/cutover approval.
+
