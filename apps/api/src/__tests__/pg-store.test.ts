@@ -3487,9 +3487,23 @@ evidenceOpened: 1,rationale: "Self",
       approvedBy: ADJUDICATOR,
     });
     expect(approved.status).toBe("APPROVED");
+    await expect(
+      platform.settleEquityExercise({
+        tenantId: DEMO_TENANT_ID,
+        exerciseId: exercise.id,
+        expectedCurrency: "EUR",
+        expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+      }),
+    ).rejects.toThrow("EQUITY_EXERCISE_SCOPE_CHANGED");
+    expect(
+      (await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id)).status,
+    ).toBe("APPROVED");
+
     const settled = await platform.settleEquityExercise({
       tenantId: DEMO_TENANT_ID,
       exerciseId: exercise.id,
+      expectedCurrency: "CNY",
+      expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
     });
     expect(settled.status).toBe("SETTLED");
     expect(
