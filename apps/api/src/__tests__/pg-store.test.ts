@@ -6104,14 +6104,27 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
         caseId: created.id,
         patch: { status: "ACTIVE" },
       });
+      await expect(
+        platform.settleStrategicPoolCase({
+          tenantId: DEMO_TENANT_ID,
+          caseId: created.id,
+          expectedCurrency: "EUR",
+          expectedLegalEntityRef: "ANARI_CN",
+        }),
+      ).rejects.toThrow("STRATEGIC_POOL_SCOPE_CHANGED");
+
       const concurrentSettlements = await Promise.allSettled([
         platform.settleStrategicPoolCase({
           tenantId: DEMO_TENANT_ID,
           caseId: created.id,
+          expectedCurrency: "CNY",
+          expectedLegalEntityRef: "ANARI_CN",
         }),
         platform.settleStrategicPoolCase({
           tenantId: DEMO_TENANT_ID,
           caseId: created.id,
+          expectedCurrency: "CNY",
+          expectedLegalEntityRef: "ANARI_CN",
         }),
       ]);
       expect(
