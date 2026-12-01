@@ -285,6 +285,23 @@
         "variableShareCapRate"
       ]
     },
+    "CreateEquityGrant": {
+      "required": [
+        "currency",
+        "grantCode",
+        "grantDate",
+        "grantType",
+        "legalEntityRef",
+        "personId",
+        "strikePrice",
+        "totalUnits",
+        "vestingMonths",
+        "vestingStart"
+      ],
+      "optional": [
+        "cliffMonths"
+      ]
+    },
     "CreateEvidence": {
       "required": [
         "evidenceType",
