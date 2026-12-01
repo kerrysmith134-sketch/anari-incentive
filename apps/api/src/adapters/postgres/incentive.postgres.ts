@@ -339,6 +339,38 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       return this.mapStrategicPoolCase(rows[0]);
     }
 
+    async settleStrategicPoolCase(input: {
+      tenantId: string;
+      caseId: string;
+    }): Promise<StrategicPoolCase> {
+      return this.transactionFor(input.tenantId, async (client) => {
+        const { rows: currentRows } = await client.query(
+          `SELECT * FROM strategic_pool_cases
+            WHERE tenant_id=$1 AND id=$2
+            FOR UPDATE`,
+          [input.tenantId, input.caseId],
+        );
+        if (!currentRows[0]) notFound("StrategicPoolCase", input.caseId);
+        const current = this.mapStrategicPoolCase(currentRows[0]);
+        if (current.status !== "ACTIVE") {
+          throw new ConflictError(
+            `STRATEGIC_POOL_NOT_ACTIVE: case is ${current.status}`,
+          );
+        }
+        const { rows: updatedRows } = await client.query(
+          `UPDATE strategic_pool_cases
+              SET status='SETTLED', settled_at=now(), updated_at=now()
+            WHERE tenant_id=$1 AND id=$2 AND status='ACTIVE'
+            RETURNING *`,
+          [input.tenantId, input.caseId],
+        );
+        if (!updatedRows[0]) {
+          throw new ConflictError("STRATEGIC_POOL_NOT_ACTIVE");
+        }
+        return this.mapStrategicPoolCase(updatedRows[0]);
+      });
+    }
+
     async createClawbackCase(input: {
       tenantId: string;
       personId: string;
