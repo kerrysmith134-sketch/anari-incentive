@@ -105,20 +105,18 @@ DO $role_guard$
 DECLARE
   app_role record;
 BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anari_app') THEN
-    -- Development-only fallback. Production must pre-create anari_app with a
-    -- high-entropy password from the secret manager before running this seed.
-    CREATE ROLE anari_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
-      NOREPLICATION NOBYPASSRLS PASSWORD 'anari_app';
-  END IF;
-
   SELECT oid, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole,
          rolreplication, rolbypassrls
     INTO app_role
     FROM pg_roles
    WHERE rolname = 'anari_app';
 
-  IF NOT FOUND OR app_role.rolsuper OR NOT app_role.rolcanlogin
+  IF NOT FOUND THEN
+    RAISE EXCEPTION
+      'anari_app role is missing; provision it with a DBA before running seed';
+  END IF;
+
+  IF app_role.rolsuper OR NOT app_role.rolcanlogin
      OR NOT app_role.rolinherit OR app_role.rolcreatedb
      OR app_role.rolcreaterole OR app_role.rolreplication
      OR app_role.rolbypassrls THEN
