@@ -292,13 +292,13 @@ SELECT 'data.settlement_go_decisions=' || encode(digest(COALESCE(string_agg(to_j
 SELECT 'rows.settlement_go_events=' || count(*) FROM settlement_go_events WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'data.settlement_go_events=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY sequence), ''), 'sha256'), 'hex') FROM settlement_go_events t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'rows.equity_grants=' || count(*) FROM equity_grants WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
-SELECT 'data.equity_grants=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM equity_grants t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.equity_grants=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM equity_grants t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'rows.equity_exercises=' || count(*) FROM equity_exercises WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
-SELECT 'data.equity_exercises=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM equity_exercises t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.equity_exercises=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM equity_exercises t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'rows.bounties=' || count(*) FROM bounties WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
-SELECT 'data.bounties=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM bounties t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.bounties=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM bounties t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'rows.strategic_pool_cases=' || count(*) FROM strategic_pool_cases WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
-SELECT 'data.strategic_pool_cases=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM strategic_pool_cases t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.strategic_pool_cases=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM strategic_pool_cases t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'data.calculation_runs=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM calculation_runs t;
 
 -- money / governance invariants
