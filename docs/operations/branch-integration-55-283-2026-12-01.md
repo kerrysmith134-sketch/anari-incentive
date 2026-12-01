@@ -143,6 +143,7 @@ Additional changes include:
 - The restore verifier checks that the synthetic Equity Exercise remains `PENDING`, not approved or settled.
 - Production OIDC configuration now fails fast unless issuer, audience and JWKS URL are all provided. The API's JWT verifier always validates the configured audience; the previous “audience recommended” deployment wording was unsafe/inconsistent with runtime verification.
 - Production runbook records the current pool layout: three API pools (business max 10, platform max 10, settlement execution default max 4) and one Worker pool (default max 10), with migration/backup/monitoring/rolling-deploy reserves.
+- PostgreSQL `anari_app` provisioning is now DBA-owned and fail-closed: the seed checks `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, no role memberships, and no persistent `app.platform_admin` / `app.tenant_id` role defaults. It does not attempt `ALTER ROLE`; the migrator therefore does not need superuser/BYPASSRLS administration rights. PG integration tests inject an over-privileged role, require seed rejection, then simulate a DBA repair and verify the safe role passes.
 
 ### Evidence boundaries
 
