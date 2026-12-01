@@ -12,9 +12,12 @@ const isProduction = process.env.NODE_ENV === "production";
 const allowDevAppRoleBootstrap =
   process.env.ALLOW_DEV_APP_ROLE_BOOTSTRAP === "true";
 
-if (isProduction && allowDevAppRoleBootstrap) {
+if (
+  allowDevAppRoleBootstrap &&
+  process.env.NODE_ENV !== "development"
+) {
   throw new Error(
-    "ALLOW_DEV_APP_ROLE_BOOTSTRAP is forbidden when NODE_ENV=production",
+    "ALLOW_DEV_APP_ROLE_BOOTSTRAP is allowed only when NODE_ENV=development",
   );
 }
 
