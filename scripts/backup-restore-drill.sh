@@ -47,7 +47,7 @@ KEEP_ARTIFACTS="${DRILL_KEEP_ARTIFACTS:-0}"
 
 # Ownership-aware cleanup: only containers successfully created by this drill
 # may be removed. A caller-supplied name that already exists is never touched.
-source "$ROOT/scripts/backup-restore-container-ownership.sh"
+source "$ROOT/scripts/docker-container-ownership.sh"
 if [ "$SRC_CONTAINER" = "$DST_CONTAINER" ]; then
   printf '[FAIL] source and restore container names must differ: %s\\n' "$SRC_CONTAINER" >&2
   exit 2
