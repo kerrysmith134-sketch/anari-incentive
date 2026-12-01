@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
-# ANARI incentive — backup / restore drill (migration baseline 001–121)
+# ANARI incentive — backup / restore drill (default migration baseline 001–133)
 #
 # 演练内容（全临时容器，不触碰任何既有数据库）：
-#   1. docker postgres:16 启动源库 → 应用 001–121 迁移 → seed；
+#   1. docker postgres:16 启动源库 → 应用完整迁移基线 → seed；
 #   2. 写入代表性业务数据：财务事实 / GL 凭证 / JEV case+record /
-#      奖励批次+支付 / raw ledger（amount_ledger 用应用同款哈希函数生成）；
+#      奖励批次+法人绑定+支付 / 账本 / 合同来源结算明细；
 #   3. pg_dump 逻辑全量备份 → 恢复到全新库（新 database + 新容器）；
 #   4. 校验：迁移版本与 checksum、schema/RLS/触发器/索引指纹、行数与数据指纹、
 #      GL 借贷平衡、JEV record、audit hash chain、amount_ledger hash chain、
@@ -18,7 +18,7 @@
 #
 # 依赖：docker、node（仓库 node_modules 已安装）、python3（可选，用于毫秒计时）
 # 说明：这是逻辑备份演练，不包含 WAL 归档；RPO/RTO 口径见
-#       docs/runbooks/backup-restore-drill-2026-11-27.md。
+#       docs/operations/backup-restore.md。
 # =============================================================================
 set -Eeuo pipefail
 
@@ -31,9 +31,9 @@ SRC_DB="${SRC_DB:-anari_incentive}"
 DST_DB="${DST_DB:-anari_restore}"
 PG_IMAGE="${PG_IMAGE:-postgres:16}"
 TENANT="00000000-0000-4000-8000-000000000001"
-# Drill baseline pinned to the 121 migration release. Override to include later
-# migrations that may exist in the working tree (e.g. 122).
-MAX_MIGRATION="${DRILL_MAX_MIGRATION:-121}"
+# Default to the complete checked-in migration head. Override only when
+# intentionally drilling a historical release baseline.
+MAX_MIGRATION="${DRILL_MAX_MIGRATION:-133}"
 TSX="$ROOT/node_modules/.bin/tsx"
 KEEP_ARTIFACTS="${DRILL_KEEP_ARTIFACTS:-0}"
 
@@ -272,6 +272,12 @@ SELECT 'data.audit_events=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::te
 SELECT 'rows.metric_measurement_snapshots=' || count(*) FROM metric_measurement_snapshots;
 SELECT 'data.metric_measurement_snapshots=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM metric_measurement_snapshots t;
 SELECT 'rows.calculation_runs=' || count(*) FROM calculation_runs;
+SELECT 'rows.employment_contracts=' || count(*) FROM employment_contracts WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.employment_contracts=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM employment_contracts t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'rows.settlement_batches=' || count(*) FROM settlement_batches WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.settlement_batches=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_batches t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'rows.settlement_lines=' || count(*) FROM settlement_lines WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.settlement_lines=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_lines t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'data.calculation_runs=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM calculation_runs t;
 
 -- money / governance invariants
@@ -326,6 +332,30 @@ SELECT 'check.award_payments_match_lines=' || (
     WHERE tenant_id = '00000000-0000-4000-8000-000000000001' AND status = 'PAID')
   = (SELECT COALESCE(sum(amount), 0) FROM incentive_award_lines
       WHERE tenant_id = '00000000-0000-4000-8000-000000000001'));
+SELECT 'check.award_line_entity_binding=' || NOT EXISTS (
+  SELECT 1 FROM incentive_award_lines
+   WHERE tenant_id = '00000000-0000-4000-8000-000000000001'
+     AND length(btrim(coalesce(legal_entity_ref, ''))) NOT BETWEEN 1 AND 128);
+SELECT 'check.settlement_contract_provenance=' || (
+  SELECT count(*) = 1
+    FROM settlement_lines sl
+    JOIN settlement_batches sb
+      ON sb.tenant_id=sl.tenant_id AND sb.id=sl.batch_id
+    JOIN evaluation_cycles cy
+      ON cy.tenant_id=sb.tenant_id AND cy.id=sb.cycle_id
+    JOIN employment_contracts ec
+      ON ec.tenant_id=sl.tenant_id AND ec.id=sl.contract_id
+     AND ec.person_id=sl.person_id
+     AND upper(btrim(ec.currency))=upper(btrim(sl.currency))
+     AND ec.status='ACTIVE'
+     AND settlement_utc_calendar_day(ec.start_date) <= settlement_utc_calendar_day(cy.starts_at)
+     AND (ec.end_date IS NULL OR settlement_utc_calendar_day(ec.end_date) >= settlement_utc_calendar_day(cy.ends_at))
+     AND btrim(coalesce(ec.legal_entity,''))=btrim(sl.legal_entity_ref)
+   WHERE sl.tenant_id='00000000-0000-4000-8000-000000000001'
+     AND sl.id='00000000-0000-4000-8000-0000000000b3'
+     AND sb.status='RECONCILING'
+     AND sl.contract_id='00000000-0000-4000-8000-0000000000b1'
+     AND sl.legal_entity_ref='ANARI_DRILL_CN');
 
 SELECT 'check.jev_record_link=' || NOT EXISTS (
   SELECT 1 FROM decision_cases c
@@ -364,7 +394,7 @@ SQL
 # 1. preflight
 # ---------------------------------------------------------------------------
 DRILL_START_MS=$(now_ms)
-section "ANARI backup/restore drill — baseline 001–121"
+section "ANARI backup/restore drill — baseline 001–${MAX_MIGRATION}"
 say "workspace:        $ROOT"
 say "postgres image:   $PG_IMAGE"
 say "source container: $SRC_CONTAINER"
@@ -411,7 +441,7 @@ say "source ready on 127.0.0.1:${SRC_PORT} (${SRC_DB})"
 say "source version: $(src_psql -c 'select version()')"
 
 CURRENT_STEP="apply migrations"
-section "2/8 apply migrations 001–121"
+section "2/8 apply migrations 001–${MAX_MIGRATION}"
 MIGRATE_START_MS=$(now_ms)
 DATABASE_URL="$SRC_URL" "$TSX" scripts/migrate.ts --until "$MAX_MIGRATION" \
   > "$WORKDIR/migrate.log" 2>&1
@@ -510,20 +540,29 @@ INSERT INTO incentive_award_batches
    approved_at, locked_at, exported_at, acknowledged_at)
 VALUES
   ('00000000-0000-4000-8000-000000000060','00000000-0000-4000-8000-000000000001',
-   'AWARD-2026-11-001','PERFORMANCE','2026-11','00000000-0000-4000-8000-000000000020','CNY','ACKNOWLEDGED',
+   'AWARD-2026-11-001','PERFORMANCE','2026-11','00000000-0000-4000-8000-000000000020','CNY','DRAFT',
    2000.000000,2,'["SRC-2026-001","SRC-2026-002"]'::jsonb,'drill','drill-approver',
    '2026-11-26T10:00:00Z','2026-11-26T10:05:00Z','2026-11-26T10:10:00Z','2026-11-26T10:20:00Z');
 
+-- Migration 130 permits line membership/content changes only while the parent
+-- batch is DRAFT; migration 129 requires every new line to bind its source entity.
 INSERT INTO incentive_award_lines
-  (id, tenant_id, batch_id, person_id, amount, currency, source_record_id, source_line_ref, note)
+  (id, tenant_id, batch_id, person_id, amount, currency, source_record_id,
+   source_line_ref, note, legal_entity_ref)
 VALUES
-  ('00000000-0000-4000-8000-000000000061','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000060','00000000-0000-4000-8000-000000000001',1200.000000,'CNY','SRC-2026-001','SRC-2026-001-L1','drill line 1'),
-  ('00000000-0000-4000-8000-000000000062','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000060','00000000-0000-4000-8000-000000000002',800.000000,'CNY','SRC-2026-002','SRC-2026-002-L1','drill line 2');
+  ('00000000-0000-4000-8000-000000000061','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000060','00000000-0000-4000-8000-000000000001',1200.000000,'CNY','SRC-2026-001','SRC-2026-001-L1','drill line 1','ANARI_DRILL_CN'),
+  ('00000000-0000-4000-8000-000000000062','00000000-0000-4000-8000-000000000060','00000000-0000-4000-8000-000000000002',800.000000,'CNY','SRC-2026-002','SRC-2026-002-L1','drill line 2','ANARI_DRILL_CN');
 
 INSERT INTO incentive_award_source_reservations (tenant_id, source_record_id, batch_id)
 VALUES
   ('00000000-0000-4000-8000-000000000001','SRC-2026-001','00000000-0000-4000-8000-000000000060'),
   ('00000000-0000-4000-8000-000000000001','SRC-2026-002','00000000-0000-4000-8000-000000000060');
+
+-- Freeze membership only after all lines/reservations are present.
+UPDATE incentive_award_batches
+   SET status='ACKNOWLEDGED'
+ WHERE tenant_id='00000000-0000-4000-8000-000000000001'
+   AND id='00000000-0000-4000-8000-000000000060';
 
 INSERT INTO incentive_award_payments
   (id, tenant_id, batch_id, line_id, person_id, amount, currency, payment_ref,
@@ -624,8 +663,9 @@ const cycleId = "00000000-0000-4000-8000-000000000020";
 const runId = "00000000-0000-4000-8000-000000000030";
 const createdAt = new Date("2026-11-27T06:00:00.000Z").toISOString();
 const rows = [
-  { id: "00000000-0000-4000-8000-000000000050", entryType: "INCENTIVE", amount: "1200.000000", sourceEntryId: null, idempotencyKey: "drill-ledger-1" },
-  { id: "00000000-0000-4000-8000-000000000051", entryType: "REVERSAL", amount: "-1200.000000", sourceEntryId: "00000000-0000-4000-8000-000000000050", idempotencyKey: "drill-ledger-2" },
+  { id: "00000000-0000-4000-8000-000000000050", entryType: "INCENTIVE", amount: "1200.000000", sourceEntryId: null, idempotencyKey: "drill-ledger-1", status: "PROVISIONAL" as const },
+  { id: "00000000-0000-4000-8000-000000000051", entryType: "REVERSAL", amount: "-1200.000000", sourceEntryId: "00000000-0000-4000-8000-000000000050", idempotencyKey: "drill-ledger-2", status: "PROVISIONAL" as const },
+  { id: "00000000-0000-4000-8000-000000000052", entryType: "INCENTIVE", amount: "100.000000", sourceEntryId: null, idempotencyKey: "drill-settlement-source", status: "LOCKED" as const },
 ];
 
 async function main() {
@@ -653,9 +693,9 @@ async function main() {
            (id, tenant_id, person_id, cycle_id, calculation_run_id, entry_type,
             amount, currency, status, source_entry_id, idempotency_key,
             entry_hash, prev_hash, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'CNY','PROVISIONAL',$8,$9,$10,$11,$12)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'CNY',$13,$8,$9,$10,$11,$12)`,
         [row.id, tenantId, personId, cycleId, runId, row.entryType, row.amount,
-         row.sourceEntryId, row.idempotencyKey, entryHash, prevHash, createdAt],
+         row.sourceEntryId, row.idempotencyKey, entryHash, prevHash, createdAt, row.status],
       );
       prevHash = entryHash;
     }
@@ -671,6 +711,59 @@ void main().catch((error) => {
 TS
 NODE_PATH="$ROOT/node_modules" DATABASE_URL="$SRC_URL" \
   "$TSX" "$WORKDIR/seed-ledger.ts" >> "$WORKDIR/data.log" 2>&1
+
+# Migration 132 requires settlement-line source provenance at insert time and
+# exactly one ACTIVE contract that covers the full evaluation cycle.
+docker exec -i "$SRC_CONTAINER" psql -U anari -d "$SRC_DB" \
+  -q -v ON_ERROR_STOP=1 >> "$WORKDIR/data.log" 2>&1 <<'SQL'
+BEGIN;
+SET LOCAL TIME ZONE 'UTC';
+SELECT set_config('app.tenant_id', '00000000-0000-4000-8000-000000000001', true);
+
+INSERT INTO employment_contracts (
+  id, tenant_id, person_id, contract_code, employment_type,
+  start_date, end_date, work_location, currency, fixed_monthly_salary,
+  minimum_monthly_wage, status, legal_entity,
+  consent_signature_ref, consent_signed_at
+) VALUES (
+  '00000000-0000-4000-8000-0000000000b1',
+  '00000000-0000-4000-8000-000000000001',
+  '00000000-0000-4000-8000-000000000001',
+  'DRILL-CONTRACT-001','FULL_TIME','2025-01-01T00:00:00Z',NULL,
+  'Shanghai','CNY',10000,2360,'ACTIVE','ANARI_DRILL_CN',
+  'DRILL-CONSENT-001','2025-01-01T00:00:00Z'
+);
+
+INSERT INTO settlement_batches (
+  id, tenant_id, cycle_id, batch_no, status, currency
+) VALUES (
+  '00000000-0000-4000-8000-0000000000b2',
+  '00000000-0000-4000-8000-000000000001',
+  '00000000-0000-4000-8000-000000000020',
+  'DRILL-SETTLEMENT-PROVENANCE-001',
+  'DRAFT','CNY'
+);
+
+INSERT INTO settlement_lines (
+  id, tenant_id, batch_id, ledger_id, person_id, amount, currency,
+  contract_id, legal_entity_ref
+) VALUES (
+  '00000000-0000-4000-8000-0000000000b3',
+  '00000000-0000-4000-8000-000000000001',
+  '00000000-0000-4000-8000-0000000000b2',
+  '00000000-0000-4000-8000-000000000052',
+  '00000000-0000-4000-8000-000000000001',
+  100,'CNY',
+  '00000000-0000-4000-8000-0000000000b1',
+  'ANARI_DRILL_CN'
+);
+
+UPDATE settlement_batches
+   SET status='RECONCILING'
+ WHERE tenant_id='00000000-0000-4000-8000-000000000001'
+   AND id='00000000-0000-4000-8000-0000000000b2';
+COMMIT;
+SQL
 DATA_MS=$(($(now_ms) - DATA_START_MS))
 
 # Pre-dump sanity: data insertion must actually be present (a rolled-back
@@ -692,10 +785,11 @@ pre_count incentive_award_payments 2
 pre_count decision_cases 1
 pre_count decision_records 1
 pre_count raw_source_records 1
-pre_count amount_ledger 2
+pre_count amount_ledger 3
+pre_count settlement_lines 1
 pre_count audit_events 3
 pre_count metric_measurement_snapshots 1
-pass "representative data inserted (financial facts / GL / JEV / award + payments / raw ledger / audit)"
+pass "representative data inserted (financial facts / GL / JEV / award + legal entity / payment / ledger / contract-provenance settlement / audit)"
 record "data time: $(fmt_ms "$DATA_MS")"
 
 # ---------------------------------------------------------------------------
@@ -817,6 +911,8 @@ assert_true check.audit_sequence_ok
 assert_true check.amount_ledger_links
 assert_true check.gl_balanced
 assert_true check.award_payments_match_lines
+assert_true check.award_line_entity_binding
+assert_true check.settlement_contract_provenance
 assert_true check.jev_record_link
 assert_true check.jev_final_judgment_ok
 assert_true check.jev_evidence_hash
@@ -926,7 +1022,35 @@ else
 fi
 record "ledger rows: ${LEDGER_ROWS}"
 
-# 6e. RLS behaviour on the restored database (not just policy counts).
+# 6e. Re-test financial source immutability after restore, not just schema counts.
+CURRENT_STEP="verify restored financial source guards"
+docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -v ON_ERROR_STOP=1 <<'SQL'
+DO $restored_source_guards$
+BEGIN
+  BEGIN
+    UPDATE incentive_award_lines
+       SET note='FORGED_AFTER_ACK'
+     WHERE tenant_id='00000000-0000-4000-8000-000000000001'
+       AND id='00000000-0000-4000-8000-000000000061';
+    RAISE EXCEPTION 'restored ACKNOWLEDGED award line accepted a content mutation';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+
+  BEGIN
+    UPDATE settlement_lines
+       SET legal_entity_ref='FORGED_ENTITY'
+     WHERE tenant_id='00000000-0000-4000-8000-000000000001'
+       AND id='00000000-0000-4000-8000-0000000000b3';
+    RAISE EXCEPTION 'restored non-DRAFT settlement line accepted a source-entity mutation';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+END $restored_source_guards$;
+SQL
+pass "restored PostgreSQL guards reject award-line and settlement-source mutation outside DRAFT"
+
+# 6f. RLS behaviour on the restored database (not just policy counts).
 CURRENT_STEP="verify restored RLS behaviour"
 RLS_TENANT_ROWS="$(docker exec -i "$DST_CONTAINER" psql -U anari -d "$DST_DB" -qAt -v ON_ERROR_STOP=1 \
   -c "SET ROLE anari_app; SET app.tenant_id = '${TENANT}'; SELECT count(*) FROM gl_journals;" | tail -1)"
