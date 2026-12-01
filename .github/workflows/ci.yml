@@ -14,6 +14,21 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Validate workflow YAML and restore-drill shell syntax
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { readFileSync, readdirSync } from "node:fs";
+          import YAML from "yaml";
+          for (const file of readdirSync(".github/workflows").filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))) {
+            const workflow = YAML.parse(readFileSync(".github/workflows/" + file, "utf8"));
+            if (!workflow || typeof workflow !== "object" || !workflow.jobs) {
+              throw new Error("invalid GitHub Actions workflow: " + file);
+            }
+            console.log("parsed " + file);
+          }
+          NODE
+          bash -n scripts/backup-restore-drill.sh
       - run: npm run typecheck
       - run: npm test
       # AUD-018：迁移不可变 + 静态 RLS 策略审计（历史迁移被改写/宽策略即 fail）。
