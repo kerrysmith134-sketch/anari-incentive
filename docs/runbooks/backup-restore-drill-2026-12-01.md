@@ -37,7 +37,7 @@ DRILL_KEEP_ARTIFACTS=1 npm run drill:backup-restore
 - settlement line 的 contract_id 与 legal_entity_ref 绑定，并由 migration 132 的数据库触发器验证来源唯一性、人员、周期、币种、金额和 LOCKED ledger 状态；
 - 一条完整的 D-07 PASS pilot acceptance 记录；
 - 一笔状态保持 REQUESTED 的 Settlement GO 决策和 REQUESTED 哈希链事件；
-- 一个带法人归属的 equity grant / approved exercise、一个 OPEN bounty、一个 DRAFT strategic-pool case。
+- 一个带法人归属的 equity grant / 尚未批准的 exercise、一个 OPEN bounty、一个 DRAFT strategic-pool case；这些均为合成、未支付/未导出的来源记录。
 
 D-07 fixture 故意**不做 FINANCE / MANAGEMENT / LEGAL 三阶段批准**，也不生成任何 ACTIVE GO。它仅用于验证审计证据和授权请求数据可以完整备份、恢复与核验。
 
