@@ -135,19 +135,19 @@ trap cleanup EXIT
 # ---------------------------------------------------------------------------
 STARTED_PORT=""
 start_pg() {
-  local name="$1" db="$2" port=""
+  local name="$1" db="$2" port="" container_id=""
   drill_assert_container_name_available "$name"
-  if ! docker run -d --name "$name" \
+  if ! container_id="$(docker run -d --name "$name" \
     -e POSTGRES_USER=anari \
     -e POSTGRES_PASSWORD=anari \
     -e POSTGRES_DB="$db" \
     -p 127.0.0.1::5432 \
-    "$PG_IMAGE" >/dev/null; then
+    "$PG_IMAGE")"; then
     say "failed to start container $name with image $PG_IMAGE" >&2
     return 1
   fi
-  # From here on the name is owned by this process and cleanup may remove it.
-  drill_mark_container_created "$name"
+  # Record the immutable ID immediately; cleanup never targets a reusable name.
+  drill_mark_container_created "$name" "$container_id"
   if ! port="$(docker port "$name" 5432/tcp | head -1 | awk -F: '{print $NF}')"; then
     say "could not read mapped port for $name" >&2
     return 1
