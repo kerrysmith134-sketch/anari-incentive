@@ -29,13 +29,46 @@ MIGRATION_URL="postgres://anari:anari@localhost:${PORT}/anari_incentive"
 DATABASE_URL="$MIGRATION_URL" npm run db:migrate
 # AUD-018：活动库 RLS 质量检查（FORCE RLS / 宽策略 / BYPASSRLS 角色属性）。
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migration-manifest.ts --check
+# The runner must refuse a missing app role in production (no implicit default password).
+if NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-role-missing.log" 2>&1; then
+  echo "production seed unexpectedly accepted a missing anari_app role" >&2
+  cat "$ROOT/.seed-role-missing.log" >&2
+  rm -f "$ROOT/.seed-role-missing.log"
+  exit 1
+fi
+if ! grep -q "anari_app role is missing" "$ROOT/.seed-role-missing.log"; then
+  echo "seed failed for an unexpected reason while checking a missing role" >&2
+  cat "$ROOT/.seed-role-missing.log" >&2
+  rm -f "$ROOT/.seed-role-missing.log"
+  exit 1
+fi
+rm -f "$ROOT/.seed-role-missing.log"
+ROLE_COUNT="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_roles WHERE rolname='anari_app'")"
+if [ "$ROLE_COUNT" != "0" ]; then
+  echo "seed created an app role despite the production missing-role guard" >&2
+  exit 1
+fi
+echo "production seed rejected missing anari_app without creating a default-password role"
+
+# Local development bootstrap is permitted only through an explicit opt-in.
+ALLOW_DEV_APP_ROLE_BOOTSTRAP=true NODE_ENV=development DATABASE_URL="$MIGRATION_URL" npm run db:seed
+APP_ROLE_FLAGS="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
+  "SELECT CASE WHEN NOT r.rolsuper AND r.rolcanlogin AND r.rolinherit AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid) AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s CROSS JOIN LATERAL unnest(s.setconfig) AS setting WHERE s.setrole=r.oid AND (setting LIKE 'app.platform_admin=%' OR setting LIKE 'app.tenant_id=%')) THEN 'SAFE' ELSE 'UNSAFE' END FROM pg_roles r WHERE r.rolname='anari_app'")"
+if [ "$APP_ROLE_FLAGS" != "SAFE" ]; then
+  echo "explicit development app-role bootstrap produced unsafe attributes: ${APP_ROLE_FLAGS:-missing role}" >&2
+  exit 1
+fi
+echo "explicit development app-role bootstrap created a least-privilege role"
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
+  "DROP OWNED BY anari_app; DROP ROLE anari_app"
+
 # Simulate a pre-existing but over-privileged app role. The seed must reject
 # it; only the separate DBA step below may repair SUPERUSER/BYPASSRLS attributes.
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "CREATE ROLE anari_app LOGIN INHERIT SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS PASSWORD 'anari_app'"
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "ALTER ROLE anari_app SET app.platform_admin = 'on'; ALTER ROLE anari_app SET app.tenant_id = '00000000-0000-4000-8000-0000000000ff'"
-if DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-role-rejection.log" 2>&1; then
+if NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-role-rejection.log" 2>&1; then
   echo "seed unexpectedly accepted an over-privileged anari_app role" >&2
   cat "$ROOT/.seed-role-rejection.log" >&2
   rm -f "$ROOT/.seed-role-rejection.log"
@@ -49,11 +82,12 @@ if ! grep -q "anari_app must be LOGIN INHERIT" "$ROOT/.seed-role-rejection.log";
 fi
 rm -f "$ROOT/.seed-role-rejection.log"
 echo "unsafe anari_app role was rejected as expected"
+
 # The DBA path, not the migrator seed, repairs the role and removes persistent
-# role defaults. The seed must then accept the explicitly safe role.
+# role defaults. The production seed then accepts the explicitly safe role.
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "ALTER ROLE anari_app WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; ALTER ROLE anari_app RESET app.platform_admin; ALTER ROLE anari_app RESET app.tenant_id"
-DATABASE_URL="$MIGRATION_URL" npm run db:seed
+NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed
 APP_ROLE_FLAGS="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
   "SELECT CASE WHEN NOT r.rolsuper AND r.rolcanlogin AND r.rolinherit AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid) AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s CROSS JOIN LATERAL unnest(s.setconfig) AS setting WHERE s.setrole=r.oid AND (setting LIKE 'app.platform_admin=%' OR setting LIKE 'app.tenant_id=%')) THEN 'SAFE' ELSE 'UNSAFE' END FROM pg_roles r WHERE r.rolname='anari_app'")"
 if [ "$APP_ROLE_FLAGS" != "SAFE" ]; then
