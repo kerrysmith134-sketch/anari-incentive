@@ -967,14 +967,14 @@ else
 fi
 record "ledger rows: ${LEDGER_ROWS}"
 
-# D-07 must remain actively verifiable after restore. Exercise the same
-# application-level verifier used by protected payout operations.
-CURRENT_STEP="verify restored D-07 authorization chain"
+# D-07 must remain REQUESTED-only after restore. Verify the persisted request
+# payload/event hash chain and explicitly require that no active GO exists.
+CURRENT_STEP="verify restored D-07 REQUESTED-only evidence"
 if DATABASE_URL="$DST_URL" npx tsx scripts/backup-restore-verify-d07.ts \
   > "$WORKDIR/d07.log" 2>&1; then
-  pass "D-07 active authorization and full approval event chain verified after restore: $(tail -1 "$WORKDIR/d07.log")"
+  pass "D-07 REQUESTED-only event/hash/scope verified; no active GO after restore: $(tail -1 "$WORKDIR/d07.log")"
 else
-  fail "D-07 authorization/event-chain verification failed after restore"
+  fail "D-07 REQUESTED-only evidence or no-active-GO verification failed after restore"
   tail -10 "$WORKDIR/d07.log" | while IFS= read -r line; do record "$line"; done
 fi
 
