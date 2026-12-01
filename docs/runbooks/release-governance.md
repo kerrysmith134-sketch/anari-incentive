@@ -226,42 +226,52 @@ for (const f of [".github/workflows/security.yml", ".github/workflows/release.ym
 | 分支保护 / tag 规则是否仍生效 | 每季度（或组织权限调整后） | 仓库管理员 |
 | SBOM 留存是否满足审计要求 | 每次审计前 | 合规/财务治理 |
 
-## 9. 当前基线（2026-11-27 实测，未修完前本门禁会是红的）
+## 9. 当前基线（2026-12-01 实测）
 
-> 本节是"诚实基线"：`security.yml` 的 `dependency-audit` 与 `container-scan` 在本仓库当前状态下**会失败**。
-> 门禁本身按设计工作；下面是需要 owner 决策的既有问题，不是 workflow 语法问题。
+本节将历史扫描结果与最新实际门禁结果分开记录，避免把旧漏洞清单误报为当前状态。
 
-### 9.1 `npm audit --audit-level=high` → 退出码 1（10 个漏洞：6 moderate / 2 high / 2 critical）
+### 9.1 当前依赖审计
 
-| 漏洞 | 位置 | 修复 | 备注 |
-| --- | --- | --- | --- |
-| `tinypool` critical（GHSA-5gmw-xhrv-c9v3、GHSA-85c8-ppgw-ccpr，原型污染 → RCE） | `vitest@2.x` 传递依赖 | `vitest@5.1.2`（major） | 只影响测试环境，但会阻断 `npm test` 链路 |
-| `zod` < 4.6.6 high（GHSA-mrhx-c7xc-m3w5，超长集合校验内存耗尽） | `apps/api` / `packages/contracts` 直接依赖 `zod@3.25.76` | `zod@4.6.7`（major） | **生产依赖**；升级需同步校验 request contracts 与 `docs/openapi.yaml` |
-| `vite` / `esbuild` / `@vitest/mocker` / `glob` / `minimatch` moderate | vitest、`@fastify/static` 传递依赖 | `npm audit fix`（部分）/ vitest 5 | 非阻断 |
+2026-12-01 的 PR #17 最新候选 HEAD `8a7b84713b28544e353ccb93ba8f0707020dbaa5`：
 
-仅生产依赖口径当前为 4 个（3 moderate + 1 high，即 zod）。修复路径建议：
-`zod` 与 `vitest` 两个 major 各开一个独立 PR（见 §5.2），完成后本门禁自然转绿；期间不要用 `--audit-level=moderate` 之外的方式绕过。
+- `npm audit --audit-level=high`：PASS。
+- lockfile 完整性检查：PASS。
+- `npm ci` 未改写 lockfile：PASS。
 
-### 9.2 Trivy 镜像扫描 → 退出码 1（10 个 HIGH，全部来自基础镜像内的 npm CLI 自带依赖）
+GitHub Actions：Security run [46737927118](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46737927118)。
 
-本地实测（`node:22-alpine` 构建的镜像，`--ignore-unfixed`，Trivy 0.74.0）：
+### 9.2 当前镜像安全扫描
 
-| CVE | 包（npm CLI 自带） | 修复版本 |
-| --- | --- | --- |
-| CVE-2026-102276 | `brace-expansion` | 5.0.10 / 3.0.7 / 2.1.5 / 1.1.19 |
-| CVE-2026-69192 | `ip-address` | 10.3.1 |
-| CVE-2026-9496 | `pacote` | 21.5.1 |
-| CVE-2026-33671 | `picomatch` | 4.0.4 / 3.0.2 / 2.3.2 |
-| CVE-2026-48815 | `sigstore` | 4.1.1 |
+同一 PR #17 HEAD 的 Docker build + Trivy：PASS。门禁仍扫描 OS 与应用依赖的 HIGH/CRITICAL 漏洞，并仅忽略上游尚无修复版本的条目；没有通过 `skip-dirs` 排除 npm CLI 或应用目录。
 
-- **应用自身依赖与 OS 包当前无 HIGH/CRITICAL**：这 10 条全部落在 `Target: Node.js` 的 npm CLI 自带 `node_modules` 里
-  （镜像 `CMD ["npm", "run", "start"]` 会执行 npm，所以不是纯噪音）。
-- 补救方案 A（推荐，需改 Dockerfile，超出本次 CI 改动范围）：最终阶段加
-  `RUN npm install -g npm@latest` 或升级基础镜像到 `node:24-alpine`，重建后复扫。
-- 补救方案 B（需安全评审同意才可用）：在 `trivy-action` 加 `skip-dirs: usr/local/lib/node_modules/npm`，
-  把基础镜像自带的 CLI 依赖移出评分范围，同时保留应用依赖与 OS 包扫描。
-  **默认不这样做**，因为等于把可达组件移出门禁。
-- 在上述任一方案落地前，`container-scan` 会对所有 PR 报红；请把它作为已知阻塞项排期，而不是关闭该 job。
+本次修复了两个真实问题：
+
+- Alpine 基础层的 `libcrypto3/libssl3 3.5.9-r0` 命中 `CVE-2026-124709`（HIGH，修复版本 `3.5.9-r2`）。Dockerfile 在 build/runtime 两阶段执行 `apk upgrade --no-cache`；CI/release build 使用 `--pull --no-cache`，避免复用带漏洞的旧基础层。
+- 基础镜像自带 npm CLI 的可达传递依赖漏洞，通过更新最终镜像中的 npm CLI 后重新扫描；没有从 Trivy 评分范围排除该目录。
+
+GitHub Actions：Security run [46737927118](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46737927118)。
+
+### 9.3 最新迁移备份 / 恢复与升级验收
+
+PR #17 HEAD `8a7b84713b28544e353ccb93ba8f0707020dbaa5` 的 CI run [46737927281](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46737927281)：PASS。
+
+实测证据：
+
+- 最新 schema：133/133 migrations 应用、dump、restore；migration manifest 与恢复库 checksum 一致。
+- PG upgrade：从 89 迁移升级到 133；并发迁移 runner 只产生一条迁移记录，失败 DDL 与 checksum ledger 原子回滚。
+- source/restore：101 个 schema/data fingerprints 完全一致；比较 33 张代表性表。
+- 恢复后 schema：151 tables、147 RLS policies、147 FORCE-RLS tables、42 triggers。
+- 资金/来源验证：GL debit/credit 均为 3060.000000；JEV 记录、amount-ledger hash chain、award payment reconciliation、settlement line contract/legal-entity provenance、D-07 审批事件链及来源法人绑定均通过。
+- RLS 实测：租户可见本租户数据，另一租户不可见；`anari_app BYPASSRLS=false`。
+- 恢复后的数据库触发器拒绝修改已确认奖金行、结算来源、Pilot 快照、D-07 事件与授权范围，以及 Equity/Bounty/Strategic Pool 法人绑定。
+
+逻辑 dump 到恢复库可查询的样本观测约 1.010s，仅是该合成数据集的实验结果，不是生产 RTO。该演练不包含 WAL 归档，也不能证明 PITR、异地备份、生产数据规模 RPO/RTO。
+
+### 9.4 当前整合候选 HEAD 的证据边界
+
+以上 PASS 证据来自 PR #17 的 HEAD `8a7b847`。其 Dockerfile、workflow、迁移 runner、升级测试和最新 schema restore 文件已按路径移植到 `integration/auditable-go-base-regressions-2026-12-01`，但移植后的候选 HEAD 必须重新执行完整 CI 和 Security；不得继承 PR #17 的绿色状态。
+
+2026-11-27 的旧漏洞清单是历史基线，不再代表 2026-12-01 的实际扫描结果。若后续扫描重新发现同等级问题，仍必须按本节门禁阻断，不得通过降低阈值或跳过目录放行。
 
 ## 10. 已知限制
 
