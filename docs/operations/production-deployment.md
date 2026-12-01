@@ -26,6 +26,21 @@
 | `REQUIRE_APPROVAL_FOR` | 按治理 | 强制审批的动作清单 |
 | `ENFORCE_BUDGET_POOLS` | 按治理 | FORMAL 计算强制预算池 |
 | `SETTLEMENT_EXECUTION_POOL_MAX` | 可选 | 结算执行专用连接池上限，1–32，默认 4；纳入 API 副本总连接预算 |
+
+### PostgreSQL connection budget
+
+当前代码使用三个 API pool：业务 `PgStore` pool（node-postgres 默认 max=10）、platform pool（默认 max=10）和 D-07 execution pool（`SETTLEMENT_EXECUTION_POOL_MAX`，默认 4）。因此每个 API 副本的连接上限基线约为 **24**。每个 Worker 使用一个 node-postgres pool，默认 max=10。迁移、备份/恢复、监控、人工运维及连接池代理的连接必须另行预留。
+
+生产规划至少按下式核算 PostgreSQL `max_connections`：
+
+```text
+API replicas × 24
++ Worker replicas × 10
++ migration / backup / monitoring / operator reserve
++ failover and rolling-deploy overlap headroom
+```
+
+滚动发布期间应按新旧副本可能短时并存计算峰值，而不是只按稳态副本数。若数据库连接预算不足，当前业务/platform/worker pool 的默认 max 尚无独立环境变量可调；应先限缩副本数或使用经验证的 PgBouncer/连接代理，并把其 transaction/session pooling 语义纳入 RLS 与 D-07 同连接事务测试。不得通过缩小 D-07 execution pool 到低于业务并发需求来掩盖预算不足。
 | `WEBHOOK_SECRET_<SOURCE>` / `WEBHOOK_SCHEME_<SOURCE>` | 按集成 | webhook 验签 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | 可选 | OTLP 追踪导出 |
 | worker:`WORKER_TOKEN` 或 `OIDC_TOKEN_URL`+`OIDC_CLIENT_ID`+`OIDC_CLIENT_SECRET` | ✅ | worker 调 API 的凭证;token 的 tenant claim 必须匹配 `TENANT_ID` |
