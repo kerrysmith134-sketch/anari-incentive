@@ -2,6 +2,24 @@
 
 > 本文区分本地演练结果和生产恢复目标。小型本地 dump/restore 的观察值不能作为生产 RPO/RTO 承诺。
 
+## 当前自动化演练基线（2026-12-01）
+
+当前候选迁移链为 **001–133**。自动化脚本默认读取仓库最新 migration，不再把 121 固定为恢复目标：
+
+```bash
+npm run drill:backup-restore
+```
+
+脚本现已增加以下检查：
+- migration manifest 对应的实际数据库版本；
+- 132/133 的结算合同来源快照、唯一 ACTIVE 合同、法人绑定和 UTC 日期语义；
+- 129/130 的奖励明细法人绑定与批次 DRAFT→ACKNOWLEDGED 顺序；
+- D-07 pilot acceptance、REQUESTED 决策和 event hash chain；
+- 恢复后 settlement lines、D-07 decisions/events、pilot runs 的租户隔离行为；
+- 容器命名隔离：拒绝覆盖既有容器，只清理本轮创建的容器。
+
+最新逐项验收范围与边界见 [2026-12-01 最新迁移备份/恢复 runbook](../runbooks/backup-restore-drill-2026-12-01.md)。本次最新基线的 CI 结果应以该 runbook/PR 对应的 GitHub Actions 结果为准；历史演练不能替代当前基线。
+
 ## 最近一次已记录演练（2026-11-27）
 
 - PostgreSQL 16；迁移基线 **001–121**。
