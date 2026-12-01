@@ -103,6 +103,7 @@ describe("validateRuntimeConfig", () => {
       NODE_ENV: "production",
       AUTH_MODE: "oidc",
       OIDC_ISSUER: "https://issuer",
+      OIDC_AUDIENCE: "anari-incentive-api",
       OIDC_JWKS_URL: "https://issuer/jwks",
       STORE: "postgres",
       DATABASE_URL: "postgres://x",
