@@ -98,12 +98,27 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 
 ## 6. 升级与回滚
 
-1. 新版本镜像先跑迁移任务(向前兼容的迁移;迁移 runner 拒绝已被修改的
-   已应用文件,保证可追溯);
-2. 滚动替换 API 副本,观察 `/ready` 与错误率;
-3. 替换 worker;
-4. 回滚:回滚镜像即可——**不要**回滚数据库迁移;新增列/表保持向后兼容,
-   破坏性变更必须拆分为两个发布周期(先停写,后删除)。
+### 发布前必须满足
+
+1. Release tag 对应的 commit 必须是 origin/main 的祖先；release workflow 会拒绝不在 main 历史中的 tag。
+2. Release workflow 在镜像 push 前必须通过 typecheck、unit、migration manifest、PostgreSQL 集成、PostgreSQL upgrade、Playwright E2E 和最新 migration 的 backup/restore drill。
+3. 恢复演练必须使用候选 release 的最高 migration；不能复用 121/122 等旧基线的 PASS 记录。
+4. 生产数据库先完成独立备份与可查询恢复验证；确认数据库角色、RLS、trigger、序列、扩展和连接池容量。
+
+### 部署顺序
+
+1. 冻结迁移窗口并检查没有其他迁移 job 正在运行；
+2. 使用专用迁移 job 执行迁移，并验证 schema_migrations 版本 / checksum；
+3. 滚动替换 API 副本，观察 /ready、错误率、连接池等待和 PostgreSQL 锁等待；
+4. 替换 worker，验证 outbox / 队列消费、租户上下文和任务幂等性；
+5. 完成只读核查和隔离资金路径演练后，才由授权责任人决定是否开启 D-07 GO。
+
+### 回滚原则
+
+- 对仅包含向后兼容增量迁移的发布，优先回滚应用镜像；**不要运行未经验证的 down migration**。
+- 对已发生不可逆资金事件、append-only 审计事件或 D-07 授权事件的数据库，不能用旧 schema 或旧备份直接覆盖当前数据库来“回滚”。先冻结相关写入，保留当前库快照与审计证据，在隔离数据库恢复备份并核对 ledger、settlement line、payment receipt、GO event/hash chain，再制定经批准的数据修复 / 切换计划。
+- 如果迁移包含破坏性变更，必须拆分为多个发布周期（先停止旧版本写入并验证双读/双写边界，后移除旧结构）；破坏性变更不能与应用切换绑定为一次不可逆操作。
+- 生产演练必须覆盖“迁移完成但 API 未切换”“部分 API 已切换”“worker 仍运行旧版本”“新版本写入后需要恢复”等中断点，明确恢复决策和证据保留责任人。
 
 ## 7. 密钥管理
 
@@ -118,7 +133,12 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 - [ ] OIDC issuer/audience/JWKS 与 IdP 一致,token 含 `tenant_id`;
 - [ ] 迁移已应用,`schema_migrations` 无失败记录;
 - [ ] 审计耐久性配置就绪(`GET /audit-events/durability`,WORM/镜像/TSA);
-- [ ] 备份计划与恢复演练完成(见 backup-restore.md);
+- [ ] 候选 commit 在 main 中，CI / PG / PG Upgrade / E2E 全通过；
+- [ ] 候选最高 migration 的 backup/restore drill 通过（见 backup-restore.md 和 2026-12-01 runbook）；
+- [ ] 生产数据副本备份恢复成功，并验证关键财务数据、D-07 event hash、RLS、triggers 和 extensions；
+- [ ] WAL/PITR 或其他获批的恢复点策略已实测；未验证的 RPO/RTO 不得写为 SLA；
+- [ ] 多实例 API / Worker / settlement execution pool 的总连接数小于 PostgreSQL 预算；
+- [ ] 隔离环境 payout/export/GO 撤销与并发快照演练完成；生产 GO 仍默认关闭，直到签字放行；
 - [ ] 网关限流、TLS、安全头(产品已内置 CSP/nosniff/frame denial);
 - [ ] 告警接通,`/metrics` 被采集;
 - [ ] 法务门禁材料(民主程序、告知签收、DPIA)按 PRD LG-01..10 落档。
