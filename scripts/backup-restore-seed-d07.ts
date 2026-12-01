@@ -94,6 +94,55 @@ async function main(): Promise<void> {
       });
     }
 
+    // Exercise every D-07 payout-source legal-entity binding. These are
+    // synthetic, un-disbursed records; the active GO is evidence only and no
+    // payout/export endpoint is invoked by this drill.
+    const grant = await store.createEquityGrant({
+      tenantId,
+      personId: requester.id,
+      legalEntityRef: "ANARI_DRILL_CN",
+      grantCode: `DRILL-D07-EQUITY-${suffix}`,
+      grantType: "OPTION",
+      totalUnits: "100",
+      strikePrice: "1.00",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00.000Z",
+      vestingStart: "2025-01-01T00:00:00.000Z",
+      cliffMonths: 0,
+      vestingMonths: 24,
+    });
+    const exercise = await store.createEquityExercise({
+      tenantId,
+      grantId: grant.id,
+      units: "10",
+      requestedBy: requester.id,
+    });
+    await store.approveEquityExercise({
+      tenantId,
+      exerciseId: exercise.id,
+      approvedBy: finance.id,
+    });
+
+    const bounty = await store.createBounty({
+      tenantId,
+      title: `Backup restore D-07 bounty ${suffix}`,
+      description: "Synthetic un-disbursed source obligation for restore verification",
+      rewardAmount: "50",
+      currency: "CNY",
+      legalEntityRef: "ANARI_DRILL_CN",
+      createdBy: requester.id,
+    });
+    const strategicPoolCase = await store.createStrategicPoolCase({
+      tenantId,
+      cycleId,
+      poolAmount: "100",
+      capAmount: "100",
+      currency: "CNY",
+      legalEntityRef: "ANARI_DRILL_CN",
+      rationale: "Synthetic un-disbursed strategic pool restore fixture",
+      requestedBy: requester.id,
+    });
+
     const active = await store.getActiveSettlementGo(tenantId);
     const events = await store.listSettlementGoEvents(tenantId, decision.id);
     const expected = [
@@ -109,7 +158,7 @@ async function main(): Promise<void> {
       throw new Error("D-07 backup seed failed active-decision/event-chain verification");
     }
     console.log(
-      `seeded D-07 pilot=${pilot.id} decision=${decision.id} events=${events.length}`,
+      `seeded D-07 pilot=${pilot.id} decision=${decision.id} events=${events.length} equityGrant=${grant.id} equityExercise=${exercise.id} bounty=${bounty.id} strategicPoolCase=${strategicPoolCase.id}`,
     );
   } finally {
     await pool.end();
