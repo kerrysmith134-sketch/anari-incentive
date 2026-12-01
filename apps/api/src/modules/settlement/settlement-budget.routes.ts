@@ -203,21 +203,12 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
             body.approvalRequestId,
           );
         }
-        countEvent(`settlement_${body.command.toLowerCase()}`);
-        if (body.command === "REQUIRE_ADJUSTMENT") {
-          await notifyBestEffort(store, {
-            audience: "FINANCE",
-            title: "Settlement adjustment required",
-            body: body.reason ?? `Batch ${result.batch.batchNo} needs correction.`,
-            sourceType: "SETTLEMENT_BATCH",
-            sourceId: result.batch.id,
-          });
-        }
-        return data(result, request);
+        return result;
       };
+      let result: Awaited<ReturnType<typeof store.commandSettlementBatch>>;
       if (body.command === "EXPORT" || body.command === "ACKNOWLEDGE") {
         if (body.command === "EXPORT") assertExportAllowed(request);
-        return withSettlementGoExecution(
+        result = await withSettlementGoExecution(
           request,
           platformStore,
           "SETTLEMENT_BATCH",
@@ -227,8 +218,23 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
             return settlementBatchLegalEntityScope(batch);
           },
         );
+      } else {
+        result = await executeCommand();
       }
-      return executeCommand();
+
+      // Non-transactional effects must happen only after a guarded command's
+      // outer GO transaction has committed successfully.
+      countEvent(`settlement_${body.command.toLowerCase()}`);
+      if (body.command === "REQUIRE_ADJUSTMENT") {
+        await notifyBestEffort(store, {
+          audience: "FINANCE",
+          title: "Settlement adjustment required",
+          body: body.reason ?? `Batch ${result.batch.batchNo} needs correction.`,
+          sourceType: "SETTLEMENT_BATCH",
+          sourceId: result.batch.id,
+        });
+      }
+      return data(result, request);
     });
 
     app.post("/api/v1/budget-pools", async (request, reply) => {
