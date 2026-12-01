@@ -69,7 +69,7 @@ worker 在生产环境缺 `WORKER_TOKEN`/OAuth client credentials 同样拒绝�
 ```bash
 # 1) 迁移 + 种子(checksum 跟踪,幂等;已应用文件被修改会失败)
 # 前置:已由 secret manager/DB 管理流程预建 anari_app 强密码角色；seed 会
-# 重设该角色的 least-privilege 属性，但不会更改它的密码。
+# 重设该角色的 least-privilege 属性并清除 role-level app.platform_admin/app.tenant_id 默认值，但不会更改它的密码。
 DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
   npm run db:migrate && \
 DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
