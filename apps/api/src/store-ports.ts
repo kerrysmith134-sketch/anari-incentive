@@ -2102,6 +2102,7 @@ export interface SettlementPort {
   getPayrollRun(
     tenantId: string,
     runId: string,
+    options?: { lockForUpdate?: boolean },
   ): Promise<PayrollRun>;
   savePayrollCalculation(input: {
     tenantId: string;
