@@ -12,6 +12,24 @@
 
 完整逐项日志与边界说明见 [`../runbooks/backup-restore-drill-2026-11-27.md`](../runbooks/backup-restore-drill-2026-11-27.md)。
 
+## 当前完整迁移头恢复验收（001–最新迁移）
+
+仓库中的 `scripts/backup-restore-drill.sh` 已升级为默认发现当前工作树中的最高数字迁移版本，
+不再默认停留在 121。脚本仍允许通过 `DRILL_MAX_MIGRATION` 显式选择历史基线，但只应
+用于有意执行历史版本演练。
+
+当前候选改动还扩展了样本与恢复验证：
+
+- 奖励明细在 DRAFT 批次内插入，并写入 `legal_entity_ref`；全部行与来源占用完成后才冻结批次；
+- 增加 employment contract → amount ledger → settlement line 的持久化合同/法人来源链；
+- 备份和恢复后比较合同、结算批次、结算明细数据指纹；
+- 在恢复库上实际尝试篡改已 ACKNOWLEDGED 奖励行和非 DRAFT 结算来源，必须被数据库触发器拒绝；
+- 继续校验完整迁移 checksum、GL 平衡、JEV 证据、审计链、账本哈希链和应用角色 RLS 隔离。
+
+该完整 001–最新迁移演练已经加入候选分支 CI，**执行状态须以该候选 HEAD 的 GitHub Actions 结果为准**。
+在 workflow 尚未通过前，不得把它登记为一次成功恢复演练，也不得将本地 2026-11-27 的
+121 号迁移结果替代新基线证据。
+
 ## RPO / RTO 口径
 
 - 本次逻辑备份只证明 **dump 时间点的数据可以恢复**；没有启用或验证连续 WAL 归档，因此不能声称生产 RPO=0，也不能声称生产 RPO 为秒级。
@@ -25,13 +43,10 @@
 1. 从空库应用全部迁移并校验 manifest/checksum；
 2. 从上一生产版本执行 upgrade path；
 3. 进行全新数据库 restore drill，并验证账本、审计链、GL 平衡、RLS 和关键业务数据；
-4. 演练基线必须与候选 release 的**最高 migration 一致**。若发布候选包含 122，必须重新执行：
-
-```bash
-DRILL_MAX_MIGRATION=122 bash scripts/backup-restore-drill.sh
-```
-
-5. 将演练日志、快照 ID、源/目标版本、checksum、恢复库验证结果和负责人归档。不能用旧的 121 基线记录替代 122。
+4. 演练基线必须与候选 release 的**最高 migration 一致**。默认脚本自动使用当前工作树的迁移头；
+   仅在有意复现历史版本时指定 `DRILL_MAX_MIGRATION`。
+5. 将演练日志、dump SHA-256、源/目标迁移版本、schema_migrations checksum、
+   恢复库验证结果和负责人归档。不能用旧的 121 基线记录替代新版本证据。
 
 ## 生产建议
 
