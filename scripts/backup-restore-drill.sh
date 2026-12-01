@@ -25,15 +25,22 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-SRC_CONTAINER="${SRC_CONTAINER:-anari-backup-drill-src}"
-DST_CONTAINER="${DST_CONTAINER:-anari-backup-drill-dst}"
+# Unique defaults prevent a local drill from deleting a container created by
+# another developer or another concurrent run. Callers may explicitly override.
+SRC_CONTAINER="${SRC_CONTAINER:-anari-backup-drill-src-$}"
+DST_CONTAINER="${DST_CONTAINER:-anari-backup-drill-dst-$}"
 SRC_DB="${SRC_DB:-anari_incentive}"
 DST_DB="${DST_DB:-anari_restore}"
 PG_IMAGE="${PG_IMAGE:-postgres:16}"
 TENANT="00000000-0000-4000-8000-000000000001"
-# Default to the complete checked-in migration head. Override only when
-# intentionally drilling a historical release baseline.
-MAX_MIGRATION="${DRILL_MAX_MIGRATION:-133}"
+# Default to the newest numeric migration present in this checkout.
+# Override only when intentionally drilling a historical release baseline.
+LATEST_MIGRATION="$(
+  for file in db/migrations/*.sql; do
+    basename "$file" | cut -d_ -f1
+  done | sort -n | tail -1
+)"
+MAX_MIGRATION="${DRILL_MAX_MIGRATION:-$LATEST_MIGRATION}"
 TSX="$ROOT/node_modules/.bin/tsx"
 KEEP_ARTIFACTS="${DRILL_KEEP_ARTIFACTS:-0}"
 
