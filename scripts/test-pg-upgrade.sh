@@ -11,23 +11,30 @@
 #   5) 在升级后的库上跑 store 契约套件（Memory/PG 双跑中的 PG 侧）。
 set -euo pipefail
 
-CONTAINER="${CONTAINER:-anari-incentive-pg-upgrade}"
+RUN_SUFFIX="$(date +%s)-$BASHPID"
+CONTAINER="${CONTAINER:-anari-incentive-pg-upgrade-$RUN_SUFFIX}"
 PORT="${PORT:-$((56500 + RANDOM % 500))}"
 PREVIOUS_RELEASE="${PREVIOUS_RELEASE:-089}"
 TEST_WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/anari-migrate-runner.XXXXXX")"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/docker-container-ownership.sh"
 cleanup() {
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  drill_cleanup_owned_containers
   rm -rf "$TEST_WORKDIR"
 }
 trap cleanup EXIT
-cleanup
 
-docker run -d --name "$CONTAINER" \
+drill_assert_container_name_available "$CONTAINER"
+if ! CONTAINER_ID="$(docker run -d --name "$CONTAINER" \
   -e POSTGRES_USER=anari \
   -e POSTGRES_PASSWORD=anari \
   -e POSTGRES_DB=anari_incentive \
   -p "${PORT}:5432" \
-  postgres:16-alpine >/dev/null
+  postgres:16-alpine)"; then
+  echo "failed to start PostgreSQL upgrade test container $CONTAINER" >&2
+  exit 1
+fi
+drill_mark_container_created "$CONTAINER" "$CONTAINER_ID"
 for _ in $(seq 1 60); do
   docker exec "$CONTAINER" psql -U anari -d anari_incentive -c 'select 1' >/dev/null 2>&1 && break
   sleep 1
