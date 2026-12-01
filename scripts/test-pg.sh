@@ -29,6 +29,22 @@ MIGRATION_URL="postgres://anari:anari@localhost:${PORT}/anari_incentive"
 DATABASE_URL="$MIGRATION_URL" npm run db:migrate
 # AUD-018：活动库 RLS 质量检查（FORCE RLS / 宽策略 / BYPASSRLS 角色属性）。
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migration-manifest.ts --check
+# The development bootstrap switch must itself be rejected outside NODE_ENV=development.
+if NODE_ENV=production ALLOW_DEV_APP_ROLE_BOOTSTRAP=true DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-role-bootstrap-rejected.log" 2>&1; then
+  echo "production seed unexpectedly accepted the development bootstrap switch" >&2
+  cat "$ROOT/.seed-role-bootstrap-rejected.log" >&2
+  rm -f "$ROOT/.seed-role-bootstrap-rejected.log"
+  exit 1
+fi
+if ! grep -q "allowed only when NODE_ENV=development" "$ROOT/.seed-role-bootstrap-rejected.log"; then
+  echo "seed rejected the production bootstrap switch for an unexpected reason" >&2
+  cat "$ROOT/.seed-role-bootstrap-rejected.log" >&2
+  rm -f "$ROOT/.seed-role-bootstrap-rejected.log"
+  exit 1
+fi
+rm -f "$ROOT/.seed-role-bootstrap-rejected.log"
+echo "production seed rejected ALLOW_DEV_APP_ROLE_BOOTSTRAP=true"
+
 # The runner must refuse a missing app role in production (no implicit default password).
 if NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-role-missing.log" 2>&1; then
   echo "production seed unexpectedly accepted a missing anari_app role" >&2
