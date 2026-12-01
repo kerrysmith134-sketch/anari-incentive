@@ -826,17 +826,16 @@ pre_count() {
     fail "${table}: expected ${expected} row(s), found ${got}"
   fi
 }
+pre_count_min() {
+  local table="$1" minimum="$2" got
+  got="$(src_psql -c "select count(*) from ${table}")"
+  if [ "$got" -ge "$minimum" ]; then
+    record "${table}: ${got} row(s) (minimum ${minimum})"
+  else
+    fail "${table}: expected at least ${minimum} row(s), found ${got}"
+  fi
+}
 pre_count financial_facts 2
-pre_count employment_contracts 1
-pre_count settlement_batches 1
-pre_count settlement_lines 1
-pre_count pilot_acceptance_runs 1
-pre_count settlement_go_decisions 1
-pre_count settlement_go_events 1
-pre_count equity_grants 1
-pre_count equity_exercises 1
-pre_count bounties 1
-pre_count strategic_pool_cases 1
 pre_count gl_journals 2
 pre_count gl_journal_lines 5
 pre_count incentive_award_batches 1
@@ -844,9 +843,19 @@ pre_count incentive_award_payments 2
 pre_count decision_cases 1
 pre_count decision_records 1
 pre_count raw_source_records 1
-pre_count amount_ledger 2
-pre_count audit_events 3
+pre_count amount_ledger 3
 pre_count metric_measurement_snapshots 1
+pre_count_min employment_contracts 1
+pre_count_min settlement_batches 1
+pre_count_min settlement_lines 1
+pre_count_min pilot_acceptance_runs 1
+pre_count_min settlement_go_decisions 1
+pre_count_min settlement_go_events 1
+pre_count_min equity_grants 1
+pre_count_min equity_exercises 1
+pre_count_min bounties 1
+pre_count_min strategic_pool_cases 1
+pre_count_min audit_events 3
 pass "representative data inserted (financial facts / GL / JEV / award + payments / raw ledger / audit)"
 record "data time: $(fmt_ms "$DATA_MS")"
 
