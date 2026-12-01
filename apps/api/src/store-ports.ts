@@ -966,6 +966,10 @@ export interface IncentivePort {
     caseId: string;
     patch: Partial<Omit<StrategicPoolCase, "id" | "tenantId">>;
   }): Promise<StrategicPoolCase>;
+  settleStrategicPoolCase(input: {
+    tenantId: string;
+    caseId: string;
+  }): Promise<StrategicPoolCase>;
   createClawbackCase(input: {
     tenantId: string;
     personId: string;
