@@ -214,7 +214,7 @@ export function registerPayrollRunRoutes(deps: {
         return csv;
       },
       async () => {
-        guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+        guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request), { lockForUpdate: true });
         return payrollGoScope(guardedRun);
       },
     );
@@ -274,7 +274,7 @@ export function registerPayrollRunRoutes(deps: {
         return csv;
       },
       async () => {
-        guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+        guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request), { lockForUpdate: true });
         return payrollGoScope(guardedRun);
       },
     );
@@ -318,7 +318,7 @@ export function registerPayrollRunRoutes(deps: {
         return csv;
       },
       async () => {
-        guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+        guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request), { lockForUpdate: true });
         return payrollGoScope(guardedRun);
       },
     );
@@ -603,7 +603,7 @@ export function registerPayrollRunRoutes(deps: {
           runId: idOf(request),
         }),
       async () => {
-        guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+        guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request), { lockForUpdate: true });
         return payrollGoScope(guardedRun);
       },
     );
@@ -628,7 +628,7 @@ export function registerPayrollRunRoutes(deps: {
           reversedBy,
         }),
       async () => {
-        guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request));
+        guardedRun = await platformStore.getPayrollRun(tenantOf(request), idOf(request), { lockForUpdate: true });
         return payrollGoScope(guardedRun);
       },
     );
