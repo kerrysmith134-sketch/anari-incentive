@@ -7,7 +7,7 @@
 
 ## 1. 前置条件
 
-- PostgreSQL 16(或兼容版本),已创建数据库；**必须在运行 seed 前**通过 secret manager 预建 `anari_app`，使用高熵独立密码，并设置 `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`。seed 中 `anari_app/anari_app` 仅为本地开发 fallback，生产不得依赖该 fallback；
+- PostgreSQL 16(或兼容版本),已创建数据库；**必须在运行 seed 前**通过 DBA/secret manager 预建 `anari_app`，使用高熵独立密码，并设置 `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，且不得加入其他 PostgreSQL 角色。seed 中 `anari_app/anari_app` 仅为本地开发 fallback；seed 只验证权限与 role-level RLS 设置，发现不安全角色就失败，不尝试自行修改角色；
 - OIDC 提供方(IdP):签发包含 `tenant_id` claim 的 JWT,暴露 JWKS 端点;
 - 容器运行时(推荐)或 Node.js 22+;
 - 网关/负载均衡:TLS 终止、共享限流、静态 console 资源缓存。
@@ -60,6 +60,19 @@ API replicas × 24
 worker 在生产环境缺 `WORKER_TOKEN`/OAuth client credentials 同样拒绝启动。
 覆盖标志只用于显式接受风险的非生产演示,不得用于真实数据。
 
+### DBA 角色预置（在 seed 之前）
+
+应用运行角色不得由迁移任务临时提升。由 DBA/受控数据库管理流程执行以下操作，并从 secret manager 注入高熵密码：
+
+```sql
+CREATE ROLE anari_app
+  LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
+  NOREPLICATION NOBYPASSRLS
+  PASSWORD '<secret-manager-generated-password>';
+```
+
+若角色已存在，DBA 必须核验/修正上述属性，移除其所有角色成员关系，并清除 role-level `app.platform_admin` 与 `app.tenant_id` 默认值。普通 migrator 不需要、也不应获得修改 SUPERUSER/BYPASSRLS 的权限。seed 会拒绝不安全角色，不会替 DBA 修改角色属性。
+
 ## 4. 部署步骤(容器)
 
 镜像为多阶段构建:builder 阶段安装依赖并构建 console;运行阶段仅安装
@@ -68,8 +81,9 @@ worker 在生产环境缺 `WORKER_TOKEN`/OAuth client credentials 同样拒绝�
 
 ```bash
 # 1) 迁移 + 种子(checksum 跟踪,幂等;已应用文件被修改会失败)
-# 前置:已由 secret manager/DB 管理流程预建 anari_app 强密码角色；seed 会
-# 重设该角色的 least-privilege 属性并清除 role-level app.platform_admin/app.tenant_id 默认值，但不会更改它的密码。
+# 前置:由 DBA/secret manager 预建 anari_app 强密码角色；seed 仅验证 least-privilege
+# 属性、无角色成员关系且无 role-level app.platform_admin/app.tenant_id 默认值。
+# 发现不安全配置时 seed fail-closed；由 DBA 修复后再运行迁移/seed。
 DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
   npm run db:migrate && \
 DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
@@ -165,7 +179,7 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 
 - [ ] `NODE_ENV=production` 且无覆盖标志;
 - [ ] OIDC issuer/audience/JWKS 与 IdP 一致,token 含 `tenant_id`;
-- [ ] `anari_app` 已使用 secret manager 强密码预建且 `NOSUPERUSER NOBYPASSRLS`; seed fallback 默认口令未用于生产;
+- [ ] `anari_app` 已由 DBA 以 secret manager 强密码预建，`NOSUPERUSER NOBYPASSRLS`、无角色成员关系/持久 RLS GUC；seed fallback 默认口令未用于生产;
 - [ ] API/Worker 使用 app-role `DATABASE_URL`; migrator-only `MIGRATOR_DATABASE_URL` 未注入运行时容器;
 - [ ] 迁移已应用,`schema_migrations` 无失败记录;
 - [ ] 审计耐久性配置就绪(`GET /audit-events/durability`,WORM/镜像/TSA);
