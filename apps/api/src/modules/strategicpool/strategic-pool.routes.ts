@@ -213,22 +213,11 @@ export function registerStrategicPoolRoutes(deps: {
         request,
         platformStore,
         "STRATEGIC_POOL",
-        async () => {
-          const record = guardedRecord ?? (await strategicPoolOf(request)).record;
-          if (record.status !== "ACTIVE") {
-            throw new ConflictError(
-              `STRATEGIC_POOL_NOT_ACTIVE: case is ${record.status}`,
-            );
-          }
-          return platformStore.updateStrategicPoolCase({
+        () =>
+          platformStore.settleStrategicPoolCase({
             tenantId: tenantOf(request),
-            caseId: record.id,
-            patch: {
-              status: "SETTLED",
-              settledAt: new Date().toISOString(),
-            },
-          });
-        },
+            caseId: guardedRecord?.id ?? idOf(request),
+          }),
         async () => {
           guardedRecord = (await strategicPoolOf(request)).record;
           const legalEntityRef = guardedRecord.legalEntityRef?.trim();
