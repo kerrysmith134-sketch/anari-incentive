@@ -217,6 +217,8 @@ export function registerStrategicPoolRoutes(deps: {
           platformStore.settleStrategicPoolCase({
             tenantId: tenantOf(request),
             caseId: guardedRecord?.id ?? idOf(request),
+            expectedCurrency: guardedRecord!.currency,
+            expectedLegalEntityRef: guardedRecord!.legalEntityRef!,
           }),
         async () => {
           guardedRecord = (await strategicPoolOf(request)).record;
