@@ -25,8 +25,10 @@ drill_mark_container_created() {
 
 drill_cleanup_owned_containers() {
   local container_id
-  for container_id in "${DRILL_OWNED_DOCKER_CONTAINER_IDS[@]}"; do
-    docker rm -f "$container_id" >/dev/null 2>&1 || true
-  done
+  if [ "${#DRILL_OWNED_DOCKER_CONTAINER_IDS[@]}" -gt 0 ]; then
+    for container_id in "${DRILL_OWNED_DOCKER_CONTAINER_IDS[@]}"; do
+      docker rm -f "$container_id" >/dev/null 2>&1 || true
+    done
+  fi
   DRILL_OWNED_DOCKER_CONTAINER_IDS=()
 }
