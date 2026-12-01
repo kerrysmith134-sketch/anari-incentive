@@ -6126,11 +6126,9 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
           "STRATEGIC_POOL_NOT_ACTIVE",
         );
       }
-      const settled = await platform.getStrategicPoolCase(
-        DEMO_TENANT_ID,
-        created.id,
-      );
-      expect(settled.status).toBe("SETTLED");
+      const settled = (await platform.listStrategicPoolCases(DEMO_TENANT_ID))
+        .find((record) => record.id === created.id);
+      expect(settled?.status).toBe("SETTLED");
     } finally {
       if (caseId) {
         const client = await pool.connect();
