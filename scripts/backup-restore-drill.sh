@@ -291,6 +291,14 @@ SELECT 'rows.settlement_go_decisions=' || count(*) FROM settlement_go_decisions 
 SELECT 'data.settlement_go_decisions=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM settlement_go_decisions t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'rows.settlement_go_events=' || count(*) FROM settlement_go_events WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'data.settlement_go_events=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY sequence), ''), 'sha256'), 'hex') FROM settlement_go_events t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'rows.equity_grants=' || count(*) FROM equity_grants WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.equity_grants=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM equity_grants t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'rows.equity_exercises=' || count(*) FROM equity_exercises WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.equity_exercises=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM equity_exercises t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'rows.bounties=' || count(*) FROM bounties WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.bounties=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM bounties t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'rows.strategic_pool_cases=' || count(*) FROM strategic_pool_cases WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
+SELECT 'data.strategic_pool_cases=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY id), ''), 'sha256'), 'hex') FROM strategic_pool_cases t WHERE tenant_id = '00000000-0000-4000-8000-000000000001';
 SELECT 'data.calculation_runs=' || encode(digest(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY id), ''), 'sha256'), 'hex') FROM calculation_runs t;
 
 -- money / governance invariants
@@ -369,6 +377,18 @@ SELECT 'check.settlement_contract_provenance=' || (
      AND sb.status='RECONCILING'
      AND sl.contract_id='00000000-0000-4000-8000-0000000000b1'
      AND sl.legal_entity_ref='ANARI_DRILL_CN');
+SELECT 'check.equity_grant_entity_binding=' || NOT EXISTS (
+  SELECT 1 FROM equity_grants
+   WHERE tenant_id='00000000-0000-4000-8000-000000000001'
+     AND (legal_entity_ref IS NULL OR length(btrim(legal_entity_ref)) NOT BETWEEN 1 AND 128));
+SELECT 'check.bounty_entity_binding=' || NOT EXISTS (
+  SELECT 1 FROM bounties
+   WHERE tenant_id='00000000-0000-4000-8000-000000000001'
+     AND (legal_entity_ref IS NULL OR length(btrim(legal_entity_ref)) NOT BETWEEN 1 AND 128));
+SELECT 'check.strategic_pool_entity_binding=' || NOT EXISTS (
+  SELECT 1 FROM strategic_pool_cases
+   WHERE tenant_id='00000000-0000-4000-8000-000000000001'
+     AND (legal_entity_ref IS NULL OR length(btrim(legal_entity_ref)) NOT BETWEEN 1 AND 128));
 
 SELECT 'check.jev_record_link=' || NOT EXISTS (
   SELECT 1 FROM decision_cases c
@@ -751,6 +771,10 @@ pre_count settlement_lines 1
 pre_count pilot_acceptance_runs 1
 pre_count settlement_go_decisions 1
 pre_count settlement_go_events 4
+pre_count equity_grants 1
+pre_count equity_exercises 1
+pre_count bounties 1
+pre_count strategic_pool_cases 1
 pre_count audit_events 3
 pre_count metric_measurement_snapshots 1
 pass "representative data inserted (financial facts / GL / JEV / award + legal entity / payment / ledger / contract-provenance settlement / audit)"
@@ -877,6 +901,9 @@ assert_true check.gl_balanced
 assert_true check.award_payments_match_lines
 assert_true check.award_line_entity_binding
 assert_true check.settlement_contract_provenance
+assert_true check.equity_grant_entity_binding
+assert_true check.bounty_entity_binding
+assert_true check.strategic_pool_entity_binding
 assert_true check.jev_record_link
 assert_true check.jev_final_judgment_ok
 assert_true check.jev_evidence_hash
@@ -990,6 +1017,29 @@ BEGIN
      WHERE tenant_id='00000000-0000-4000-8000-000000000001';
     RAISE EXCEPTION 'restored D-07 authorization scope was mutable';
   EXCEPTION WHEN SQLSTATE '55000' THEN
+    NULL;
+  END;
+  BEGIN
+    UPDATE equity_grants SET legal_entity_ref='FORGED_ENTITY'
+     WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'restored equity grant entity binding was mutable';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+
+  BEGIN
+    UPDATE bounties SET legal_entity_ref='FORGED_ENTITY'
+     WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'restored bounty entity binding was mutable';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+
+  BEGIN
+    UPDATE strategic_pool_cases SET legal_entity_ref='FORGED_ENTITY'
+     WHERE tenant_id='00000000-0000-4000-8000-000000000001';
+    RAISE EXCEPTION 'restored strategic-pool entity binding was mutable';
+  EXCEPTION WHEN check_violation THEN
     NULL;
   END;
 END $restored_source_guards$;
