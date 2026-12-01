@@ -12,6 +12,9 @@ COPY db ./db
 RUN npm ci && npm run web:build
 
 FROM node:22-alpine
+# Refresh the runtime OpenSSL libraries independently of the mutable Node base
+# image tag. The Trivy gate fails on fixable HIGH/CRITICAL OS advisories.
+RUN apk upgrade --no-cache libcrypto3 libssl3
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json tsconfig.json ./
