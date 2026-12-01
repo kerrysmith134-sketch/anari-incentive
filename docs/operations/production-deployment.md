@@ -27,6 +27,10 @@
 | `REQUIRE_APPROVAL_FOR` | 按治理 | 强制审批的动作清单 |
 | `ENFORCE_BUDGET_POOLS` | 按治理 | FORMAL 计算强制预算池 |
 | `SETTLEMENT_EXECUTION_POOL_MAX` | 可选 | 结算执行专用连接池上限，1–32，默认 4；纳入 API 副本总连接预算 |
+| `WEBHOOK_SECRET_<SOURCE>` / `WEBHOOK_SCHEME_<SOURCE>` | 按集成 | webhook 验签 |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | 可选 | OTLP 追踪导出 |
+| worker:`WORKER_TOKEN` 或 `OIDC_TOKEN_URL`+`OIDC_CLIENT_ID`+`OIDC_CLIENT_SECRET` | ✅ | worker 调 API 的凭证;token 的 tenant claim 必须匹配 `TENANT_ID` |
+| api:`SERVICE_PRINCIPAL_CLIENT_IDS` | 推荐 | 逗号分隔的 OAuth client id（azp）白名单：这些机器身份可在审计中以"代办"记录 body actor。**未列出的无 person 令牌无法代办任何 actor 写入（fail-closed）**；worker 的 client id 必须列在此处 |
 
 ### PostgreSQL connection budget
 
@@ -42,10 +46,7 @@ API replicas × 24
 ```
 
 滚动发布期间应按新旧副本可能短时并存计算峰值，而不是只按稳态副本数。若数据库连接预算不足，当前业务/platform/worker pool 的默认 max 尚无独立环境变量可调；应先限缩副本数或使用经验证的 PgBouncer/连接代理，并把其 transaction/session pooling 语义纳入 RLS 与 D-07 同连接事务测试。不得通过缩小 D-07 execution pool 到低于业务并发需求来掩盖预算不足。
-| `WEBHOOK_SECRET_<SOURCE>` / `WEBHOOK_SCHEME_<SOURCE>` | 按集成 | webhook 验签 |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | 可选 | OTLP 追踪导出 |
-| worker:`WORKER_TOKEN` 或 `OIDC_TOKEN_URL`+`OIDC_CLIENT_ID`+`OIDC_CLIENT_SECRET` | ✅ | worker 调 API 的凭证;token 的 tenant claim 必须匹配 `TENANT_ID` |
-| api:`SERVICE_PRINCIPAL_CLIENT_IDS` | 推荐 | 逗号分隔的 OAuth client id（azp）白名单：这些机器身份可在审计中以"代办"记录 body actor。**未列出的无 person 令牌无法代办任何 actor 写入（fail-closed）**；worker 的 client id 必须列在此处 |
+
 
 ## 3. 启动安全校验(fail-fast)
 
