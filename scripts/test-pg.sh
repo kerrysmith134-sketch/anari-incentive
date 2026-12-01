@@ -29,8 +29,8 @@ MIGRATION_URL="postgres://anari:anari@localhost:${PORT}/anari_incentive"
 DATABASE_URL="$MIGRATION_URL" npm run db:migrate
 # AUD-018：活动库 RLS 质量检查（FORCE RLS / 宽策略 / BYPASSRLS 角色属性）。
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migration-manifest.ts --check
-# Simulate a pre-existing but over-privileged app role. The seed must repair
-# role attributes (including SUPERUSER/BYPASSRLS) without changing its password.
+# Simulate a pre-existing but over-privileged app role. The seed must reject
+# it; only the separate DBA step below may repair SUPERUSER/BYPASSRLS attributes.
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "CREATE ROLE anari_app LOGIN INHERIT SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS PASSWORD 'anari_app'"
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
