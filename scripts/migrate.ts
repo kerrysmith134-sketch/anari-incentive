@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
-import { Pool } from "pg";
+import { isAbsolute, join, resolve } from "node:path";
+import { Pool, type PoolClient } from "pg";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -10,11 +10,101 @@ if (!databaseUrl) {
 }
 
 const root = process.cwd();
-const migrationsDir = join(root, "db", "migrations");
+const migrationsDirValue = process.env.MIGRATIONS_DIR;
+const migrationsDir = migrationsDirValue
+  ? (isAbsolute(migrationsDirValue) ? migrationsDirValue : resolve(root, migrationsDirValue))
+  : join(root, "db", "migrations");
 const pool = new Pool({ connectionString: databaseUrl });
 
+// A session-level lock serializes migration runners even when two release jobs
+// start at the same time. The lock is held on the same connection used to read
+// schema_migrations and to apply each migration.
+const MIGRATION_LOCK_SQL = `
+  SELECT pg_advisory_lock(
+    hashtext('anari-incentive'),
+    hashtext('schema-migrations')
+  )
+`;
+const MIGRATION_UNLOCK_SQL = `
+  SELECT pg_advisory_unlock(
+    hashtext('anari-incentive'),
+    hashtext('schema-migrations')
+  )
+`;
+
+type MigrationFile = {
+  file: string;
+  version: string;
+  ordinal: number;
+  checksum: string;
+  sql: string;
+};
+
+function isIgnorableEnvelopeLine(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.length === 0 || trimmed.startsWith("--");
+}
+
+/**
+ * Migration files may declare their own BEGIN/COMMIT envelope. Executing those
+ * files verbatim inside the runner's transaction causes PostgreSQL's inner
+ * COMMIT to end the transaction before schema_migrations is inserted.
+ *
+ * Strip only a matching first/last top-level envelope. The runner then owns the
+ * single transaction containing both the migration DDL/data and its checksum
+ * ledger row. Historical file bytes (and therefore their checksums) stay
+ * unchanged.
+ */
+function stripOuterTransactionEnvelope(sql: string, file: string): string {
+  const lines = sql.split(/\r?\n/);
+  let first = 0;
+  while (first < lines.length && isIgnorableEnvelopeLine(lines[first]!)) {
+    first += 1;
+  }
+  let last = lines.length - 1;
+  while (last >= 0 && isIgnorableEnvelopeLine(lines[last]!)) {
+    last -= 1;
+  }
+
+  const hasBegin = first <= last && /^BEGIN\s*;$/i.test(lines[first]!.trim());
+  const hasCommit = first <= last && /^COMMIT\s*;$/i.test(lines[last]!.trim());
+  if (hasBegin !== hasCommit) {
+    throw new Error(
+      `migration ${file} has an incomplete outer transaction envelope (BEGIN/COMMIT must be paired)`,
+    );
+  }
+
+  if (hasBegin && hasCommit) {
+    lines[first] = "";
+    lines[last] = "";
+  }
+  return lines.join("\n");
+}
+
+function migrationOrdinal(file: string): number {
+  const prefix = file.split("_")[0] ?? "";
+  if (!/^\d+$/.test(prefix)) {
+    throw new Error(`migration filename has an invalid numeric prefix: ${file}`);
+  }
+  return Number(prefix);
+}
+
+async function rollbackQuietly(client: PoolClient): Promise<void> {
+  try {
+    await client.query("ROLLBACK");
+  } catch {
+    // Preserve the original migration failure; a broken connection is discarded
+    // by release() and PostgreSQL will roll back the open transaction.
+  }
+}
+
+const client = await pool.connect();
+let lockAcquired = false;
 try {
-  await pool.query(`
+  await client.query(MIGRATION_LOCK_SQL);
+  lockAcquired = true;
+
+  await client.query(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version text PRIMARY KEY,
       filename text NOT NULL,
@@ -22,63 +112,140 @@ try {
       applied_at timestamptz NOT NULL DEFAULT now()
     )
   `);
-  const { rows } = await pool.query<{
-    version: string;
-    checksum: string;
-  }>("SELECT version, checksum FROM schema_migrations");
-  const applied = new Map(rows.map((row) => [row.version, row.checksum]));
 
-  // NPV2-010：--until <version> 支持两阶段应用（升级路径实测：
-  // 先应用上一版基线，再全量应用——与生产滚动升级一致）。
-  const untilIndex = process.argv.indexOf("--until");
-  const until =
-    untilIndex >= 0 ? (process.argv[untilIndex + 1] ?? "") : undefined;
   const allFiles = readdirSync(migrationsDir)
     .filter((file) => file.endsWith(".sql"))
-    .sort();
-  // 用数字前缀比较（"089_x" 字典序大于 "089"，直接 <= 会漏掉边界迁移）。
-  const versionPrefix = (file: string) => file.split("_")[0] ?? "";
-  const files = until
-    ? allFiles.filter((file) => versionPrefix(file) <= until)
-    : allFiles;
-  if (until) {
-    console.log(`--until ${until}: applying ${files.length}/${allFiles.length} migrations`);
+    .map((file) => ({
+      file,
+      ordinal: migrationOrdinal(file),
+    }))
+    .sort((a, b) => a.ordinal - b.ordinal || a.file.localeCompare(b.file));
+
+  if (allFiles.length === 0) {
+    throw new Error(`no SQL migrations found in ${migrationsDir}`);
+  }
+  for (let index = 1; index < allFiles.length; index += 1) {
+    if (allFiles[index - 1]!.ordinal === allFiles[index]!.ordinal) {
+      throw new Error(
+        `duplicate migration ordinal ${allFiles[index]!.ordinal}: ${allFiles[index - 1]!.file}, ${allFiles[index]!.file}`,
+      );
+    }
   }
 
-  for (const file of files) {
-    const version = file.replace(/\.sql$/, "");
-    const sql = readFileSync(join(migrationsDir, file), "utf8");
-    const checksum = createHash("sha256").update(sql).digest("hex");
-    const existing = applied.get(version);
-    if (existing) {
-      if (existing !== checksum) {
-        throw new Error(
-          `migration ${file} was modified after being applied (checksum mismatch)`,
-        );
-      }
-      console.log(`skip ${file}`);
-      continue;
-    }
+  const untilIndex = process.argv.indexOf("--until");
+  const untilValue =
+    untilIndex >= 0 ? (process.argv[untilIndex + 1] ?? "") : undefined;
+  if (untilValue !== undefined && !/^\d+$/.test(untilValue)) {
+    throw new Error(`--until must be a numeric migration prefix (got "${untilValue}")`);
+  }
+  const until = untilValue === undefined ? undefined : Number(untilValue);
 
-    const client = await pool.connect();
+  const migrations: MigrationFile[] = allFiles.map(({ file, ordinal }) => {
+    const sql = readFileSync(join(migrationsDir, file), "utf8");
+    return {
+      file,
+      version: file.replace(/\.sql$/, ""),
+      ordinal,
+      checksum: createHash("sha256").update(sql).digest("hex"),
+      sql,
+    };
+  });
+
+  const { rows } = await client.query<{
+    version: string;
+    filename: string;
+    checksum: string;
+  }>(
+    "SELECT version, filename, checksum FROM schema_migrations ORDER BY version",
+  );
+  const applied = new Map(rows.map((row) => [row.version, row]));
+
+  // Refuse to run an older checkout against a database containing migrations
+  // that this checkout cannot identify. Also verify every applied checksum,
+  // not just files selected by --until.
+  const knownVersions = new Set(migrations.map((migration) => migration.version));
+  const unknown = [...applied.keys()].filter((version) => !knownVersions.has(version));
+  if (unknown.length > 0) {
+    throw new Error(
+      `database contains migration(s) absent from this checkout: ${unknown.join(", ")}`,
+    );
+  }
+  for (const migration of migrations) {
+    const existing = applied.get(migration.version);
+    if (existing && existing.checksum !== migration.checksum) {
+      throw new Error(
+        `migration ${migration.file} was modified after being applied (checksum mismatch)`,
+      );
+    }
+  }
+
+  const highestAppliedOrdinal = Math.max(
+    0,
+    ...migrations
+      .filter((migration) => applied.has(migration.version))
+      .map((migration) => migration.ordinal),
+  );
+  const gaps = migrations
+    .filter((migration) =>
+      migration.ordinal < highestAppliedOrdinal && !applied.has(migration.version),
+    )
+    .map((migration) => migration.version);
+  if (gaps.length > 0) {
+    throw new Error(
+      `schema_migrations is not a contiguous prefix; missing earlier migration(s): ${gaps.join(", ")}`,
+    );
+  }
+  if (until !== undefined && highestAppliedOrdinal > until) {
+    throw new Error(
+      `database already contains migration prefix ${highestAppliedOrdinal}, which is newer than --until ${until}`,
+    );
+  }
+
+  const pending = migrations.filter(
+    (migration) =>
+      !applied.has(migration.version) &&
+      (until === undefined || migration.ordinal <= until),
+  );
+  if (until !== undefined) {
+    const selected = migrations.filter((migration) => migration.ordinal <= until);
+    console.log(
+      `--until ${until}: applying ${pending.length} pending of ${selected.length} selected / ${migrations.length} total migrations`,
+    );
+  }
+
+  for (const migration of pending) {
+    await client.query("BEGIN");
     try {
-      await client.query("BEGIN");
-      await client.query(sql);
+      const executableSql = stripOuterTransactionEnvelope(
+        migration.sql,
+        migration.file,
+      );
+      await client.query(executableSql);
       await client.query(
         `INSERT INTO schema_migrations (version, filename, checksum)
          VALUES ($1,$2,$3)`,
-        [version, file, checksum],
+        [migration.version, migration.file, migration.checksum],
       );
       await client.query("COMMIT");
-      console.log(`applied ${file}`);
+      console.log(`applied ${migration.file}`);
     } catch (error) {
-      await client.query("ROLLBACK");
+      await rollbackQuietly(client);
       throw error;
-    } finally {
-      client.release();
     }
   }
-  console.log("migrations complete");
+
+  console.log(
+    `migrations complete (applied ${pending.length}; database at ${Math.max(highestAppliedOrdinal, ...pending.map((migration) => migration.ordinal))})`,
+  );
 } finally {
+  if (lockAcquired) {
+    try {
+      await client.query(MIGRATION_UNLOCK_SQL);
+    } catch {
+      // If the connection is already broken, PostgreSQL releases the
+      // session-level advisory lock when the backend exits.
+    }
+  }
+  client.release();
   await pool.end();
 }
