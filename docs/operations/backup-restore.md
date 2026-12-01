@@ -20,7 +20,7 @@ npm run drill:backup-restore
 
 最新逐项验收范围与边界见 [2026-12-01 最新迁移备份/恢复 runbook](../runbooks/backup-restore-drill-2026-12-01.md)。本次最新基线的 CI 结果应以该 runbook/PR 对应的 GitHub Actions 结果为准；历史演练不能替代当前基线。
 
-## 最近一次已记录演练（2026-11-27）
+## 历史演练记录（2026-11-27；不是当前发布基线）
 
 - PostgreSQL 16；迁移基线 **001–121**。
 - 122 号迁移在演练时已存在于仓库，但脚本显式以 `DRILL_MAX_MIGRATION=121` 排除；因此该演练**不覆盖 122**。
@@ -43,13 +43,15 @@ npm run drill:backup-restore
 1. 从空库应用全部迁移并校验 manifest/checksum；
 2. 从上一生产版本执行 upgrade path；
 3. 进行全新数据库 restore drill，并验证账本、审计链、GL 平衡、RLS 和关键业务数据；
-4. 演练基线必须与候选 release 的**最高 migration 一致**。若发布候选包含 122，必须重新执行：
+4. 演练基线必须与候选 release 的**最高 migration 一致**。当前脚本默认自动选择仓库中的最高 migration，标准执行为：
 
 ```bash
-DRILL_MAX_MIGRATION=122 bash scripts/backup-restore-drill.sh
+npm run drill:backup-restore
 ```
 
-5. 将演练日志、快照 ID、源/目标版本、checksum、恢复库验证结果和负责人归档。不能用旧的 121 基线记录替代 122。
+仅在明确验证历史迁移截点时才设置 DRILL_MAX_MIGRATION。不能用旧的 001–121 / 122 演练记录替代当前候选的最新迁移恢复结果。
+
+5. 将演练日志、快照 ID、源/目标版本、checksum、恢复库验证结果和负责人归档；并将生产规模 WAL/PITR 演练证据独立归档。
 
 ## 生产建议
 
