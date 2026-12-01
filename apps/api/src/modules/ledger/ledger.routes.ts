@@ -448,23 +448,17 @@ export function registerLedgerRoutes(deps: {
   app.post("/api/v1/incentive-award-batches/:id/payments", async (request, reply) => {
     requireRoles(request, "finance");
     const body = parse(recordIncentiveAwardPaymentsSchema, request.body);
-    return withSettlementGoExecution(
+    const result = await withSettlementGoExecution(
       request,
       platformStore,
       "INCENTIVE_AWARD",
-      async () => {
-        const result = await platformStore.recordIncentiveAwardPayments({
+      async () =>
+        platformStore.recordIncentiveAwardPayments({
           tenantId: tenantOf(request),
           batchId: idOf(request),
           actorPersonId: ownPersonId(request) ?? "system",
           payments: body.payments,
-        });
-        countEvent("award_payments_recorded");
-        // 纯幂等重放（没有任何新回执）返回 200，新落库返回 201。
-        return reply
-          .status(result.createdPaymentIds.length > 0 ? 201 : 200)
-          .send(data(result, request));
-      },
+        }),
       async () => {
         const batch = await platformStore.getIncentiveAwardBatch(
           tenantOf(request),
@@ -487,6 +481,13 @@ export function registerLedgerRoutes(deps: {
         return { currency: batch.currency, legalEntityRefs };
       },
     );
+    // Do not send a successful HTTP response or increment success metrics
+    // until the GO transaction has committed.
+    countEvent("award_payments_recorded");
+    // 纯幂等重放（没有任何新回执）返回 200，新落库返回 201。
+    return reply
+      .status(result.createdPaymentIds.length > 0 ? 201 : 200)
+      .send(data(result, request));
   });
 
   // 对账响应 = 行级已付/未付/差异 + GL 完整性 + 历史支付回执 payments。
@@ -555,11 +556,7 @@ export function registerLedgerRoutes(deps: {
           batch.id,
           `lines=${batch.lineCount}`,
         );
-        return reply
-          .header("content-type", "text/csv; charset=utf-8")
-          .header("content-disposition", `attachment; filename="${batch.batchNo}.csv"`)
-          .headers(exportHeaders(request, csv, "CONFIDENTIAL_PAYROLL"))
-          .send(csv);
+        return csv;
       },
       async () => {
         guardedBatch = await platformStore.getIncentiveAwardBatch(
@@ -575,6 +572,11 @@ export function registerLedgerRoutes(deps: {
         return { currency: guardedBatch.currency, legalEntityRefs };
       },
     );
+    return reply
+      .header("content-type", "text/csv; charset=utf-8")
+      .header("content-disposition", `attachment; filename="${guardedBatch!.batchNo}.csv"`)
+      .headers(exportHeaders(request, csv, "CONFIDENTIAL_PAYROLL"))
+      .send(csv);
   });
   };
 }
