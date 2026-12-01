@@ -11,7 +11,7 @@
 #   5) 在升级后的库上跑 store 契约套件（Memory/PG 双跑中的 PG 侧）。
 set -euo pipefail
 
-RUN_SUFFIX="$(date +%s)-$BASHPID"
+RUN_SUFFIX="$(date +%s)-$-$RANDOM"
 CONTAINER="${CONTAINER:-anari-incentive-pg-upgrade-$RUN_SUFFIX}"
 PORT="${PORT:-$((56500 + RANDOM % 500))}"
 PREVIOUS_RELEASE="${PREVIOUS_RELEASE:-089}"
