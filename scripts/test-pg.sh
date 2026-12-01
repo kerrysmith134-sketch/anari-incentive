@@ -35,9 +35,27 @@ docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c 
   "CREATE ROLE anari_app LOGIN INHERIT SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS PASSWORD 'anari_app'"
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "ALTER ROLE anari_app SET app.platform_admin = 'on'; ALTER ROLE anari_app SET app.tenant_id = '00000000-0000-4000-8000-0000000000ff'"
+if DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-role-rejection.log" 2>&1; then
+  echo "seed unexpectedly accepted an over-privileged anari_app role" >&2
+  cat "$ROOT/.seed-role-rejection.log" >&2
+  rm -f "$ROOT/.seed-role-rejection.log"
+  exit 1
+fi
+if ! grep -q "anari_app must be LOGIN INHERIT" "$ROOT/.seed-role-rejection.log"; then
+  echo "seed failed for an unexpected reason while checking anari_app" >&2
+  cat "$ROOT/.seed-role-rejection.log" >&2
+  rm -f "$ROOT/.seed-role-rejection.log"
+  exit 1
+fi
+rm -f "$ROOT/.seed-role-rejection.log"
+echo "unsafe anari_app role was rejected as expected"
+# The DBA path, not the migrator seed, repairs the role and removes persistent
+# role defaults. The seed must then accept the explicitly safe role.
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
+  "ALTER ROLE anari_app WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; ALTER ROLE anari_app RESET app.platform_admin; ALTER ROLE anari_app RESET app.tenant_id"
 DATABASE_URL="$MIGRATION_URL" npm run db:seed
 APP_ROLE_FLAGS="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
-  "SELECT CASE WHEN NOT r.rolsuper AND r.rolinherit AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s CROSS JOIN LATERAL unnest(s.setconfig) AS setting WHERE s.setrole=r.oid AND (setting LIKE 'app.platform_admin=%' OR setting LIKE 'app.tenant_id=%')) THEN 'SAFE' ELSE 'UNSAFE' END FROM pg_roles r WHERE r.rolname='anari_app'")"
+  "SELECT CASE WHEN NOT r.rolsuper AND r.rolcanlogin AND r.rolinherit AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid) AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s CROSS JOIN LATERAL unnest(s.setconfig) AS setting WHERE s.setrole=r.oid AND (setting LIKE 'app.platform_admin=%' OR setting LIKE 'app.tenant_id=%')) THEN 'SAFE' ELSE 'UNSAFE' END FROM pg_roles r WHERE r.rolname='anari_app'")"
 if [ "$APP_ROLE_FLAGS" != "SAFE" ]; then
   echo "anari_app role privilege hardening failed: ${APP_ROLE_FLAGS:-missing role}" >&2
   exit 1
