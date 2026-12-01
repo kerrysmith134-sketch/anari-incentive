@@ -41,7 +41,11 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin main:refs/remotes/origin/main
+          # checkout fetch-depth: 0 provides complete history and remote refs.
+          if ! git show-ref --verify --quiet refs/remotes/origin/main; then
+            echo "::error::origin/main was not fetched; refusing release."
+            exit 1
+          fi
           if ! git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main; then
             echo "::error::Refusing to publish: the tagged commit is not contained in origin/main."
             exit 1
