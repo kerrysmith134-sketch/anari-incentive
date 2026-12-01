@@ -261,15 +261,21 @@ PR #17 HEAD `8a7b84713b28544e353ccb93ba8f0707020dbaa5` 的 CI run [46737927281](
 - PG upgrade：从 89 迁移升级到 133；并发迁移 runner 只产生一条迁移记录，失败 DDL 与 checksum ledger 原子回滚。
 - source/restore：101 个 schema/data fingerprints 完全一致；比较 33 张代表性表。
 - 恢复后 schema：151 tables、147 RLS policies、147 FORCE-RLS tables、42 triggers。
-- 资金/来源验证（PR #17 历史 HEAD）：GL debit/credit 均为 3060.000000；JEV、amount-ledger hash chain、award payment reconciliation、settlement line contract/legal-entity provenance、D-07 事件链及法人来源记录均已恢复。**后续代码审查发现该历史 fixture 实际执行了 FINANCE / MANAGEMENT / LEGAL 三阶段批准，形成合成 APPROVED GO（没有执行付款），与文档的 REQUESTED-only / no-active-GO 边界不一致。当前整合候选已修正为单个 REQUESTED 事件，并在恢复后核验事件 hash、完整请求 payload、Pilot 绑定及 active GO 为空；该修复仍待当前 HEAD 的 CI 实证。**
-- RLS 实测（PR #17 历史 HEAD）：已证明 `gl_journals` 本租户可见、外租户不可见，且 `anari_app BYPASSRLS=false`。后续审查发现恢复脚本未逐表验证 settlement/D-07 RLS；当前整合候选已新增 `settlement_lines`、`settlement_go_decisions`、`settlement_go_events`、`pilot_acceptance_runs` 的本租户正向和外租户零行断言，仍待当前 HEAD 的 CI 实证。
+- 资金/来源验证（PR #17 历史 HEAD）：GL debit/credit 均为 3060.000000；JEV、amount-ledger hash chain、award payment reconciliation、settlement line contract/legal-entity provenance、D-07 事件链及法人来源记录均已恢复。**后续代码审查发现该历史 fixture 实际执行了 FINANCE / MANAGEMENT / LEGAL 三阶段批准，形成合成 APPROVED GO（没有执行付款），与文档的 REQUESTED-only / no-active-GO 边界不一致。当前整合 HEAD `d7d2a951da1cec1f2c279df95204afdfbd877ca4` 已通过 CI run [46757052434](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46757052434)：恢复验证确认仅一条 REQUESTED 事件、完整 event hash/request payload/Pilot 绑定一致、PENDING equity exercise 未批准，且 `activeGO=false`。**
+- RLS 实测（PR #17 历史 HEAD）：已证明 `gl_journals` 本租户可见、外租户不可见，且 `anari_app BYPASSRLS=false`。后续审查发现恢复脚本未逐表验证 settlement/D-07 RLS；当前整合候选已新增 `settlement_lines`、`settlement_go_decisions`、`settlement_go_events`、`pilot_acceptance_runs` 的本租户正向和外租户零行断言，已由当前整合 HEAD `d7d2a951` 的同一恢复演练实际通过。
 - 恢复后的数据库触发器拒绝修改已确认奖金行、结算来源、Pilot 快照、D-07 事件与授权范围，以及 Equity/Bounty/Strategic Pool 法人绑定。
 
 逻辑 dump 到恢复库可查询的样本观测约 1.010s，仅是该合成数据集的实验结果，不是生产 RTO。该演练不包含 WAL 归档，也不能证明 PITR、异地备份、生产数据规模 RPO/RTO。
 
 ### 9.4 当前整合候选 HEAD 的证据边界
 
-以上 PASS 证据来自 PR #17 的 HEAD `8a7b847`。其 Dockerfile、workflow、迁移 runner、升级测试和最新 schema restore 文件已按路径移植到 `integration/auditable-go-base-regressions-2026-12-01`，但移植后的候选 HEAD 必须重新执行完整 CI 和 Security；不得继承 PR #17 的绿色状态。
+PR #17 的历史证据来自 HEAD `8a7b847`，不能替代当前整合 HEAD 的实测。当前整合 HEAD `d7d2a951da1cec1f2c279df95204afdfbd877ca4` 已独立完成完整 CI 与 Security：
+- CI [46757052434](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46757052434)：typecheck、unit、migration manifest、compose config、PG integration、PG upgrade（89→133）、full-schema backup/restore、Playwright E2E 全部 PASS。
+- Security [46757049691](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46757049691)：lockfile/npm audit、workflow gate coverage、Docker build 与 Trivy fixable HIGH/CRITICAL 扫描全部 PASS。
+- 最新恢复演练：133/133 migrations；101 个 schema/data fingerprints 一致；33 张代表性表；151 tables、147 RLS policies、147 FORCE-RLS tables、42 triggers；GL debit/credit 均为 3060.000000。
+- D-07 恢复为单条 REQUESTED 事件，完整 hash/scope/Pilot 绑定通过，active GO 为空；RLS 在 `gl_journals`、`settlement_lines`、`settlement_go_decisions`、`settlement_go_events`、`pilot_acceptance_runs` 五张表全部通过本租户可见/外租户零行断言。
+
+恢复库可查询样本观测约 2.286 秒，仅是合成数据集指标，不是生产 RTO。该演练不包含 WAL 归档，不能证明 PITR、异地备份或生产规模 RPO/RTO。
 
 2026-11-27 的旧漏洞清单是历史基线，不再代表 2026-12-01 的实际扫描结果。若后续扫描重新发现同等级问题，仍必须按本节门禁阻断，不得通过降低阈值或跳过目录放行。
 
