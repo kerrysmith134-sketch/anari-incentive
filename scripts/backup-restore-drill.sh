@@ -978,64 +978,8 @@ fi
 
 # 6d. amount_ledger full hash recompute with the application's own function.
 CURRENT_STEP="verify amount_ledger hash chain"
-cat > "$WORKDIR/verify-ledger.ts" <<'TS'
-import { Pool } from "pg";
-import { hashLedgerEntry } from "@anari/ledger";
-
-function normalizeAmount(value: string): string {
-  const negative = value.startsWith("-");
-  const unsigned = negative ? value.slice(1) : value;
-  const [whole, fraction = ""] = unsigned.split(".");
-  const normalized = `${whole}.${(fraction + "000000").slice(0, 6)}`;
-  const isZero = /^0+$/.test(normalized.replace(".", ""));
-  return negative && !isZero ? `-${normalized}` : normalized;
-}
-
-async function main() {
-  const tenantId = "00000000-0000-4000-8000-000000000001";
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-  try {
-    const { rows } = await pool.query(
-      "SELECT * FROM amount_ledger WHERE tenant_id=$1 ORDER BY ledger_seq",
-      [tenantId],
-    );
-    let prevHash = "GENESIS";
-    for (const row of rows) {
-      if (row.prev_hash !== prevHash) {
-        throw new Error(`prev_hash mismatch at ${row.id}`);
-      }
-      const recomputed = hashLedgerEntry({
-        id: row.id,
-        tenantId: row.tenant_id,
-        personId: row.person_id,
-        cycleId: row.cycle_id,
-        calculationRunId: row.calculation_run_id,
-        calculationLineId: row.calculation_line_id ?? undefined,
-        entryType: row.entry_type,
-        amount: normalizeAmount(String(row.amount)),
-        currency: row.currency,
-        sourceEntryId: row.source_entry_id ?? undefined,
-        idempotencyKey: row.idempotency_key,
-        prevHash: row.prev_hash,
-        createdAt: new Date(row.created_at).toISOString(),
-      });
-      if (recomputed !== row.entry_hash) {
-        throw new Error(`entry_hash mismatch at ${row.id}`);
-      }
-      prevHash = row.entry_hash;
-    }
-    console.log(`amount_ledger chain OK: ${rows.length} entries`);
-  } finally {
-    await pool.end();
-  }
-}
-void main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
-TS
-if NODE_PATH="$ROOT/node_modules" DATABASE_URL="$DST_URL" \
-  "$TSX" "$WORKDIR/verify-ledger.ts" > "$WORKDIR/ledger.log" 2>&1; then
+if DATABASE_URL="$DST_URL" npx tsx scripts/backup-restore-verify-ledger.ts \
+  > "$WORKDIR/ledger.log" 2>&1; then
   pass "amount_ledger hash chain recomputed on restored data: $(tail -1 "$WORKDIR/ledger.log")"
 else
   fail "amount_ledger hash chain verification failed"
@@ -1043,50 +987,11 @@ else
 fi
 record "ledger rows: ${LEDGER_ROWS}"
 
-# D-07 must remain actively verifiable after restore. This exercises the
-# application verifier against the restored persisted pilot + approval event chain.
+# D-07 must remain actively verifiable after restore. Exercise the same
+# application-level verifier used by protected payout operations.
 CURRENT_STEP="verify restored D-07 authorization chain"
-cat > "$WORKDIR/verify-d07.ts" <<'TS'
-import { Pool } from "pg";
-import { PgPlatformStore } from "../apps/api/src/platform-store.js";
-
-const tenantId = "00000000-0000-4000-8000-000000000001";
-
-async function main() {
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-  const store = new PgPlatformStore(pool);
-  try {
-    const active = await store.getActiveSettlementGo(tenantId);
-    if (!active) throw new Error("restored D-07 decision is not active/verifiable");
-    const events = await store.listSettlementGoEvents(tenantId, active.id);
-    const expected = [
-      "REQUESTED",
-      "FINANCE_APPROVED",
-      "MANAGEMENT_APPROVED",
-      "LEGAL_APPROVED",
-    ];
-    if (events.map((event) => event.eventType).join(",") !== expected.join(",")) {
-      throw new Error("restored D-07 approval event sequence mismatch");
-    }
-    if (
-      active.legalEntityRefs.join(",") !== "ANARI_DRILL_CN" ||
-      active.currencies.join(",") !== "CNY" ||
-      !active.payoutScopes.includes("EQUITY_EXERCISE")
-    ) {
-      throw new Error("restored D-07 authorization scope mismatch");
-    }
-    console.log(`D-07 restored and verified: decision=${active.id}, events=${events.length}`);
-  } finally {
-    await pool.end();
-  }
-}
-void main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
-TS
-if NODE_PATH="$ROOT/node_modules" DATABASE_URL="$DST_URL" \
-  "$TSX" "$WORKDIR/verify-d07.ts" > "$WORKDIR/d07.log" 2>&1; then
+if DATABASE_URL="$DST_URL" npx tsx scripts/backup-restore-verify-d07.ts \
+  > "$WORKDIR/d07.log" 2>&1; then
   pass "D-07 active authorization and full approval event chain verified after restore: $(tail -1 "$WORKDIR/d07.log")"
 else
   fail "D-07 authorization/event-chain verification failed after restore"
