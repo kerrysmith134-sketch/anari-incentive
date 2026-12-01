@@ -98,14 +98,13 @@ on_error() {
   local code=$?
   printf '\n[FAIL] step "%s" failed at line %s (exit %s)\n' \
     "$CURRENT_STEP" "${BASH_LINENO[0]:-?}" "$code" | tee -a "$LOG" >&2
-  if [ -f "$WORKDIR/migrate.log" ]; then
-    printf '%s\n' '--- migrate.log (tail) ---' >&2
-    tail -15 "$WORKDIR/migrate.log" >&2 || true
-  fi
-  if [ -f "$WORKDIR/restore.log" ]; then
-    printf '%s\n' '--- restore.log (tail) ---' >&2
-    tail -15 "$WORKDIR/restore.log" >&2 || true
-  fi
+  for log_name in data.log ledger.log d07.log migrate.log restore.log; do
+    log_path="$WORKDIR/$log_name"
+    if [ -f "$log_path" ]; then
+      printf '%s\n' "--- $log_name (tail) ---" >&2
+      tail -25 "$log_path" >&2 || true
+    fi
+  done
   printf '\nRESULT: FAIL\n' | tee -a "$LOG" >&2
   exit "$code"
 }
