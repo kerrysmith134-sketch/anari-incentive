@@ -22,6 +22,9 @@ jobs:
       - run: npm run test:pg
       # NPV2-010 / AUD-018：升级路径（上一版基线 → 增量迁移）实测。
       - run: npm run test:pg-upgrade
+      # 生产恢复门禁：使用仓库最新迁移，逻辑备份→全新库恢复→D-07/法人来源/RLS复核。
+      - name: Full-schema backup and restore drill
+        run: npm run drill:backup-restore
 
 
   e2e:
