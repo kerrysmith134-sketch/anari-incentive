@@ -508,7 +508,7 @@ export function registerLedgerRoutes(deps: {
     requireRoles(request, "finance");
     let guardedBatch: Awaited<ReturnType<typeof platformStore.getIncentiveAwardBatch>> | undefined;
     assertExportAllowed(request);
-    return withSettlementGoExecution(
+    const csv = await withSettlementGoExecution(
       request,
       platformStore,
       "INCENTIVE_AWARD",
