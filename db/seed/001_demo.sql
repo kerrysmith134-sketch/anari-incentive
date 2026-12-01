@@ -101,26 +101,53 @@ COMMIT;
 
 -- Application role for RLS tests / local API. The role deliberately has
 -- NOBYPASSRLS so tenant policies actually apply.
-DO $
+DO $role_guard$
+DECLARE
+  app_role record;
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anari_app') THEN
     -- Development-only fallback. Production must pre-create anari_app with a
     -- high-entropy password from the secret manager before running this seed.
-    CREATE ROLE anari_app LOGIN PASSWORD 'anari_app';
+    CREATE ROLE anari_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
+      NOREPLICATION NOBYPASSRLS PASSWORD 'anari_app';
+  END IF;
+
+  SELECT oid, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole,
+         rolreplication, rolbypassrls
+    INTO app_role
+    FROM pg_roles
+   WHERE rolname = 'anari_app';
+
+  IF NOT FOUND OR app_role.rolsuper OR NOT app_role.rolcanlogin
+     OR NOT app_role.rolinherit OR app_role.rolcreatedb
+     OR app_role.rolcreaterole OR app_role.rolreplication
+     OR app_role.rolbypassrls THEN
+    RAISE EXCEPTION
+      'anari_app must be LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; provision it with a DBA before running seed';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_auth_members WHERE member = app_role.oid
+  ) THEN
+    RAISE EXCEPTION
+      'anari_app must not inherit memberships from other PostgreSQL roles';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM pg_db_role_setting setting_row
+      CROSS JOIN LATERAL unnest(setting_row.setconfig) AS config(setting)
+     WHERE setting_row.setrole = app_role.oid
+       AND (
+         config.setting LIKE 'app.platform_admin=%'
+         OR config.setting LIKE 'app.tenant_id=%'
+       )
+  ) THEN
+    RAISE EXCEPTION
+      'anari_app must not have persistent app.platform_admin/app.tenant_id role defaults';
   END IF;
 END
-$;
-
--- Enforce the application's RLS boundary even when the role pre-existed.
--- This deliberately does not change its password; production credentials are
--- provisioned/rotated independently and must never use the development fallback.
-ALTER ROLE anari_app
-  WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-
--- Do not inherit stale session-level tenant/elevation defaults from a
--- pre-existing role. Runtime code sets both values transaction-locally.
-ALTER ROLE anari_app RESET app.platform_admin;
-ALTER ROLE anari_app RESET app.tenant_id;
+$role_guard$;
 
 GRANT USAGE ON SCHEMA public TO anari_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anari_app;
