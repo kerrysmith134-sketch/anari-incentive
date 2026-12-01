@@ -261,7 +261,7 @@ PR #17 HEAD `8a7b84713b28544e353ccb93ba8f0707020dbaa5` 的 CI run [46737927281](
 - PG upgrade：从 89 迁移升级到 133；并发迁移 runner 只产生一条迁移记录，失败 DDL 与 checksum ledger 原子回滚。
 - source/restore：101 个 schema/data fingerprints 完全一致；比较 33 张代表性表。
 - 恢复后 schema：151 tables、147 RLS policies、147 FORCE-RLS tables、42 triggers。
-- 资金/来源验证：GL debit/credit 均为 3060.000000；JEV 记录、amount-ledger hash chain、award payment reconciliation、settlement line contract/legal-entity provenance、D-07 事件链及来源法人绑定均通过。**注意：该 PR #17 历史 HEAD 实际通过 FINANCE / MANAGEMENT / LEGAL 三阶段批准，创建了合成 APPROVED GO；这与“REQUESTED-only、无 active GO”的文档边界矛盾。当前整合候选已修正 seed/verify，只保留单个 REQUESTED 事件并要求恢复后 active GO 为空；必须以候选 HEAD 的新 CI 证明该修复。**
+- 资金/来源验证：GL debit/credit 均为 3060.000000；JEV 记录、amount-ledger hash chain、award payment reconciliation、settlement line contract/legal-entity provenance、D-07 事件链及来源法人绑定均通过。**边界纠正：PR #17 历史 HEAD 的该 fixture 实际创建了合成 APPROVED GO（没有执行付款），与 REQUESTED-only 的设计说明矛盾。当前整合候选已改为仅保留单个 REQUESTED 事件，恢复验证会重算请求事件 hash、比较全部授权字段并断言 active GO 为空；这项修复仍须以当前候选 HEAD 的 CI 通过为准。****注意：该 PR #17 历史 HEAD 实际通过 FINANCE / MANAGEMENT / LEGAL 三阶段批准，创建了合成 APPROVED GO；这与“REQUESTED-only、无 active GO”的文档边界矛盾。当前整合候选已修正 seed/verify，只保留单个 REQUESTED 事件并要求恢复后 active GO 为空；必须以候选 HEAD 的新 CI 证明该修复。**
 - RLS 实测：租户可见本租户数据，另一租户不可见；`anari_app BYPASSRLS=false`。
 - 恢复后的数据库触发器拒绝修改已确认奖金行、结算来源、Pilot 快照、D-07 事件与授权范围，以及 Equity/Bounty/Strategic Pool 法人绑定。
 
