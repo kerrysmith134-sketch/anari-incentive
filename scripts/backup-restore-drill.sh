@@ -27,7 +27,7 @@ cd "$ROOT"
 
 # Unique defaults prevent a local drill from deleting a container created by
 # another developer or another concurrent run. Callers may explicitly override.
-RUN_SUFFIX="$(date +%s)-$BASHPID"
+RUN_SUFFIX="$(date +%s)-$-$RANDOM"
 SRC_CONTAINER="${SRC_CONTAINER:-anari-backup-drill-src-$RUN_SUFFIX}"
 DST_CONTAINER="${DST_CONTAINER:-anari-backup-drill-dst-$RUN_SUFFIX}"
 SRC_DB="${SRC_DB:-anari_incentive}"
