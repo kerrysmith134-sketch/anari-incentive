@@ -69,7 +69,7 @@ new_case() {
   : > "$TMP/removals.log"
   SRC_CONTAINER="anari-drill-src-test"
   DST_CONTAINER="anari-drill-dst-test"
-  source "$ROOT/scripts/backup-restore-container-ownership.sh"
+  source "$ROOT/scripts/docker-container-ownership.sh"
 }
 
 assert_no_removals() {
@@ -104,9 +104,10 @@ assert_no_removals
 # fails. Because this process never received a successful run result, cleanup
 # must not remove the concurrent actor's container.
 new_case
-drill_assert_container_name_available "$SRC_CONTAINER"
-printf '%s\n' "$SRC_CONTAINER" > "$MOCK_DOCKER_RACE"
-if docker run -d --name "$SRC_CONTAINER" postgres:16 >/dev/null 2>&1; then
+PG_UPGRADE_CONTAINER="anari-incentive-pg-upgrade"
+drill_assert_container_name_available "$PG_UPGRADE_CONTAINER"
+printf '%s\n' "$PG_UPGRADE_CONTAINER" > "$MOCK_DOCKER_RACE"
+if docker run -d --name "$PG_UPGRADE_CONTAINER" postgres:16 >/dev/null 2>&1; then
   echo "race simulation unexpectedly created a container" >&2
   exit 1
 fi
@@ -116,16 +117,18 @@ assert_no_removals
 # Successful source/restore containers are owned and are the only names
 # cleanup may remove.
 new_case
-for name in "$SRC_CONTAINER" "$DST_CONTAINER"; do
+PG_TEST_CONTAINER="anari-incentive-pg-test"
+PG_UPGRADE_CONTAINER="anari-incentive-pg-upgrade"
+for name in "$SRC_CONTAINER" "$DST_CONTAINER" "$PG_TEST_CONTAINER" "$PG_UPGRADE_CONTAINER"; do
   drill_assert_container_name_available "$name"
   container_id="$(docker run -d --name "$name" postgres:16)"
   drill_mark_container_created "$name" "$container_id"
 done
 drill_cleanup_owned_containers
-grep -Fxq "mock-container-id-$SRC_CONTAINER" "$TMP/removals.log"
-grep -Fxq "mock-container-id-$DST_CONTAINER" "$TMP/removals.log"
-! grep -Fxq "$SRC_CONTAINER" "$TMP/removals.log"
-! grep -Fxq "$DST_CONTAINER" "$TMP/removals.log"
-[ "$(wc -l < "$TMP/removals.log" | tr -d ' ')" = "2" ]
+for name in "$SRC_CONTAINER" "$DST_CONTAINER" "$PG_TEST_CONTAINER" "$PG_UPGRADE_CONTAINER"; do
+  grep -Fxq "mock-container-id-$name" "$TMP/removals.log"
+  ! grep -Fxq "$name" "$TMP/removals.log"
+done
+[ "$(wc -l < "$TMP/removals.log" | tr -d ' ')" = "4" ]
 
-echo "backup restore container ownership contract OK"
+echo "Docker container ownership contract OK"
