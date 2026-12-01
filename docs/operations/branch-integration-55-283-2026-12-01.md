@@ -151,6 +151,24 @@ The PR #17 historical head `8a7b84713b28544e353ccb93ba8f0707020dbaa5` did pass i
 
 The latest integration branch HEAD must have its own completed CI and Security workflow runs. A canceled or pending workflow, or a green run attached to an earlier SHA, is not a pass for the latest HEAD. In particular, do not carry forward the PR #17 Trivy result after changing the Dockerfile/workflow or the PR #17 restore result after changing the seed/verifier/RLS checks.
 
+### Current completed candidate verification (2026-12-01)
+
+The exact integration HEAD `d7d2a951da1cec1f2c279df95204afdfbd877ca4` has now completed both workflows successfully:
+
+- CI [46757052434](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46757052434): `npm ci`, workflow/shell validation, typecheck, unit tests (1,889 passed / 124 skipped), migration manifest, Compose config, PostgreSQL integration, PostgreSQL upgrade, full-schema backup/restore and Playwright E2E all PASS.
+- Security [46757049691](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46757049691): CI gate coverage, lockfile integrity, `npm audit --audit-level=high`, Docker build and Trivy fixable HIGH/CRITICAL scan all PASS.
+
+The exact restore log confirms:
+
+- 133/133 migrations applied and restored; 101 schema/data fingerprints identical; 33 representative tables compared.
+- 151 tables, 147 RLS policies, 147 FORCE-RLS tables and 42 triggers.
+- GL debit/credit both 3060.000000; amount-ledger/audit/JEV/award-payment/source-provenance verification passed.
+- D-07 has one REQUESTED event; event hash, complete request scope and Pilot binding match; the synthetic equity exercise stays PENDING; `getActiveSettlementGo() === null`.
+- Post-restore RLS behavior passed for `gl_journals`, `settlement_lines`, `settlement_go_decisions`, `settlement_go_events` and `pilot_acceptance_runs`: tenant rows visible, foreign-tenant rows zero; `anari_app BYPASSRLS=false`.
+- Logical dump-to-queryable sample observation was 2.286s on the synthetic dataset only. The drill had no WAL archive and is not evidence of production PITR, offsite recovery or production-scale RPO/RTO.
+
+This completes the repository-level CI/security/restore acceptance for this integration HEAD. It does **not** authorize a merge, production deployment or real settlement GO: production OIDC/secret injection, DBA role provisioning, live database connection budget, encrypted offsite/WAL-PITR restore, production-scale recovery and data-aware release rollback/cutover still need environment-specific rehearsal and approval.
+
 ### Release decision
 
 The branch remains an integration candidate only. Do not merge it to `main`, deploy it to production, or activate real settlement GO until the exact candidate HEAD passes:
