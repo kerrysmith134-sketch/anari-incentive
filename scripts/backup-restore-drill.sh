@@ -18,7 +18,7 @@
 #
 # 依赖：docker、node（仓库 node_modules 已安装）、python3（可选，用于毫秒计时）
 # 说明：这是逻辑备份演练，不包含 WAL 归档；RPO/RTO 口径见
-#       docs/runbooks/backup-restore-drill-2026-11-27.md。
+#       docs/runbooks/backup-restore-drill-2026-12-01.md。
 # =============================================================================
 set -Eeuo pipefail
 
@@ -477,7 +477,7 @@ SQL
 # 1. preflight
 # ---------------------------------------------------------------------------
 DRILL_START_MS=$(now_ms)
-section "ANARI backup/restore drill — baseline 001–${MAX_MIGRATION}"
+section "ANARI backup/restore drill — latest migration auto-detected"
 say "workspace:        $ROOT"
 say "postgres image:   $PG_IMAGE"
 say "source container: $SRC_CONTAINER"
@@ -839,6 +839,8 @@ pre_count financial_facts 2
 pre_count gl_journals 2
 pre_count gl_journal_lines 5
 pre_count incentive_award_batches 1
+pre_count incentive_award_lines 2
+pre_count incentive_award_source_reservations 2
 pre_count incentive_award_payments 2
 pre_count decision_cases 1
 pre_count decision_records 1
