@@ -44,6 +44,9 @@ export function validateRuntimeConfig(
     if (!env.OIDC_ISSUER) {
       fatal.push("AUTH_MODE=oidc requires OIDC_ISSUER");
     }
+    if (!env.OIDC_AUDIENCE) {
+      fatal.push("AUTH_MODE=oidc requires OIDC_AUDIENCE");
+    }
     if (!env.OIDC_JWKS_URL) {
       fatal.push("AUTH_MODE=oidc requires OIDC_JWKS_URL");
     }
