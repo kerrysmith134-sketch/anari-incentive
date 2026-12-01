@@ -4,7 +4,9 @@
 : "${DST_CONTAINER:?DST_CONTAINER must be set before sourcing container ownership helpers}"
 
 SRC_CONTAINER_CREATED=0
+SRC_CONTAINER_ID=""
 DST_CONTAINER_CREATED=0
+DST_CONTAINER_ID=""
 
 drill_assert_container_name_available() {
   local name="$1"
@@ -16,10 +18,20 @@ drill_assert_container_name_available() {
 }
 
 drill_mark_container_created() {
-  local name="$1"
+  local name="$1" container_id="$2"
+  if [ -z "$container_id" ]; then
+    printf '[FAIL] docker run returned an empty container ID for: %s\n' "$name" >&2
+    return 1
+  fi
   case "$name" in
-    "$SRC_CONTAINER") SRC_CONTAINER_CREATED=1 ;;
-    "$DST_CONTAINER") DST_CONTAINER_CREATED=1 ;;
+    "$SRC_CONTAINER")
+      SRC_CONTAINER_CREATED=1
+      SRC_CONTAINER_ID="$container_id"
+      ;;
+    "$DST_CONTAINER")
+      DST_CONTAINER_CREATED=1
+      DST_CONTAINER_ID="$container_id"
+      ;;
     *)
       printf '[FAIL] refusing to claim unregistered drill container: %s\n' "$name" >&2
       return 1
@@ -28,12 +40,16 @@ drill_mark_container_created() {
 }
 
 drill_cleanup_owned_containers() {
+  # Remove immutable Docker IDs, not names. If another actor deletes and reuses
+  # a name after our successful run, cleanup cannot remove that replacement.
   if [ "$SRC_CONTAINER_CREATED" = "1" ]; then
-    docker rm -f "$SRC_CONTAINER" >/dev/null 2>&1 || true
+    docker rm -f "$SRC_CONTAINER_ID" >/dev/null 2>&1 || true
     SRC_CONTAINER_CREATED=0
+    SRC_CONTAINER_ID=""
   fi
   if [ "$DST_CONTAINER_CREATED" = "1" ]; then
-    docker rm -f "$DST_CONTAINER" >/dev/null 2>&1 || true
+    docker rm -f "$DST_CONTAINER_ID" >/dev/null 2>&1 || true
     DST_CONTAINER_CREATED=0
+    DST_CONTAINER_ID=""
   fi
 }
