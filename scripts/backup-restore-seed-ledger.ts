@@ -15,6 +15,7 @@ const rows = [
     sourceEntryId: null,
     idempotencyKey: "drill-ledger-1",
     status: "PROVISIONAL" as const,
+    lockedAt: null,
   },
   {
     id: "00000000-0000-4000-8000-000000000051",
@@ -23,6 +24,7 @@ const rows = [
     sourceEntryId: "00000000-0000-4000-8000-000000000050",
     idempotencyKey: "drill-ledger-2",
     status: "PROVISIONAL" as const,
+    lockedAt: null,
   },
   {
     id: "00000000-0000-4000-8000-000000000052",
@@ -31,6 +33,8 @@ const rows = [
     sourceEntryId: null,
     idempotencyKey: "drill-settlement-source",
     status: "LOCKED" as const,
+    // DB CHECK: LOCKED entries must carry the actual lock timestamp.
+    lockedAt: createdAt,
   },
 ];
 
@@ -61,8 +65,8 @@ async function main(): Promise<void> {
         `INSERT INTO amount_ledger
            (id, tenant_id, person_id, cycle_id, calculation_run_id, entry_type,
             amount, currency, status, source_entry_id, idempotency_key,
-            entry_hash, prev_hash, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'CNY',$13,$8,$9,$10,$11,$12)`,
+            entry_hash, prev_hash, created_at, locked_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'CNY',$13,$8,$9,$10,$11,$12,$14)`,
         [
           row.id,
           tenantId,
@@ -77,6 +81,7 @@ async function main(): Promise<void> {
           prevHash,
           createdAt,
           row.status,
+          row.lockedAt,
         ],
       );
       prevHash = entryHash;
