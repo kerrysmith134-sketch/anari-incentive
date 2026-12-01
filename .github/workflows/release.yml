@@ -134,10 +134,10 @@ jobs:
           echo "候选镜像: $IMAGE:$CANDIDATE_TAG"
           echo "候选 digest: $digest"
 
-      - name: Release gate — scan exact candidate image (fixable HIGH/CRITICAL)
+      - name: Release gate — scan exact immutable candidate digest (fixable HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ${{ env.IMAGE }}:${{ env.CANDIDATE_TAG }}
+          image-ref: ${{ env.IMAGE }}@${{ env.DIGEST }}
           format: table
           output: trivy-release.txt
           severity: HIGH,CRITICAL
