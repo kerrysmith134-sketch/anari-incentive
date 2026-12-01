@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
 
+# Push and pull_request events for the same feature branch share one group.
+# Keep only the newest HEAD to avoid running stale queued validations.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
