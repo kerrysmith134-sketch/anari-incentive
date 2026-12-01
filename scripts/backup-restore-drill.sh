@@ -1179,10 +1179,10 @@ say "RPO:                point-in-time of the logical dump (no WAL archive in th
 say "RTO (this dataset): $(fmt_ms "$BACKUP_TO_QUERYABLE_MS") backup→queryable, excluding offsite copy and production data volume"
 
 if [ "$FAILURES" -eq 0 ]; then
-  printf '\nRESULT: PASS — %s migrated, dumped, restored and verified.\\n' "$EXPECTED_MIGRATIONS"
+  printf '\nRESULT: PASS — %s migrated, dumped, restored and verified.\n' "$EXPECTED_MIGRATIONS"
   printf 'Evidence: %s representative tables compared, %s RLS policies, %s triggers, GL debit=%s credit=%s.\n' \
     "$ROWS_CHECKED" "$RLS_POLICIES" "$TRIGGERS" "$GL_DEBIT" "$GL_CREDIT"
   exit 0
 fi
-printf '\nRESULT: FAIL — %s check(s) failed.\\n' "$FAILURES"
+printf '\nRESULT: FAIL — %s check(s) failed.\n' "$FAILURES"
 exit 1
