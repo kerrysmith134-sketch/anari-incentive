@@ -22,6 +22,9 @@ jobs:
       - run: npm run test:pg
       # NPV2-010 / AUD-018：升级路径（上一版基线 → 增量迁移）实测。
       - run: npm run test:pg-upgrade
+      # NPV2-034：完整迁移头（默认 001–133）的逻辑备份、全新库恢复、
+      # schema/数据指纹、财务链与 RLS/来源触发器实测。
+      - run: npm run drill:backup-restore
 
 
   e2e:
