@@ -150,17 +150,6 @@ jobs:
         if: always()
         run: cat trivy-release.txt 2>/dev/null || echo "no release Trivy report produced"
 
-      - name: Promote scanned digest to immutable release tags
-        run: |
-          set -euo pipefail
-          test -n "$DIGEST" || { echo "::error::候选 digest 缺失"; exit 1; }
-          docker buildx imagetools create \
-            --tag "$IMAGE:$VERSION" \
-            --tag "$IMAGE:sha-${GITHUB_SHA::12}" \
-            "$IMAGE@$DIGEST"
-          echo "已提升经 Trivy 扫描的同一 digest: $IMAGE@$DIGEST"
-          echo "release tags: $IMAGE:$VERSION, $IMAGE:sha-${GITHUB_SHA::12}"
-
       - name: Install syft
         uses: anchore/sbom-action/download-syft@v0.24.4
 
@@ -232,6 +221,19 @@ jobs:
             trivy-release.txt
           retention-days: 90
           if-no-files-found: error
+
+      # Publish official tags only after every security artifact and signature
+      # has been generated and uploaded successfully.
+      - name: Promote scanned and signed digest to immutable release tags
+        run: |
+          set -euo pipefail
+          test -n "$DIGEST" || { echo "::error::候选 digest 缺失"; exit 1; }
+          docker buildx imagetools create \
+            --tag "$IMAGE:$VERSION" \
+            --tag "$IMAGE:sha-${GITHUB_SHA::12}" \
+            "$IMAGE@$DIGEST"
+          echo "已提升经 Trivy 扫描并完成签名的同一 digest: $IMAGE@$DIGEST"
+          echo "release tags: $IMAGE:$VERSION, $IMAGE:sha-${GITHUB_SHA::12}"
 
       - name: Job summary
         run: |
