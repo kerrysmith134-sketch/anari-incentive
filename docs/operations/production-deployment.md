@@ -26,6 +26,7 @@
 | `RATE_LIMIT_PER_MINUTE` | 建议 | 单副本限流;多副本在网关层做共享限流 |
 | `REQUIRE_APPROVAL_FOR` | 按治理 | 强制审批的动作清单 |
 | `ENFORCE_BUDGET_POOLS` | 按治理 | FORMAL 计算强制预算池 |
+| `SETTLEMENT_EXECUTION_POOL_MAX` | 可选 | 结算执行专用连接池上限，1–32，默认 4；纳入 API 副本总连接预算 |
 | `WEBHOOK_SECRET_<SOURCE>` / `WEBHOOK_SCHEME_<SOURCE>` | 按集成 | webhook 验签 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | 可选 | OTLP 追踪导出 |
 | worker:`WORKER_TOKEN` 或 `OIDC_TOKEN_URL`+`OIDC_CLIENT_ID`+`OIDC_CLIENT_SECRET` | ✅ | worker 调 API 的凭证;token 的 tenant claim 必须匹配 `TENANT_ID` |
@@ -98,12 +99,40 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 
 ## 6. 升级与回滚
 
-1. 新版本镜像先跑迁移任务(向前兼容的迁移;迁移 runner 拒绝已被修改的
-   已应用文件,保证可追溯);
-2. 滚动替换 API 副本,观察 `/ready` 与错误率;
-3. 替换 worker;
-4. 回滚:回滚镜像即可——**不要**回滚数据库迁移;新增列/表保持向后兼容,
-   破坏性变更必须拆分为两个发布周期(先停写,后删除)。
+### 6.1 发布顺序与兼容性检查
+
+1. 从 release manifest 固定镜像 digest，核对候选版本对应的迁移最高版本与
+   manifest checksum；先完成备份与可恢复性检查。
+2. 识别所有数据库写入者：API、Worker、定时任务、集成回调及人工运维脚本。
+   涉及迁移 127–132 时，安排维护窗口，暂停新的资金/结算写入，停止并 drain
+   Worker/outbox/队列消费者，确认旧版本写事务已经退出。
+3. 以单一迁移任务执行 `npm run db:migrate`。迁移 runner 使用 PostgreSQL
+   session advisory lock 串行化新版本迁移任务，并将迁移 DDL 与 checksum
+   ledger row 放在同一事务中；不得绕过 runner 手工执行部分 DDL。
+4. 部署与新 schema 匹配的 API 和 Worker，逐项检查 `/ready`、数据库错误、
+   RLS、来源法人/合同校验和队列积压。确认所有旧写入者均退出后，才恢复写入。
+5. 发布后执行一次真实但隔离的 payout/export rehearsal；生产 GO 保持关闭，
+   直至财务与管理审批完成独立 sign-off。
+
+### 6.2 迁移 127–133 的回滚边界
+
+**不能把“回滚镜像即可”视为普遍安全策略。** 这些迁移不仅增加可选列：
+
+- 127 对新 employment contract/equity grant 设置必需且不可漂移的来源法人；
+- 128/129/131 对 bounty、award line、strategic-pool 来源法人设置必需和不可变守卫；
+- 130 在奖励批次离开 DRAFT 后冻结行内容与批次成员；
+- 132 要求结算明细绑定唯一、完整周期有效的 ACTIVE 合同，并冻结来源字段；
+- 133 将数据库合同覆盖计算固定为 UTC 日历语义。
+
+迁移完成后，旧二进制若未写入这些来源字段、或试图修改已冻结行，会被数据库触发器拒绝。因而：
+
+- 只允许回滚到**已在当前 schema 上经过写路径验证**的兼容镜像；不能默认回滚到迁移前版本。
+- 若没有兼容旧 schema 的镜像，保持资金/结算写入暂停，优先 forward-fix 新版本；不要禁用触发器或手工放宽约束来恢复流量。
+- 不执行“反向删除列/触发器”来回滚不可变财务事实、来源证明或 D-07 审计记录。
+- 只有在业务批准数据丢失窗口、外部银行付款已对账且完成隔离验证时，才考虑把数据库恢复到发布前快照。恢复旧快照会丢失快照后的写入；银行侧已发生的付款不会随数据库恢复而撤销，必须逐笔 reconciliation。
+- 若新版本已经写入财务数据，恢复快照前必须导出并保全期间的账本、回执、银行流水及审计证据，建立差异清单和重放/补录方案。
+
+每次涉及 127–133 的发布都必须留存：迁移前备份 ID、schema migration head、镜像 digest、旧写入者 drain 证据、迁移日志、迁移后 smoke test、回滚兼容性结论和资金路径 sign-off。
 
 ## 7. 密钥管理
 
