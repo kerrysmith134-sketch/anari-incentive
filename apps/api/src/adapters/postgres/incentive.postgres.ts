@@ -342,6 +342,8 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
     async settleStrategicPoolCase(input: {
       tenantId: string;
       caseId: string;
+      expectedCurrency: string;
+      expectedLegalEntityRef: string;
     }): Promise<StrategicPoolCase> {
       return this.transactionFor(input.tenantId, async (client) => {
         const { rows: currentRows } = await client.query(
@@ -352,6 +354,12 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         );
         if (!currentRows[0]) notFound("StrategicPoolCase", input.caseId);
         const current = this.mapStrategicPoolCase(currentRows[0]);
+        if (
+          current.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
+          current.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
+        ) {
+          throw new ConflictError("STRATEGIC_POOL_SCOPE_CHANGED");
+        }
         if (current.status !== "ACTIVE") {
           throw new ConflictError(
             `STRATEGIC_POOL_NOT_ACTIVE: case is ${current.status}`,
