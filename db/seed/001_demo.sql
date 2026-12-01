@@ -117,5 +117,10 @@ $;
 ALTER ROLE anari_app
   WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
+-- Do not inherit stale session-level tenant/elevation defaults from a
+-- pre-existing role. Runtime code sets both values transaction-locally.
+ALTER ROLE anari_app RESET app.platform_admin;
+ALTER ROLE anari_app RESET app.tenant_id;
+
 GRANT USAGE ON SCHEMA public TO anari_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anari_app;
