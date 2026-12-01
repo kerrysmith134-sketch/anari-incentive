@@ -33,9 +33,11 @@ DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migration-manifest.ts --check
 # role attributes (including SUPERUSER/BYPASSRLS) without changing its password.
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "CREATE ROLE anari_app LOGIN INHERIT SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS PASSWORD 'anari_app'"
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
+  "ALTER ROLE anari_app SET app.platform_admin = 'on'; ALTER ROLE anari_app SET app.tenant_id = '00000000-0000-4000-8000-0000000000ff'"
 DATABASE_URL="$MIGRATION_URL" npm run db:seed
 APP_ROLE_FLAGS="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
-  "SELECT CASE WHEN NOT rolsuper AND rolinherit AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls THEN 'SAFE' ELSE 'UNSAFE' END FROM pg_roles WHERE rolname='anari_app'")"
+  "SELECT CASE WHEN NOT r.rolsuper AND r.rolinherit AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s CROSS JOIN LATERAL unnest(s.setconfig) AS setting WHERE s.setrole=r.oid AND (setting LIKE 'app.platform_admin=%' OR setting LIKE 'app.tenant_id=%')) THEN 'SAFE' ELSE 'UNSAFE' END FROM pg_roles r WHERE r.rolname='anari_app'")"
 if [ "$APP_ROLE_FLAGS" != "SAFE" ]; then
   echo "anari_app role privilege hardening failed: ${APP_ROLE_FLAGS:-missing role}" >&2
   exit 1
