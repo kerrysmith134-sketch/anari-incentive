@@ -1075,6 +1075,8 @@ export interface IncentivePort {
   settleEquityExercise(input: {
     tenantId: string;
     exerciseId: string;
+    expectedCurrency: string;
+    expectedLegalEntityRef: string;
   }): Promise<EquityExercise>;
   createBounty(input: {
     tenantId: string;
