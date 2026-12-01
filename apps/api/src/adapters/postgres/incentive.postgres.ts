@@ -904,41 +904,57 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
     async settleEquityExercise(input: {
       tenantId: string;
       exerciseId: string;
+      expectedCurrency: string;
+      expectedLegalEntityRef: string;
     }): Promise<EquityExercise> {
       return this.transactionFor(input.tenantId, async (client) => {
-        const { rows } = await client.query(
+        const { rows: exerciseRows } = await client.query(
           `SELECT * FROM equity_exercises
             WHERE tenant_id=$1 AND id=$2
             FOR UPDATE`,
           [input.tenantId, input.exerciseId],
         );
-        if (!rows[0]) notFound("EquityExercise", input.exerciseId);
-        const exercise = this.mapEquityExercise(rows[0]);
-        if (exercise.status !== "APPROVED") {
-          throw new ConflictError(
-            `equity exercise is ${exercise.status}`,
-          );
-        }
-        const { rows: updated } = await client.query(
-          `UPDATE equity_exercises
-              SET status='SETTLED', settled_at=now(), updated_at=now(),
-                  version=version+1
-            WHERE tenant_id=$1 AND id=$2
-            RETURNING *`,
-          [input.tenantId, input.exerciseId],
-        );
-        const { rows: grants } = await client.query(
+        if (!exerciseRows[0]) notFound("EquityExercise", input.exerciseId);
+        const exercise = this.mapEquityExercise(exerciseRows[0]);
+
+        // Lock the grant before the final currency/entity check. A grant
+        // mutation cannot slip between the GO scope resolution and settlement.
+        const { rows: grantRows } = await client.query(
           `SELECT * FROM equity_grants
             WHERE tenant_id=$1 AND id=$2
             FOR UPDATE`,
           [input.tenantId, exercise.grantId],
         );
-        const grant = this.mapEquityGrant(grants[0]);
-        const { rows: exerciseRows } = await client.query(
+        if (!grantRows[0]) notFound("EquityGrant", exercise.grantId);
+        const grant = this.mapEquityGrant(grantRows[0]);
+        if (
+          exercise.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
+          grant.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
+        ) {
+          throw new ConflictError("EQUITY_EXERCISE_SCOPE_CHANGED");
+        }
+        if (exercise.status !== "APPROVED") {
+          throw new ConflictError(
+            `equity exercise is ${exercise.status}`,
+          );
+        }
+
+        const { rows: updated } = await client.query(
+          `UPDATE equity_exercises
+              SET status='SETTLED', settled_at=now(), updated_at=now(),
+                  version=version+1
+            WHERE tenant_id=$1 AND id=$2 AND status='APPROVED'
+            RETURNING *`,
+          [input.tenantId, input.exerciseId],
+        );
+        if (!updated[0]) {
+          throw new ConflictError("EQUITY_EXERCISE_NOT_APPROVED");
+        }
+        const { rows: settledExerciseRows } = await client.query(
           "SELECT units FROM equity_exercises WHERE tenant_id=$1 AND grant_id=$2 AND status<>'CANCELLED'",
           [input.tenantId, exercise.grantId],
         );
-        const settled = exerciseRows.reduce(
+        const settled = settledExerciseRows.reduce(
           (sum, row) => sum + parseDecimal(row.units),
           0n,
         );
