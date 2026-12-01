@@ -1084,10 +1084,14 @@ void main().catch((error) => {
 });
 TS
 if NODE_PATH="$ROOT/node_modules" DATABASE_URL="$DST_URL" \
-  "$TSX" scripts/backup-restore-drill-current-fixtures.ts verify > "$WORKDIR/d07-restore.log" 2>&1
-pass "D-07 / settlement provenance fixture verified after restore: $(tail -1 "$WORKDIR/d07-restore.log")"
+  "$TSX" scripts/backup-restore-drill-current-fixtures.ts verify > "$WORKDIR/d07-restore.log" 2>&1; then
+  pass "D-07 / settlement provenance fixture verified after restore: $(tail -1 "$WORKDIR/d07-restore.log")"
+else
+  fail "D-07 / settlement provenance restore verification failed"
+  tail -8 "$WORKDIR/d07-restore.log" | while IFS= read -r line; do record "$line"; done
+fi
 
-NODE_PATH="$ROOT/node_modules" DATABASE_URL="$DST_URL" \
+if NODE_PATH="$ROOT/node_modules" DATABASE_URL="$DST_URL" \
   "$TSX" "$WORKDIR/verify-ledger.ts" > "$WORKDIR/ledger.log" 2>&1; then
   pass "amount_ledger hash chain recomputed on restored data: $(tail -1 "$WORKDIR/ledger.log")"
 else
