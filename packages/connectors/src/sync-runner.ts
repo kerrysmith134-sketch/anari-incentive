@@ -70,6 +70,8 @@ interface QuarantineInput {
  * `recordsInvalid` 是 `recordsQuarantined` 的子集（契约校验失败），不参与
  * fetched = created + updated + duplicate + quarantined + failed 的求和。
  * `recordsUpserted` 为兼容字段，等于 created + updated（不含重复/隔离/失败）。
+ * 对 `RAW_SOURCE_ONLY`，created/upserted 表示新追加的 Raw Source Ledger 版本；
+ * 已存在的同版本记录计入 duplicate，不代表创建了 Evidence/FinancialFact。
  */
 export interface SyncCounters {
   recordsFetched: number;
