@@ -134,6 +134,9 @@ jobs:
           echo "候选镜像: $IMAGE:$CANDIDATE_TAG"
           echo "候选 digest: $digest"
 
+      - name: Smoke-test npm-free runtime image
+        run: bash scripts/smoke-runtime-image.sh "$IMAGE:$CANDIDATE_TAG"
+
       - name: Release gate — scan exact immutable candidate digest (fixable HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
