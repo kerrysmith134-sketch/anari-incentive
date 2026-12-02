@@ -337,12 +337,12 @@ export function buildSourceAuthHeaders(
 ): Record<string, string> {
   const value = credential.trim();
   if (!value) throw new Error(`missing credential for ${provider.code}`);
-  return provider.buildAuthHeaders
-    ? provider.buildAuthHeaders(value)
-    : {
-        Authorization: `Bearer ${value}`,
-        Accept: "application/json",
-      };
+  return {
+    Accept: "application/json",
+    ...(provider.buildAuthHeaders
+      ? provider.buildAuthHeaders(value)
+      : { Authorization: `Bearer ${value}` }),
+  };
 }
 
 function printUsage(): void {
