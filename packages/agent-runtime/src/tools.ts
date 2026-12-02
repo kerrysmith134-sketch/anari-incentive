@@ -48,6 +48,8 @@ async function notify(
         : `Agent follow-up: ${finding}`,
     sourceType: targetType,
     sourceId: targetId,
+    idempotencyKey:
+      typeof input.idempotencyKey === "string" ? input.idempotencyKey : undefined,
   });
 }
 

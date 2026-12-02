@@ -107,6 +107,23 @@ export class AgentRuntime {
   private readonly audit: AgentAuditEntry[] = [];
   private loaded = false;
   private loading?: Promise<void>;
+  /** Serialize CAS writes and lease mutations per task within this process. */
+  private readonly taskMutationTails = new Map<string, Promise<void>>();
+
+  private async withTaskMutation<T>(taskId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.taskMutationTails.get(taskId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const queued = previous.then(() => gate, () => gate);
+    this.taskMutationTails.set(taskId, queued);
+    await previous.catch(() => undefined);
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.taskMutationTails.get(taskId) === queued) this.taskMutationTails.delete(taskId);
+    }
+  }
 
   constructor(
     private readonly context: AgentContext,
@@ -138,7 +155,7 @@ export class AgentRuntime {
 
   private async persist(task: AgentTask): Promise<void> {
     if (this.options.repository) {
-      await this.options.repository.saveTask(task);
+      await this.withTaskMutation(task.id, () => this.options.repository!.saveTask(task));
     }
   }
 
@@ -355,6 +372,7 @@ export class AgentRuntime {
     task.status = "RUNNING";
     task.attempts += 1;
     task.updatedAt = now();
+    await this.persist(task);
 
     const skill = this.skills[task.agentType];
     if (!skill) {
@@ -439,7 +457,13 @@ export class AgentRuntime {
     input: { workerId: string; leaseMs: number },
   ): Promise<AgentTask | undefined> {
     if (this.options.repository) {
-      return this.options.repository.claimNextReadyTask(input);
+      await this.ensureLoaded();
+      const claimed = await this.options.repository.claimNextReadyTask(input);
+      if (!claimed) return undefined;
+      const local = this.tasks.get(claimed.id);
+      if (local) Object.assign(local, claimed);
+      else this.tasks.set(claimed.id, claimed);
+      return local ?? claimed;
     }
     await this.ensureLoaded();
     const nowMs = Date.now();
@@ -465,7 +489,18 @@ export class AgentRuntime {
     leaseMs: number;
   }): Promise<boolean> {
     if (this.options.repository) {
-      return this.options.repository.renewTaskLease(input);
+      return this.withTaskMutation(input.taskId, async () => {
+        const renewed = await this.options.repository!.renewTaskLease(input);
+        if (renewed) {
+          const task = this.tasks.get(input.taskId);
+          if (task) {
+            task.version += 1;
+            task.leaseUntil = new Date(Date.now() + input.leaseMs).toISOString();
+            task.updatedAt = now();
+          }
+        }
+        return renewed;
+      });
     }
     await this.ensureLoaded();
     const task = this.tasks.get(input.taskId);
@@ -482,7 +517,19 @@ export class AgentRuntime {
     workerId: string;
   }): Promise<boolean> {
     if (this.options.repository) {
-      return this.options.repository.releaseTaskLease(input);
+      return this.withTaskMutation(input.taskId, async () => {
+        const released = await this.options.repository!.releaseTaskLease(input);
+        if (released) {
+          const task = this.tasks.get(input.taskId);
+          if (task) {
+            task.version += 1;
+            task.leaseOwner = undefined;
+            task.leaseUntil = undefined;
+            task.updatedAt = now();
+          }
+        }
+        return released;
+      });
     }
     await this.ensureLoaded();
     const task = this.tasks.get(input.taskId);
@@ -503,10 +550,30 @@ export class AgentRuntime {
     const nowMs = Date.now();
     let recovered = 0;
     for (const task of this.tasks.values()) {
-      if (!task.leaseUntil) continue;
-      if (new Date(task.leaseUntil).getTime() >= nowMs) continue;
-      // 过期租约：清租约；RUNNING 任务复位为 QUEUED（可被重新领取）。
-      if (task.status === "RUNNING") task.status = "QUEUED";
+      const leaseExpired = Boolean(task.leaseUntil && new Date(task.leaseUntil).getTime() < nowMs);
+      const orphanedRunning =
+        task.status === "RUNNING" &&
+        !task.leaseUntil &&
+        nowMs - Date.parse(task.updatedAt) >= 15 * 60 * 1000;
+      if (!leaseExpired && !orphanedRunning) continue;
+      const invocations = await this.getToolInvocations(task.id);
+      const uncertainInvocations = invocations.filter((invocation) => invocation.status !== "REJECTED");
+      if (uncertainInvocations.length > 0) {
+        task.status = "BLOCKED";
+        task.output = {
+          ...(task.output ?? {}),
+          recoveryState: "ACTION_OUTCOME_UNKNOWN",
+          recoveryErrorCode: "AGENT_ACTION_OUTCOME_UNKNOWN",
+          requiresHumanReconciliation: true,
+          unresolvedToolInvocationCount: uncertainInvocations.length,
+        };
+      } else if (task.status === "RUNNING" && task.approvedBy) {
+        task.status = "WAITING_APPROVAL";
+        task.approvedBy = undefined;
+        task.approvedAt = undefined;
+      } else if (task.status === "RUNNING") {
+        task.status = "QUEUED";
+      }
       task.leaseOwner = undefined;
       task.leaseUntil = undefined;
       task.version += 1;
@@ -534,9 +601,22 @@ export class AgentRuntime {
       local.leaseOwner = claimed.leaseOwner;
       local.leaseUntil = claimed.leaseUntil;
     }
+    const renewEveryMs = Math.max(1_000, Math.floor(leaseMs / 3));
+    let renewalInFlight: Promise<void> | undefined;
+    const renewalTimer = setInterval(() => {
+      if (renewalInFlight) return;
+      renewalInFlight = this.renewTaskLease({ taskId: claimed.id, workerId, leaseMs })
+        .then((renewed) => {
+          if (!renewed) console.error("[agent-runtime] task lease renewal lost", { taskId: claimed.id, workerId });
+        })
+        .catch((error) => console.error("[agent-runtime] task lease renewal failed", { taskId: claimed.id, workerId, error: String(error) }))
+        .finally(() => { renewalInFlight = undefined; });
+    }, renewEveryMs);
     try {
       return await this.run(claimed.id);
     } finally {
+      clearInterval(renewalTimer);
+      if (renewalInFlight) await renewalInFlight;
       await this.releaseTaskLease({ taskId: claimed.id, workerId });
     }
   }
@@ -555,6 +635,24 @@ export class AgentRuntime {
 
     for (const task of [...this.tasks.values()]) {
       if (task.status !== "FAILED") continue;
+      const invocations = await this.getToolInvocations(task.id);
+      const uncertainWrite = invocations.some((invocation) => {
+        if (invocation.status === "REJECTED") return false;
+        const tool = this.tools.find((candidate) => candidate.name === invocation.tool);
+        return !tool || tool.access === "WRITE";
+      });
+      if (uncertainWrite) {
+        task.status = "BLOCKED";
+        task.output = {
+          ...(task.output ?? {}),
+          recoveryState: "WRITE_ACTION_OUTCOME_REQUIRES_RECONCILIATION",
+          recoveryErrorCode: "AGENT_ACTION_OUTCOME_UNKNOWN",
+          requiresHumanReconciliation: true,
+        };
+        task.updatedAt = now();
+        await this.persist(task);
+        continue;
+      }
       if (task.results.some((result) => result.status === "EXECUTED")) continue;
       if (task.attempts >= maxAttempts) {
         if (!task.output?.deadLettered) {
@@ -598,10 +696,14 @@ export class AgentRuntime {
         `action ${actionId} is not pending approval`,
       );
     }
-    const executed = await this.execute(task, action, approverPersonId);
-    Object.assign(result, executed);
+    task.status = "RUNNING";
     task.approvedBy = approverPersonId;
     task.approvedAt = now();
+    task.updatedAt = now();
+    await this.persist(task);
+
+    const executed = await this.execute(task, action, approverPersonId);
+    Object.assign(result, executed);
     await this.recordAudit({
       taskId: task.id,
       actionId,
@@ -720,6 +822,11 @@ export class AgentRuntime {
     const contract = tool.contract ?? {};
     const toolInput = {
       ...action.payload,
+      actionId: action.id,
+      idempotencyKey:
+        typeof action.payload.idempotencyKey === "string"
+          ? action.payload.idempotencyKey
+          : `${task.id}:${action.id}:${action.tool}`,
       targetType: action.targetType,
       targetId: action.targetId,
     };

@@ -216,17 +216,99 @@ export class PgAgentTaskRepository
     });
   }
 
-  /** 过期租约复位：RUNNING → QUEUED，清租约，可被重新领取。 */
+  /**
+   * Fail-closed recovery. A non-rejected invocation means the tool outcome is
+   * uncertain (including a possible committed write); keep the task BLOCKED
+   * for a human to inspect rather than automatically replaying it.
+   */
   async recoverExpiredLeases(): Promise<number> {
     return this.tx(async (client) => {
       const { rowCount } = await client.query(
-        `UPDATE agent_tasks
-            SET lease_owner = NULL, lease_until = NULL,
-                status = CASE WHEN status = 'RUNNING' THEN 'QUEUED' ELSE status END,
-                version = version + 1, updated_at = now()
-          WHERE tenant_id = $1
-            AND lease_until IS NOT NULL AND lease_until < now()
-            AND status IN ('RUNNING','QUEUED','RETRY_PENDING')`,
+        `UPDATE agent_tasks AS task
+            SET lease_owner = NULL,
+                lease_until = NULL,
+                status = CASE
+                  WHEN EXISTS (
+                    SELECT 1 FROM agent_tool_invocations invocation
+                     WHERE invocation.tenant_id = task.tenant_id
+                       AND invocation.task_id = task.id
+                       AND invocation.status <> 'REJECTED'
+                  ) THEN 'BLOCKED'
+                  WHEN task.status = 'RUNNING' AND task.approved_by IS NOT NULL
+                    THEN 'WAITING_APPROVAL'
+                  WHEN task.status = 'RUNNING' THEN 'QUEUED'
+                  ELSE task.status
+                END,
+                output_ref = CASE
+                  WHEN EXISTS (
+                    SELECT 1 FROM agent_tool_invocations invocation
+                     WHERE invocation.tenant_id = task.tenant_id
+                       AND invocation.task_id = task.id
+                       AND invocation.status <> 'REJECTED'
+                  ) THEN COALESCE(task.output_ref, '{}'::jsonb) ||
+                    jsonb_build_object(
+                      'recoveryState', 'ACTION_OUTCOME_UNKNOWN',
+                      'recoveryErrorCode', 'AGENT_ACTION_OUTCOME_UNKNOWN',
+                      'requiresHumanReconciliation', true,
+                      'unresolvedToolInvocationCount', (
+                        SELECT count(*)::int
+                          FROM agent_tool_invocations invocation
+                         WHERE invocation.tenant_id = task.tenant_id
+                           AND invocation.task_id = task.id
+                           AND invocation.status <> 'REJECTED'
+                      )
+                    )
+                  ELSE task.output_ref
+                END,
+                last_error_code = CASE
+                  WHEN EXISTS (
+                    SELECT 1 FROM agent_tool_invocations invocation
+                     WHERE invocation.tenant_id = task.tenant_id
+                       AND invocation.task_id = task.id
+                       AND invocation.status <> 'REJECTED'
+                  ) THEN 'AGENT_ACTION_OUTCOME_UNKNOWN'
+                  ELSE task.last_error_code
+                END,
+                approved_by = CASE
+                  WHEN task.status = 'RUNNING' AND task.approved_by IS NOT NULL
+                    AND NOT EXISTS (
+                      SELECT 1 FROM agent_tool_invocations invocation
+                       WHERE invocation.tenant_id = task.tenant_id
+                         AND invocation.task_id = task.id
+                         AND invocation.status <> 'REJECTED'
+                    ) THEN NULL
+                  ELSE task.approved_by
+                END,
+                approved_at = CASE
+                  WHEN task.status = 'RUNNING' AND task.approved_by IS NOT NULL
+                    AND NOT EXISTS (
+                      SELECT 1 FROM agent_tool_invocations invocation
+                       WHERE invocation.tenant_id = task.tenant_id
+                         AND invocation.task_id = task.id
+                         AND invocation.status <> 'REJECTED'
+                    ) THEN NULL
+                  ELSE task.approved_at
+                END,
+                version = version + 1,
+                updated_at = now()
+          WHERE task.tenant_id = $1
+            AND task.status IN ('RUNNING','QUEUED','RETRY_PENDING','WAITING_APPROVAL')
+            AND (
+              (task.lease_until IS NOT NULL AND task.lease_until < now())
+              OR (
+                task.lease_until IS NULL
+                AND task.updated_at < now() - interval '15 minutes'
+                AND (
+                  task.status = 'RUNNING'
+                  OR EXISTS (
+                    SELECT 1 FROM agent_tool_invocations invocation
+                     WHERE invocation.tenant_id = task.tenant_id
+                       AND invocation.task_id = task.id
+                       AND invocation.status <> 'REJECTED'
+                  )
+                )
+              )
+            )`,
         [this.tenantId],
       );
       return rowCount ?? 0;
