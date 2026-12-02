@@ -1012,7 +1012,9 @@ describe("tool contract: timeout/retry/postcondition (NPV2-021)", () => {
       riskTier: "T0",
       access: "WRITE",
       description: "fails once then succeeds",
-      contract: { scope: "probe", sideEffect: true, retries: 1 },
+      // This transient WRITE retry is safe because the tool honors the
+      // runtime-provided stable idempotency key.
+      contract: { scope: "probe", sideEffect: true, idempotent: true, retries: 1 },
       async execute() {
         attempts += 1;
         if (attempts === 1) throw new Error("TRANSIENT");
