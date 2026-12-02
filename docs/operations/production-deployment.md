@@ -45,30 +45,37 @@ worker 在生产环境缺 `WORKER_TOKEN`/OAuth client credentials 同样拒绝�
 
 ## 4. 部署步骤(容器)
 
-镜像为多阶段构建:builder 阶段安装依赖并构建 console;运行阶段仅安装
-生产依赖、以非 root `node` 用户运行,内置 `/health` HEALTHCHECK,
-默认 `NODE_ENV=production`、`npm run start`。
+镜像为多阶段构建：builder 阶段使用 npm 安装依赖、构建 console 并执行
+`npm prune --omit=dev`；运行阶段只复制生产 `node_modules`，以非 root
+`node` 用户运行。运行镜像不包含 npm/npx，API、Worker 和迁移脚本均由
+`node --import=tsx` 直接启动，减少运行时包管理器攻击面。
 
 ```bash
 # 1) 迁移 + 种子(checksum 跟踪,幂等;已应用文件被修改会失败)
-DATABASE_URL=postgres://anari:anari@db-host:5432/anari_incentive \
-  npm run db:migrate && npm run db:seed
+docker run --rm --network anari-net \
+  -e DATABASE_URL=postgres://anari:anari@db-host:5432/anari_incentive \
+  <image> node --import=tsx scripts/migrate.ts
+docker run --rm --network anari-net \
+  -e DATABASE_URL=postgres://anari:anari@db-host:5432/anari_incentive \
+  <image> node --import=tsx scripts/seed.ts
 
 # 2) (可选)导入策略包
-APPROVED_BY=<person-uuid> npm run seed:packs
+docker run --rm --network anari-net \
+  -e DATABASE_URL=postgres://anari:anari@db-host:5432/anari_incentive \
+  -e APPROVED_BY=<person-uuid> <image> node --import=tsx scripts/seed-policy-packs.ts
 
-# 3) 启动 API 与 worker
-docker run -d --name anari-api \
+# 3) 启动 API 与 worker（API 使用镜像默认的 Node 入口）
+docker run -d --name anari-api --network anari-net \
   -e NODE_ENV=production -e STORE=postgres \
   -e DATABASE_URL=... -e AUTH_MODE=oidc \
   -e OIDC_ISSUER=... -e OIDC_JWKS_URL=... -e OIDC_AUDIENCE=... \
   -e LOG_LEVEL=info -e RATE_LIMIT_PER_MINUTE=600 \
   -p 3000:3000 <image>
-docker run -d --name anari-worker \
+docker run -d --name anari-worker --network anari-net \
   -e NODE_ENV=production -e DATABASE_URL=... \
   -e API_BASE_URL=http://anari-api:3000 \
   -e TENANT_ID=<tenant-uuid> -e WORKER_TOKEN=<secret> \
-  -p 3100:3100 <image> npm run start:worker
+  -p 3100:3100 <image> node --import=tsx apps/worker/src/index.ts
 ```
 
 `docker-compose.yml` 是开发/演示栈(`NODE_ENV=development`),不要直接用于
