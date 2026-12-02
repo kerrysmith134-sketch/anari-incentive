@@ -252,6 +252,11 @@ export async function pullTarget(input: {
       }
       seenCursors.add(next);
       cursor = next;
+      if (pageIndex === input.maxPages - 1) {
+        complete = false;
+        truncated = true;
+        break;
+      }
       continue;
     }
 
