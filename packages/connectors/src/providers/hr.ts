@@ -368,7 +368,10 @@ export const hrProvider: LocalProvider = {
           throw new Error("anari-hr: response is missing pagination metadata");
         }
         const value = json.meta.pagination.has_more;
-        return typeof value === "boolean" ? value : undefined;
+        if (typeof value !== "boolean") {
+          throw new Error("anari-hr: pagination.has_more must be a boolean");
+        }
+        return value;
       },
       extract: extractHrPeople,
       normalize: normalizeHrPerson,
