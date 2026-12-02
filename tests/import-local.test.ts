@@ -73,6 +73,18 @@ describe("local provider import safety", () => {
       "must be an anari_ API key",
     );
 
+    const crm = LOCAL_PROVIDERS["anari-crm"]!;
+    const jwt = (claims: Record<string, unknown>) =>
+      `header.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`;
+    const expiry = Math.floor(Date.now() / 1000) + 600;
+    expect(buildSourceAuthHeaders(crm, jwt({ role: "owner", exp: expiry }))).toMatchObject({
+      Authorization: expect.stringMatching(/^Bearer header\./),
+      Accept: "application/json",
+    });
+    expect(() =>
+      buildSourceAuthHeaders(crm, jwt({ role: "sales", exp: expiry })),
+    ).toThrow("owner or admin role");
+
     expect(() => buildSourceAuthHeaders(erp, "session=already-prefixed")).toThrow(
       "raw signed session cookie value",
     );
