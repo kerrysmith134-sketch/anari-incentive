@@ -62,11 +62,11 @@ Journal list 当前返回 journal header 和 lines；Business Event list 暴露 
 
 ## 4. 当前接入阻断项
 
-<badge color="warning">NO-GO：尚未实现或验收</badge>
+**NO-GO：尚未实现或验收**
 
 1. **分页无法保证全量**：订单、AR/AP、银行流水达到 1,000 行上限时，源端没有 offset/cursor/total/has_more，不能继续下一页。Journals/Business Events 也分别封顶 500。Provider 不能仅以 `records.length === limit` 就发起 apply；它必须标记 incomplete 并阻断写入。要正式支持大数据集，CFO 源 API 需要 keyset/offset pagination、稳定排序和明确 continuation metadata。
 2. **会计事实语义未冻结**：业务订单、应收、应付、银行流水、Business Event、Journal Header/Lines、Trial Balance、Financial Statements 不是同一种事实。不能将利润表/试算平衡汇总金额伪装成单笔 `FinancialFact`，也不能将一个多行 Journal 的 debit total/credit total 任意折成单条凭证事实。
-3. **POSTED 证据规则待映射**：N-Perform 的 POSTED FinancialFact 需要源记录可追溯的法人、期间、instrument type、source version，以及 order/contract/document 关系。必须决定以哪个 CFO 记录/事件/Journal Line 为来源事实，并定义更正、冲销、reversal、period reopen 的一一对应规则。
+3. **POSTED 证据规则待映射**：N-Perform 的 POSTED FinancialFact 需要源记录可追溯的法人、期间、instrument type、source version，以及 order/contract/document 关系。必须决定以哪个 CFO 记录/事件/Journal Line 为来源事实，并定义 order/contract 关联、必要的凭证关联、更正、冲销、reversal、period reopen 的一一对应规则。
 4. **法人和账簿不等价**：同一法人可有不同 ledger book/accounting basis/functional currency。需明确按法人 + authoritative ledger book + 期间选择，不可合并管理账和法定账的同名/同额数据。
 5. **真实源数据未对账**：尚无真实 staging token、法人范围、账簿、凭证和历史期间的端到端只读抽样、数量核对、金额核对及重放测试。
 
