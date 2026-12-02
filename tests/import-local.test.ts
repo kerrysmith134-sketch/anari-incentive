@@ -202,6 +202,25 @@ describe("local provider import safety", () => {
     expect(result.recordsFetched).toBe(2);
   });
 
+  it("marks a cursor feed incomplete when the source promises more but omits its cursor", async () => {
+    const result = await pullTarget({
+      baseUrl: "https://source.example",
+      target: target({
+        cursorParam: "cursor",
+        paginationMode: "cursor",
+        pageSize: 1,
+        hasMore: (body) => (body as { more: boolean }).more,
+      }),
+      headers: {},
+      maxPages: 10,
+      fetchImpl: vi.fn(async () =>
+        jsonResponse({ records: ["a"], more: true, next_cursor: null }),
+      ) as unknown as typeof fetch,
+    });
+    expect(result.complete).toBe(false);
+    expect(result.truncated).toBe(true);
+  });
+
   it("fails closed when the source repeats an opaque cursor", async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({ records: ["a"], next_cursor: "same-cursor" }),
