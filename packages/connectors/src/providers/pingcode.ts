@@ -242,6 +242,26 @@ function normalizeWorkItem(record: unknown): CanonicalWrite | undefined {
   return { path: WORK_ITEM_IMPORT_PATH, body, externalId };
 }
 
+/** Official PingCode v2 list response includes a total-count field. */
+export function pingcodeHasMore(
+  json: unknown,
+  records: unknown[],
+  context: { mode: string; value?: number; pageSize: number },
+): boolean {
+  if (context.mode !== "page" || context.value === undefined) {
+    throw new Error("pingcode: pagination context must include page_index");
+  }
+  const body = asObject(json);
+  if (!body || !Number.isSafeInteger(body.total) || (body.total as number) < 0) {
+    throw new Error("pingcode: response is missing a non-negative integer total");
+  }
+  const consumed = context.value * context.pageSize + records.length;
+  if (consumed > (body.total as number)) {
+    throw new Error("pingcode: page extends beyond source total");
+  }
+  return consumed < (body.total as number);
+}
+
 const workItemsTarget: PullTarget = {
   method: "GET",
   path: WORK_ITEM_LIST_PATH,
@@ -251,6 +271,7 @@ const workItemsTarget: PullTarget = {
   paginationMode: "page",
   pageStart: 0,
   pageSize: PAGE_SIZE,
+  hasMore: pingcodeHasMore,
   extract(json) {
     const body = asObject(json);
     if (!body || !Array.isArray(body.values)) {
