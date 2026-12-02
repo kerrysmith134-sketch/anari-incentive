@@ -187,8 +187,12 @@ export async function pullTarget(input: {
     const response = await fetchImpl(url, {
       method: "GET",
       headers: input.headers,
+      redirect: "manual",
       signal: AbortSignal.timeout(30_000),
     });
+    if (response.status >= 300 && response.status < 400) {
+      throw new Error(`GET ${url.pathname} returned HTTP ${response.status}; redirects are not followed for source credentials`);
+    }
     if (!response.ok) {
       throw new Error(`GET ${url.pathname} failed with HTTP ${response.status}`);
     }
@@ -309,8 +313,12 @@ export async function applyWrites(input: {
           Authorization: `Bearer ${input.token}`,
         },
         body: JSON.stringify(write.body),
+        redirect: "manual",
         signal: AbortSignal.timeout(15_000),
       });
+      if (response.status >= 300 && response.status < 400) {
+        throw new Error(`HTTP ${response.status}; redirects are not followed for destination credentials`);
+      }
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
@@ -320,6 +328,9 @@ export async function applyWrites(input: {
       result.errors.push(
         `${write.path} ${write.externalId}: ${error instanceof Error ? error.message : String(error)}`,
       );
+      // A later write may depend on this parent object (account -> quote ->
+      // contract -> order). Stop rather than creating a partial child graph.
+      break;
     }
   }
   return result;
@@ -328,7 +339,9 @@ export async function applyWrites(input: {
 function requireEnv(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`missing env ${name}`);
-  return value.replace(/\/+$/, "");
+  // Opaque credentials must be preserved verbatim after surrounding whitespace
+  // is removed. A trailing slash may be part of a token or signed cookie.
+  return value;
 }
 
 export function buildSourceAuthHeaders(
