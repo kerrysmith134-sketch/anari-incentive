@@ -9,8 +9,8 @@ COPY scripts ./scripts
 COPY examples ./examples
 COPY fixtures ./fixtures
 COPY db ./db
-# Refresh inherited Alpine packages before dependency installation. Keep the
-# Node/npm toolchain supplied by the base image; never float to npm@latest.
+# Refresh inherited Alpine packages before dependency installation.
+# Pin npm to a fixed release compatible with Node 22 (>=22.9.0); never float.
 RUN apk upgrade --no-cache \
  && apk info -v busybox libcrypto3 libssl3 \
  && npm ci \
@@ -27,11 +27,13 @@ COPY examples ./examples
 COPY fixtures ./fixtures
 COPY db ./db
 COPY --from=build /app/apps/web/dist ./apps/web/dist
-# Refresh the runtime OS packages as well. npm's version is inherited from the
-# pinned Node base image and its OS/toolchain inventory is covered by Trivy.
+# Refresh runtime OS packages, install production dependencies, then pin
+# the package-manager toolchain instead of retaining the base image's stale npm.
 RUN apk upgrade --no-cache \
  && apk info -v busybox libcrypto3 libssl3 \
- && npm ci --omit=dev
+ && npm ci --omit=dev \
+ && npm install --global npm@12.2.3 \
+ && test "$(npm --version)" = "12.2.3"
 USER node
 EXPOSE 3000 3100
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
