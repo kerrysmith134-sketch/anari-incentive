@@ -226,8 +226,19 @@ function mappedStatus(
  */
 export function extractCommercialRecords(json: unknown): unknown[] {
   if (Array.isArray(json)) return json;
-  if (isRecord(json) && Array.isArray(json.data)) return json.data;
-  if (isRecord(json) && Array.isArray(json.records)) return json.records;
+  if (isRecord(json)) {
+    if (json.success === false) {
+      const detail = firstText(json, "error", "message", "code") || "unknown_error";
+      throw new Error(`ANARI Commercial API returned an error: ${detail}`);
+    }
+    if (Array.isArray(json.data)) {
+      if (json.success !== true) {
+        throw new Error("ANARI Commercial response is missing success=true");
+      }
+      return json.data;
+    }
+    if (Array.isArray(json.records)) return json.records;
+  }
   throw new Error(
     "ANARI Commercial response is missing a records array (expected data/records)",
   );
