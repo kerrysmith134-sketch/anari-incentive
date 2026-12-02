@@ -229,6 +229,7 @@ export const crmDealTarget: PullTarget = {
   // offset-based，不是 1-based page：runner 必须发 offset = pageIndex * pageSize。
   pageParam: "offset",
   limitParam: "limit",
+  paginationMode: "offset",
   // deals 接口默认 50、上限 100（parsePagination maxLimit: 100）。
   pageSize: 50,
   extract: (json) => recordsFrom(json, "deals", "/api/deals"),
@@ -241,6 +242,7 @@ export const crmCompanyTarget: PullTarget = {
   path: "/api/companies",
   pageParam: "offset",
   limitParam: "limit",
+  paginationMode: "offset",
   // companies 默认 50、上限 200；与 deals 取同一个 50，翻页步长统一。
   pageSize: 50,
   extract: (json) => recordsFrom(json, "companies", "/api/companies"),
@@ -253,6 +255,7 @@ export const crmContactTarget: PullTarget = {
   path: "/api/contacts",
   pageParam: "offset",
   limitParam: "limit",
+  paginationMode: "offset",
   pageSize: 50,
   extract: (json) => recordsFrom(json, "contacts", "/api/contacts"),
   normalize: normalizeCrmContact,
