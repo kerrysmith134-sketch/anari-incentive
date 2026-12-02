@@ -14,6 +14,14 @@ export interface CanonicalWrite {
 
 export type PaginationMode = "page" | "offset" | "cursor" | "none";
 
+export interface PaginationContext {
+  mode: PaginationMode;
+  /** Current page number/page index/offset; omitted for cursor and none. */
+  value?: number;
+  pageIndex: number;
+  pageSize: number;
+}
+
 export interface PullTarget {
   /** HTTP method, normally GET. */
   method: "GET";
@@ -34,7 +42,11 @@ export interface PullTarget {
   /** Default page size. */
   pageSize?: number;
   /** Optional authoritative continuation flag from the source response. */
-  hasMore?: (json: unknown, records: unknown[]) => boolean | undefined;
+  hasMore?: (
+    json: unknown,
+    records: unknown[],
+    context: PaginationContext,
+  ) => boolean | undefined;
   /** Extract records from a response body. Malformed envelopes must throw, not return []. */
   extract(json: unknown): unknown[];
   /** Map one provider record to one or more N-Perform writes. */
