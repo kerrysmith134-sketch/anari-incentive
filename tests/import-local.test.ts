@@ -266,6 +266,30 @@ describe("local provider import safety", () => {
     expect(result.truncated).toBe(true);
   });
 
+  it("marks a cursor pagination max-pages cutoff incomplete", async () => {
+    let calls = 0;
+    const result = await pullTarget({
+      baseUrl: "https://source.example",
+      target: target({
+        cursorParam: "cursor",
+        paginationMode: "cursor",
+        pageSize: 1,
+      }),
+      headers: {},
+      maxPages: 1,
+      fetchImpl: vi.fn(async () => {
+        calls += 1;
+        return jsonResponse({
+          records: ["a"],
+          next_cursor: "next-page",
+        });
+      }) as unknown as typeof fetch,
+    });
+    expect(calls).toBe(1);
+    expect(result.complete).toBe(false);
+    expect(result.truncated).toBe(true);
+  });
+
   it("fails closed when the source repeats an opaque cursor", async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({ records: ["a"], next_cursor: "same-cursor" }),
