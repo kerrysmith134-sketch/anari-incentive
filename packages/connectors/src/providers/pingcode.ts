@@ -248,6 +248,8 @@ const workItemsTarget: PullTarget = {
   // 官方分页：page_index 从 0 开始，page_size 默认 30、最大 100。
   pageParam: "page_index",
   limitParam: "page_size",
+  paginationMode: "page",
+  pageStart: 0,
   pageSize: PAGE_SIZE,
   extract(json) {
     const body = asObject(json);
