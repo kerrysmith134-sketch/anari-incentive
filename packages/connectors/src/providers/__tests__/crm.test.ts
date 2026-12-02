@@ -24,6 +24,7 @@ import {
   crmContactTarget,
   crmDealTarget,
   crmProvider,
+  validateCrmSessionTokenClaims,
   mapCrmStageToOpportunityStage,
   normalizeCrmDeal,
   type CrmOpportunityStage,
@@ -92,6 +93,35 @@ describe("crmProvider pagination completeness", () => {
     );
     expect(() => crmDealTarget.hasMore!({ total: 2 }, [1, 2, 3], context)).toThrow(
       "page extends beyond source total",
+    );
+  });
+});
+
+describe("CRM full-import credential preflight", () => {
+  const token = (payload: Record<string, unknown>) =>
+    `header.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.signature`;
+
+  it("accepts owner/admin JWT claims that remain valid for the import window", () => {
+    expect(() =>
+      validateCrmSessionTokenClaims(token({ role: "owner", exp: 2_000 }), 1_000),
+    ).not.toThrow();
+    expect(() =>
+      validateCrmSessionTokenClaims(token({ role: "admin", exp: 2_000 }), 1_000),
+    ).not.toThrow();
+  });
+
+  it("rejects malformed, under-scoped and near-expiry credentials", () => {
+    expect(() => validateCrmSessionTokenClaims("not-a-jwt", 1_000)).toThrow(
+      "must be a signed CRM session JWT",
+    );
+    expect(() =>
+      validateCrmSessionTokenClaims(token({ role: "sales", exp: 2_000 }), 1_000),
+    ).toThrow("owner or admin role");
+    expect(() =>
+      validateCrmSessionTokenClaims(token({ role: "admin", exp: 1_100 }), 1_000),
+    ).toThrow("at least 120 seconds remaining");
+    expect(() => validateCrmSessionTokenClaims(token({ role: "admin" }), 1_000)).toThrow(
+      "at least 120 seconds remaining",
     );
   });
 });
