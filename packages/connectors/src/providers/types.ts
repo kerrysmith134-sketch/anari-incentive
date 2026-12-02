@@ -12,6 +12,8 @@ export interface CanonicalWrite {
   externalId: string;
 }
 
+export type PaginationMode = "page" | "offset" | "cursor" | "none";
+
 export interface PullTarget {
   /** HTTP method, normally GET. */
   method: "GET";
@@ -21,11 +23,19 @@ export interface PullTarget {
   pageParam?: string;
   limitParam?: string;
   cursorParam?: string;
+  /** Explicit protocol; omitted values are inferred conservatively from parameter names. */
+  paginationMode?: PaginationMode;
+  /** First page/page-index/offset. Defaults to 1 for page, 0 for page-index and offset. */
+  pageStart?: number;
+  /** Provider-enforced maximum offset. Reaching it while hasMore=true marks the import incomplete. */
+  maxOffset?: number;
   /** Extra fixed query params (e.g. status=accepted). */
   query?: Record<string, string>;
   /** Default page size. */
   pageSize?: number;
-  /** Extract records from a response body. */
+  /** Optional authoritative continuation flag from the source response. */
+  hasMore?: (json: unknown, records: unknown[]) => boolean | undefined;
+  /** Extract records from a response body. Malformed envelopes must throw, not return []. */
   extract(json: unknown): unknown[];
   /** Map one provider record to one or more N-Perform writes. */
   normalize(record: unknown): CanonicalWrite | CanonicalWrite[];
