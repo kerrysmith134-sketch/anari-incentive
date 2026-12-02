@@ -83,7 +83,7 @@ describe("crmProvider pagination completeness", () => {
   });
 
   it("fails closed when total is missing, invalid or inconsistent", () => {
-    const context = { mode: "offset", value: 0, pageIndex: 0, pageSize: 50 };
+    const context = { mode: "offset", value: 0, pageIndex: 0, pageSize: 50 } as const;
     expect(() => crmDealTarget.hasMore!({}, [], context)).toThrow(
       "missing a non-negative integer total",
     );
