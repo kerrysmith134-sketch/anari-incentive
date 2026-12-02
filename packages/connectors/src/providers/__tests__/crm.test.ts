@@ -56,6 +56,46 @@ function oneWrite(value: unknown): { path: string; body: Record<string, unknown>
   return writes[0]!;
 }
 
+describe("crmProvider pagination completeness", () => {
+  it("uses response total plus the current offset, not the current page length alone", () => {
+    const page = Array.from({ length: 50 }, (_, i) => i);
+    expect(
+      crmDealTarget.hasMore!(
+        { total: 125 },
+        page,
+        { mode: "offset", value: 0, pageIndex: 0, pageSize: 50 },
+      ),
+    ).toBe(true);
+    expect(
+      crmDealTarget.hasMore!(
+        { total: 125 },
+        page,
+        { mode: "offset", value: 50, pageIndex: 1, pageSize: 50 },
+      ),
+    ).toBe(true);
+    expect(
+      crmDealTarget.hasMore!(
+        { total: 125 },
+        Array.from({ length: 25 }, (_, i) => i),
+        { mode: "offset", value: 100, pageIndex: 2, pageSize: 50 },
+      ),
+    ).toBe(false);
+  });
+
+  it("fails closed when total is missing, invalid or inconsistent", () => {
+    const context = { mode: "offset", value: 0, pageIndex: 0, pageSize: 50 };
+    expect(() => crmDealTarget.hasMore!({}, [], context)).toThrow(
+      "missing a non-negative integer total",
+    );
+    expect(() => crmDealTarget.hasMore!({ total: "50" }, [], context)).toThrow(
+      "missing a non-negative integer total",
+    );
+    expect(() => crmDealTarget.hasMore!({ total: 2 }, [1, 2, 3], context)).toThrow(
+      "page extends beyond source total",
+    );
+  });
+});
+
 describe("crmProvider 身份", () => {
   it("声明 ANARI_CRM 来源与两个 env 名", () => {
     expect(crmProvider.code).toBe("anari-crm");
