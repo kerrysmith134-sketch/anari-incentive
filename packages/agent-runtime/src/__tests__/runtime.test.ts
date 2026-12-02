@@ -1053,6 +1053,54 @@ describe("tool contract: timeout/retry/postcondition (NPV2-021)", () => {
     expect(invocations[0]!.retries).toBe(1);
   });
 
+  it("does not execute a tool after its claimed task lease is lost", async () => {
+    let calls = 0;
+    const writeTool: AgentTool = {
+      name: "fenced_write",
+      riskTier: "T1",
+      access: "WRITE",
+      description: "must not execute without lease ownership",
+      contract: { scope: "fence", sideEffect: true },
+      async execute() {
+        calls += 1;
+        return { ok: true };
+      },
+    };
+    const skill: AgentSkill = {
+      name: "FENCED_WRITE",
+      async observe() {
+        return [{
+          code: "FENCE_REQUIRED",
+          severity: "WARNING",
+          subjectType: "TEST",
+          subjectId: "lease-lost-before-write",
+          message: "write required",
+        }];
+      },
+      plan: planOneAction("fenced_write"),
+    };
+    const repository = new FakeRepository();
+    const runtime = new AgentRuntime(
+      new FakeContext(),
+      [writeTool],
+      { FENCED_WRITE: skill },
+      { actor: "fence-test", repository },
+    );
+    const task = await runtime.enqueue({
+      tenantId: "t1",
+      agentType: "FENCED_WRITE",
+      triggerType: "MANUAL",
+      idempotencyKey: "lease-lost-before-write",
+    });
+    const renew = repository.renewTaskLease.bind(repository);
+    repository.renewTaskLease = async () => false;
+    const result = await runtime.runClaimed("fenced-worker", 30_000);
+    expect(result?.id).toBe(task.id);
+    expect(calls).toBe(0);
+    expect(result?.status).toBe("FAILED");
+    repository.renewTaskLease = renew;
+  });
+
   it("blocks automatic retry after a WRITE tool reports an uncertain outcome", async () => {
     let writeCalls = 0;
     const uncertainWrite: AgentTool = {

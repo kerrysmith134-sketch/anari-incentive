@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import type { AgentRuntime, AgentTask } from "@anari/agent-runtime";
+import type { AgentRuntime } from "@anari/agent-runtime";
 
 /**
  * NPV2-022：多租户 Worker Dispatcher。
@@ -92,44 +92,25 @@ export class MultiTenantAgentDispatcher {
       try {
         const runtime = this.runtimeFor(tenantId);
         for (let k = 0; k < this.perTenantBatch; k += 1) {
-          let task: AgentTask | undefined;
           try {
-            task = await runtime.claimNextReadyTask({ workerId: this.workerId, leaseMs: this.leaseMs });
+            const task = await runtime.runClaimed(this.workerId, this.leaseMs);
+            if (!task) break;
+            claimed += 1;
+            total += 1;
           } catch (error) {
-            console.error("[multi-tenant-dispatcher] claim failed", { tenantId, error: String(error) });
-            break;
+            // Runtime owns lease renewal, loss fencing and release. A failed
+            // task is isolated so it cannot starve this tenant or later tenants.
+            console.error("[multi-tenant-dispatcher] claimed execution failed", {
+              tenantId,
+              error: String(error),
+            });
           }
-          if (!task) break;
-          let renewalInFlight: Promise<void> | undefined;
-          const renewalTimer = setInterval(() => {
-            if (renewalInFlight) return;
-            renewalInFlight = runtime.renewTaskLease({
-              taskId: task!.id, workerId: this.workerId, leaseMs: this.leaseMs,
-            })
-              .then((renewed) => {
-                if (!renewed) console.error("[multi-tenant-dispatcher] lease renewal lost", { tenantId, taskId: task!.id });
-              })
-              .catch((error) => console.error("[multi-tenant-dispatcher] lease renewal failed", { tenantId, taskId: task!.id, error: String(error) }))
-              .finally(() => { renewalInFlight = undefined; });
-          }, Math.max(1_000, Math.floor(this.leaseMs / 3)));
-          try {
-            await runtime.run(task.id);
-          } catch (error) {
-            console.error("[multi-tenant-dispatcher] task execution failed", { tenantId, taskId: task.id, error: String(error) });
-          } finally {
-            clearInterval(renewalTimer);
-            if (renewalInFlight) await renewalInFlight;
-            try {
-              await runtime.releaseTaskLease({ taskId: task.id, workerId: this.workerId });
-            } catch (error) {
-              console.error("[multi-tenant-dispatcher] lease release failed", { tenantId, taskId: task.id, error: String(error) });
-            }
-          }
-          claimed += 1;
-          total += 1;
         }
       } catch (error) {
-        console.error("[multi-tenant-dispatcher] tenant round failed", { tenantId, error: String(error) });
+        console.error("[multi-tenant-dispatcher] tenant round failed", {
+          tenantId,
+          error: String(error),
+        });
       }
       if (claimed > 0) perTenant[tenantId] = claimed;
     }
