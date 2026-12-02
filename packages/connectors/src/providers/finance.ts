@@ -275,6 +275,7 @@ const financeTargets: PullTarget[] = [
     // 服务端是 offset/limit 而非页码，pageParam 直接写 offset。
     pageParam: "offset",
     limitParam: "limit",
+    paginationMode: "offset",
     pageSize: 50,
     extract: extractDataArray,
     normalize: normalizeExpenseReport,
@@ -284,6 +285,7 @@ const financeTargets: PullTarget[] = [
     path: "/api/v1/payments", // requireApiKey("payments:read")
     pageParam: "offset",
     limitParam: "limit",
+    paginationMode: "offset",
     pageSize: 50,
     extract: extractDataArray,
     normalize: normalizePayment,
@@ -293,6 +295,7 @@ const financeTargets: PullTarget[] = [
     path: "/api/v1/vouchers", // requireApiKey("vouchers:read")
     // 该端点只读 limit，没有 offset；分页靠 period/status 收窄，单页上限 200。
     limitParam: "limit",
+    paginationMode: "none",
     pageSize: 200,
     extract: extractDataArray,
     normalize: normalizeVoucher,
