@@ -341,7 +341,34 @@ export async function applyWrites(input: {
   return result;
 }
 
-export function requireEnv(
+export export async function applyPreparedTargets(input: {
+  targets: Array<{ writes: CanonicalWrite[] }>;
+  apply: boolean;
+  baseUrl?: string;
+  token?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<ApplyResult> {
+  const total: ApplyResult = { written: 0, failed: 0, errors: [] };
+  if (!input.apply) return total;
+
+  for (const target of input.targets) {
+    const result = await applyWrites({
+      writes: target.writes,
+      apply: true,
+      baseUrl: input.baseUrl,
+      token: input.token,
+      fetchImpl: input.fetchImpl,
+    });
+    total.written += result.written;
+    total.failed += result.failed;
+    total.errors.push(...result.errors);
+    // A failed parent target invalidates later dependent target plans.
+    if (result.failed > 0) break;
+  }
+  return total;
+}
+
+function requireEnv(
   name: string,
   env: Record<string, string | undefined> = process.env,
 ): string {
@@ -453,19 +480,16 @@ async function main(): Promise<void> {
       `[${provider.code}] APPLY BLOCKED — ${blockedTargets} target(s) failed or have incomplete pagination; no destination writes issued`,
     );
   } else {
-    for (const item of prepared) {
-      if (!item.plan) continue;
-      const applied = await applyWrites({
-        writes: item.plan.writes,
-        apply: args.apply,
-        baseUrl: destinationBaseUrl,
-        token: destinationToken,
-      });
-      totalWritten += applied.written;
-      totalFailed += applied.failed;
-      for (const error of applied.errors.slice(0, 20)) {
-        console.error(`- ${error}`);
-      }
+    const applied = await applyPreparedTargets({
+      targets: prepared.flatMap((item) => item.plan ? [{ writes: item.plan.writes }] : []),
+      apply: args.apply,
+      baseUrl: destinationBaseUrl,
+      token: destinationToken,
+    });
+    totalWritten += applied.written;
+    totalFailed += applied.failed;
+    for (const error of applied.errors.slice(0, 20)) {
+      console.error(`- ${error}`);
     }
   }
 
