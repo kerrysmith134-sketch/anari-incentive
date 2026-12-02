@@ -220,7 +220,12 @@ export async function pullTarget(input: {
       if (validWritesForRecord === 0) recordsWithoutWrites += 1;
     }
 
-    const authoritativeHasMore = target.hasMore?.(body, records);
+    const authoritativeHasMore = target.hasMore?.(body, records, {
+      mode,
+      value: mode === "page" || mode === "offset" ? pageValue : undefined,
+      pageIndex,
+      pageSize,
+    });
     const sourceNextCursor = mode === "cursor" ? nextCursor(body) : undefined;
     const hasMore =
       mode === "cursor"
@@ -231,6 +236,19 @@ export async function pullTarget(input: {
             : records.length >= pageSize);
 
     if (!hasMore) break;
+
+    // Advancing offset/page by the configured page size after a short response
+    // would skip a gap. If the source claims another page but returned fewer
+    // records than requested, the source view is inconsistent (often concurrent
+    // mutation or a broken pagination contract); never label it complete.
+    if (
+      (mode === "page" || mode === "offset") &&
+      records.length < pageSize
+    ) {
+      complete = false;
+      truncated = true;
+      break;
+    }
 
     if (mode === "none") {
       // The endpoint has no continuation mechanism. A full capped response is
