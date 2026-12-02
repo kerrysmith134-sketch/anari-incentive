@@ -19,10 +19,20 @@ N_PERFORM_BASE_URL=http://127.0.0.1:4000 \
 N_PERFORM_TOKEN=<token> \
 ANARI_ERP_BASE_URL=http://127.0.0.1:8000 \
 ANARI_ERP_TOKEN=<token> \
-npx tsx scripts/import-local.ts --provider anari-erp --dry-run
+npx tsx scripts/import-local.ts --provider anari-erp
 ```
 
-去掉 `--dry-run` 才写库。
+上面命令**默认只读**：拉取、分页、归一化并输出计划，不会写入 N-Perform。只有显式加入 `--apply` 才会写入，并且必须同时提供 `N_PERFORM_BASE_URL` 与 `N_PERFORM_TOKEN`：
+
+```bash
+N_PERFORM_BASE_URL=https://<staging-host> \
+N_PERFORM_TOKEN=<staging-integration-token> \
+ANARI_ERP_BASE_URL=https://<erp-staging-host> \
+ANARI_ERP_TOKEN=<finance-session-token> \
+npx tsx scripts/import-local.ts --provider anari-erp --apply
+```
+
+`--dry-run` 仍作为显式只读别名保留。每个 Provider 的所有 target 会先完整拉取，再统一决定是否写入；任一 target 失败、游标重复或分页不完整时，`--apply` 会阻止该 Provider 的全部写入。写入请求失败会被逐条统计，重跑前应先查询目标端已有来源键，避免人工重复操作。
 
 ## 环境变量
 
@@ -38,8 +48,9 @@ npx tsx scripts/import-local.ts --provider anari-erp --dry-run
 ## 真实约束
 
 - Commercial 的 quotation 没有 opportunity、order 没有 contract：provider 用稳定派生父键建链（`CUST-<customerId>`、`QUOTE-<quotationId>`、`CONTRACT-<quotationId>`），不是伪造来源外键；源记录仍在 payload/来源 ID 中可追溯。
-- Ticketing 响应没有 project：默认投影到 `ANARI-TICKETING` 项目桶；可用 `ANARI_TICKETING_PROJECT_ID` 覆盖。
+- Ticketing 响应没有 project：必须配置真实存在的 `ANARI_TICKETING_PROJECT_ID`；未配置时记录会因 `MISSING_PROJECT_ID` 被跳过，不再自动投影到虚构项目桶。
 - HR 人员走幂等 `/api/v1/people/import`；法人/组织架构仍只读（N-Perform 目前没有对应主数据写端点）。
 - ERP/Finance 默认 DRAFT。设置 `ANARI_ERP_POSTED=1`（法人、期间、instrument、版本、订单/合同齐全）或 `ANARI_FINANCE_POSTED=1` + `ANARI_FINANCE_LEGAL_ENTITY`/`ANARI_FINANCE_ORDER_ID` 后，才投影为 POSTED。
 - PingCode 使用官方 v2：`GET /v2/pjm/workitems`，Bearer token，`page_index` 从 0 开始。
-- 首次真实同步建议 `--max-pages 1 --dry-run`，核对字段后再写库。
+- 分页模式由 Provider 明确声明（page / offset / cursor / none）；offset 按 pageSize 递增，单页接口只请求一次。对达到单页上限、超过 max-pages 或超过源端最大 offset 的数据，结果标记为不完整，禁止 apply。
+- 首次真实同步先运行默认只读模式；审核完整性、跳过原因和计划数量后，再显式使用 `--apply`。不要通过删除 `--dry-run` 来启用写入。
