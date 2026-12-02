@@ -145,11 +145,14 @@ jobs:
       - name: Build image (no push)
         run: |
           set -euo pipefail
+          # A vulnerability database update must scan a freshly pulled base
+          # image and re-execute apk upgrade; cached OS-package layers can hide
+          # newly published fixed Alpine packages from this scheduled gate.
           docker buildx build \
+            --pull \
+            --no-cache \
             --load \
             --tag "anari-incentive:scan" \
-            --cache-from type=gha \
-            --cache-to type=gha,mode=max \
             --provenance=false \
             .
 
