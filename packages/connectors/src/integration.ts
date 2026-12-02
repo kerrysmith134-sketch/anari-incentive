@@ -41,15 +41,42 @@ export function buildHttpJsonConnectorConfig(
   const merged = { ...mapping.config, ...connection.config };
   const url = text(merged.url);
   if (!url) return null;
-  for (const column of REQUIRED_COLUMNS) {
+
+  const rawSourceOnly = mapping.targetType === "RAW_SOURCE_ONLY";
+  const requiredColumns = rawSourceOnly
+    ? (["sourceRecordId"] as const)
+    : REQUIRED_COLUMNS;
+  for (const column of requiredColumns) {
     if (!mapping.fieldMap[column]?.trim()) return null;
   }
+  if (rawSourceOnly) {
+    const retentionClass = mapping.config.rawRetentionClass;
+    if (
+      retentionClass !== "DEFAULT" &&
+      retentionClass !== "PII" &&
+      retentionClass !== "FINANCIAL"
+    ) {
+      return null;
+    }
+  }
+
   const columns: ColumnMapping = {
     sourceRecordId: mapping.fieldMap.sourceRecordId as string,
-    eventType: mapping.fieldMap.eventType as string,
-    subjectType: mapping.fieldMap.subjectType as string,
-    subjectId: mapping.fieldMap.subjectId as string,
-    evidenceType: mapping.fieldMap.evidenceType as string,
+    // A RAW_SOURCE_ONLY mapping is not a business-event or Evidence mapping.
+    // The synthetic envelope fields exist solely for canonicalization and
+    // never reach Evidence/FinancialFact projections.
+    eventType: rawSourceOnly
+      ? "=RAW_SNAPSHOT"
+      : (mapping.fieldMap.eventType as string),
+    subjectType: rawSourceOnly
+      ? "=SOURCE_RECORD"
+      : (mapping.fieldMap.subjectType as string),
+    subjectId: rawSourceOnly
+      ? (mapping.fieldMap.sourceRecordId as string)
+      : (mapping.fieldMap.subjectId as string),
+    evidenceType: rawSourceOnly
+      ? "=RAW_SOURCE_ONLY"
+      : (mapping.fieldMap.evidenceType as string),
     occurredAt: mapping.fieldMap.occurredAt,
     sourceUpdatedAt: mapping.fieldMap.sourceUpdatedAt,
     sourceEventVersion: mapping.fieldMap.sourceEventVersion,
