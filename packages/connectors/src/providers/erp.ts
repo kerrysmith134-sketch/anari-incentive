@@ -107,6 +107,7 @@ type QualityStatus =
 export const erpApPaymentTarget: PullTarget = {
   method: "GET",
   path: AP_PAYMENT_PLAN_PATH,
+  paginationMode: "none",
   extract: (json) =>
     recordsFrom(json, "suggestions", AP_PAYMENT_PLAN_PATH),
   normalize: normalizeErpApPayment,
@@ -122,6 +123,7 @@ export const erpArCollectionTarget: PullTarget = {
   method: "GET",
   path: AR_COLLECTION_PLAN_PATH,
   limitParam: "limit",
+  paginationMode: "none",
   pageSize: AR_COLLECTION_MAX_LIMIT,
   extract: (json) =>
     recordsFrom(json, "suggestions", AR_COLLECTION_PLAN_PATH),
@@ -139,6 +141,7 @@ export const erpMarginPortfolioTarget: PullTarget = {
   method: "GET",
   path: MARGIN_PORTFOLIO_PATH,
   limitParam: "limit",
+  paginationMode: "none",
   pageSize: MARGIN_PORTFOLIO_MAX_LIMIT,
   extract: (json) => recordsFrom(json, "rows", MARGIN_PORTFOLIO_PATH),
   normalize: normalizeErpMarginRow,
