@@ -140,6 +140,25 @@ describe("local provider import safety", () => {
     expect(result.writesPlanned).toBe(5);
   });
 
+  it("blocks short offset pages that claim another page exists", async () => {
+    const result = await pullTarget({
+      baseUrl: "https://source.example",
+      target: target({
+        pageParam: "offset",
+        paginationMode: "offset",
+        pageSize: 50,
+        hasMore: () => true,
+      }),
+      headers: {},
+      maxPages: 10,
+      fetchImpl: vi.fn(async () => jsonResponse({ records: ["only-one"] })) as unknown as typeof fetch,
+    });
+    expect(result.pagesFetched).toBe(1);
+    expect(result.recordsFetched).toBe(1);
+    expect(result.complete).toBe(false);
+    expect(result.truncated).toBe(true);
+  });
+
   it("supports zero-based page-index and one-based page pagination", async () => {
     const pageIndexes: number[] = [];
     const pageFetch = vi.fn(async (input: URL) => {
