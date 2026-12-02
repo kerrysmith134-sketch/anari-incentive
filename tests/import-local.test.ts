@@ -5,6 +5,7 @@ import {
   applyWrites,
   buildSourceAuthHeaders,
   parseArgs,
+  requireEnv,
   pullTarget,
 } from "../scripts/import-local.js";
 
@@ -83,6 +84,13 @@ describe("local provider import safety", () => {
     expect(() => buildSourceAuthHeaders(erp, "line\rbreak")).toThrow(
       "raw signed session cookie value",
     );
+  });
+
+  it("preserves opaque credential values including trailing slashes", () => {
+    expect(requireEnv("SESSION", { SESSION: " signed-cookie/ " })).toBe(
+      "signed-cookie/",
+    );
+    expect(() => requireEnv("SESSION", {})).toThrow("missing env SESSION");
   });
 
   it("rejects ambiguous or unsafe command-line combinations", () => {
@@ -332,7 +340,7 @@ describe("local provider import safety", () => {
     }) as unknown as typeof fetch;
 
     const result = await applyWrites({
-      writes: [write("one"), write("two")],
+      writes: [write("one"), write("two"), write("three")],
       apply: true,
       baseUrl: "https://nperform.example",
       token: "test-token",
@@ -340,6 +348,42 @@ describe("local provider import safety", () => {
     });
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({ written: 1, failed: 1 });
+    expect(result.errors[0]).toContain("two");
+  });
+
+  it("does not follow HTTP redirects while using source or destination credentials", async () => {
+    await expect(
+      pullTarget({
+        baseUrl: "https://source.example",
+        target: target(),
+        headers: { Authorization: "Bearer source-secret" },
+        maxPages: 1,
+        fetchImpl: vi.fn(async () =>
+          new Response(null, {
+            status: 302,
+            headers: { location: "https://redirect.example/records" },
+          }),
+        ) as unknown as typeof fetch,
+      }),
+    ).rejects.toThrow("redirects are not followed for source credentials");
+
+    let destinationCalls = 0;
+    const result = await applyWrites({
+      writes: [write("one"), write("two")],
+      apply: true,
+      baseUrl: "https://nperform.example",
+      token: "destination-secret",
+      fetchImpl: vi.fn(async () => {
+        destinationCalls += 1;
+        return new Response(null, {
+          status: 307,
+          headers: { location: "https://redirect.example/write" },
+        });
+      }) as unknown as typeof fetch,
+    });
+    expect(destinationCalls).toBe(1);
+    expect(result).toMatchObject({ written: 0, failed: 1 });
+    expect(result.errors[0]).toContain("redirects are not followed for destination credentials");
   });
 
   it("rejects apply mode without destination credentials", async () => {
