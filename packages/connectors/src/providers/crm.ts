@@ -32,6 +32,36 @@
  */
 import type { CanonicalWrite, LocalProvider, PullTarget } from "./types.js";
 
+/**
+ * Local preflight only: inspect JWT claims to reject obviously wrong scope or an
+ * access token that is about to expire. This does not authenticate the token;
+ * the CRM API still verifies the JWT signature, expiry and session version.
+ */
+export function validateCrmSessionTokenClaims(
+  token: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): void {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) {
+    throw new Error("ANARI_CRM_TOKEN must be a signed CRM session JWT");
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+  } catch {
+    throw new Error("ANARI_CRM_TOKEN has an invalid JWT payload");
+  }
+  if (!isRecord(payload)) {
+    throw new Error("ANARI_CRM_TOKEN has an invalid JWT payload");
+  }
+  if (payload.role !== "owner" && payload.role !== "admin") {
+    throw new Error("ANARI_CRM_TOKEN must carry owner or admin role for full-team import");
+  }
+  if (!Number.isSafeInteger(payload.exp) || (payload.exp as number) <= nowSeconds + 120) {
+    throw new Error("ANARI_CRM_TOKEN must have at least 120 seconds remaining before expiry");
+  }
+}
+
 /** N-Perform 里这条事实的来源标识。 */
 export const CRM_SOURCE_SYSTEM = "ANARI_CRM";
 
@@ -269,6 +299,7 @@ export const crmProvider: LocalProvider = {
   sourceSystem: CRM_SOURCE_SYSTEM,
   baseUrlEnv: "ANARI_CRM_BASE_URL",
   tokenEnv: "ANARI_CRM_TOKEN",
+  validateCredential: validateCrmSessionTokenClaims,
   targets: [crmDealTarget, crmCompanyTarget, crmContactTarget],
 };
 
