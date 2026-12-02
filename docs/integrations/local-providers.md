@@ -52,7 +52,7 @@ npx tsx scripts/import-local.ts --provider anari-erp --apply
 
 - `ANARI_ERP_BASE_URL` / `ANARI_ERP_TOKEN`（Anari-ERP 登录后签发的 `session` Cookie 原始值；不能填用户名密码、Bearer Token 或完整的 `session=` 头）
 - `ANARI_COMMERCIAL_BASE_URL` / `ANARI_COMMERCIAL_TOKEN`（推荐使用 Commercial 长期 service API token `anari_sk_...`；必须绑定全公司可见角色 `admin`、`general_manager` 或 `business_affairs`）
-- `ANARI_CRM_BASE_URL` / `ANARI_CRM_TOKEN`（CRM session JWT，15 分钟有效；全量同步必须用当前角色为 `owner` 或 `admin` 的账号。CLI 会在请求前检查 JWT payload 声明的角色和剩余有效期至少 120 秒，但签名/撤销状态仍由 CRM 服务端验证。CRM 普通成员/manager 受 owner/share 可见范围约束，不能作为全量导入凭据）
+- `ANARI_CRM_BASE_URL` / `ANARI_CRM_TOKEN`（CRM session JWT，15 分钟有效；全量同步必须用刚签发的 `owner` 或 `admin` token。CLI 只检查 JWT 结构、签名角色声明和至少 120 秒剩余有效期；源端逐请求验证签名/到期，但这不等于实时数据库角色验证：CRM 列表路由使用 access JWT 内的 role claim，角色变更后旧 access token 可能在到期前保留旧权限；refresh 流程会重读数据库并签发新 token。角色变更后必须重新登录/刷新并使用新 token。CRM 普通成员/manager 受 owner/share 可见范围约束，不能作为全量导入凭据）
 - `ANARI_TICKETING_BASE_URL` / `ANARI_TICKETING_TOKEN` / `ANARI_TICKETING_PROJECT_ID`
 - `ANARI_HR_BASE_URL` / `ANARI_HR_TOKEN`
 - `ANARI_FINANCE_BASE_URL` / `ANARI_FINANCE_API_KEY`（仅用于 legacy Baoxiao adapter；不是 AI CFO 的地址或 JWT）
@@ -60,7 +60,7 @@ npx tsx scripts/import-local.ts --provider anari-erp --apply
 - `N_PERFORM_BASE_URL` / `N_PERFORM_TOKEN`
 
 - **Commercial 全量范围**：源端 `is_unrestricted()` 只放行 `admin`、`general_manager`、`business_affairs`；`sales_manager` 仅团队、`sales` 仅本人。请为导入专门签发 `anari_sk_...` service token，并将它绑定到上述全公司可见角色。不要把 finance 角色误认为全量可见。
-- **CRM 全量范围**：CRM list routes 根据 session role 过滤 owner/share。全公司导入使用 owner/admin JWT；短时 JWT 15 分钟过期，超过有效期将被 401，整个 Provider 的预取会失败并阻止目标端写入。当前 CLI 不自动旋转 CRM refresh token；运行前换取新 session JWT，并在单次导入窗口内完成。
+- **CRM 全量范围 / 角色变更边界**：CRM list routes 根据 access JWT 内的 role claim 过滤 owner/share；JWT 15 分钟过期，过期会 401，整个 Provider 的预取失败并阻止目标端写入。源端 refresh handler 会重读用户行后再签发新 token，但已有 access JWT 在过期前可能继续保留旧角色。发生角色降权/停用时，应立即撤销/等待旧 access token 到期，并刷新后再导入；当前 CLI 不自动旋转 refresh token。
 - Commercial `customers/quotations/orders` 的分页响应包含 `meta.hasMore`；CRM `deals/companies/contacts` 响应包含 `total`。Provider 按这些源端字段判断是否续页；若 offset/page 响应少于请求 pageSize 却仍声称有下一页，导入会标记不完整并阻止 apply。
 
 ## 真实约束
