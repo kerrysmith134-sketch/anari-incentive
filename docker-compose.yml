@@ -26,7 +26,7 @@ services:
     environment:
       DATABASE_URL: postgres://anari:anari@postgres:5432/anari_incentive
     command:
-      ["sh", "-c", "npm run db:migrate && npm run db:seed"]
+      ["sh", "-c", "node --import=tsx scripts/migrate.ts && node --import=tsx scripts/seed.ts"]
 
   api:
     build: .
@@ -71,7 +71,7 @@ services:
     build: .
     init: true
     restart: unless-stopped
-    command: ["npm", "run", "worker"]
+    command: ["node", "--import=tsx", "apps/worker/src/index.ts"]
     depends_on:
       api:
         condition: service_healthy
