@@ -13,6 +13,7 @@ import {
   normalizeErpArCollection,
   normalizeHrPerson,
   normalizeTicketRecord,
+  createTicketingProvider,
 } from "../index.js";
 
 const fixture = (name: string): unknown =>
@@ -197,10 +198,18 @@ describe("TDD edge rounds (continued)", () => {
     expect(list[0]!.body.name).toContain("Customer ");
   });
 
-  it("round 27: default ticketing registry uses the stable project bucket", () => {
-    const result = LOCAL_PROVIDERS["anari-ticketing"]!.targets[0]!.normalize(ticket);
+  it("round 27: ticketing requires a real configured project id", () => {
+    const unconfigured = createTicketingProvider().targets[0]!.normalize(ticket);
+    expect(unconfigured).toEqual([]);
+
+    const configured = createTicketingProvider({ projectId: "support-project-real" });
+    const result = configured.targets[0]!.normalize(ticket);
     const list = Array.isArray(result) ? result : [result];
-    expect(list[0]!.body.projectId).toBe("ANARI-TICKETING");
+    expect(list[0]!.body.projectId).toBe("support-project-real");
+
+    // The shared registry must not fabricate a project id when deployment config is absent.
+    const registryResult = LOCAL_PROVIDERS["anari-ticketing"]!.targets[0]!.normalize(ticket);
+    expect(registryResult).toEqual([]);
   });
 
   it("round 28: HR legal entities remain read-only", () => {
