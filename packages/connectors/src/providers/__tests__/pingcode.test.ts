@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { pingcodeProvider } from "../pingcode.js";
+import { pingcodeHasMore, pingcodeProvider } from "../pingcode.js";
 import type { CanonicalWrite } from "../types.js";
 
 const root = process.cwd();
@@ -48,6 +48,31 @@ describe("PingCode provider contract", () => {
     expect(target.limitParam).toBe("page_size");
     expect(target.pageSize).toBe(100);
     expect(target.cursorParam).toBeUndefined();
+  });
+
+  it("uses total and the zero-based page_index to decide continuation", () => {
+    const firstPage = Array.from({ length: 100 }, (_, i) => i);
+    expect(
+      pingcodeHasMore(
+        { total: 150 },
+        firstPage,
+        { mode: "page", value: 0, pageIndex: 0, pageSize: 100 },
+      ),
+    ).toBe(true);
+    expect(
+      pingcodeHasMore(
+        { total: 150 },
+        Array.from({ length: 50 }, (_, i) => i),
+        { mode: "page", value: 1, pageIndex: 1, pageSize: 100 },
+      ),
+    ).toBe(false);
+    expect(() =>
+      pingcodeHasMore(
+        { total: "150" },
+        firstPage,
+        { mode: "page", value: 0, pageIndex: 0, pageSize: 100 },
+      ),
+    ).toThrow("missing a non-negative integer total");
   });
 
   it("extracts values and rejects malformed list envelopes", () => {
