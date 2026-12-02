@@ -217,9 +217,10 @@ export async function pullTarget(input: {
     }
 
     const authoritativeHasMore = target.hasMore?.(body, records);
+    const sourceNextCursor = mode === "cursor" ? nextCursor(body) : undefined;
     const hasMore =
       mode === "cursor"
-        ? nextCursor(body) !== undefined
+        ? sourceNextCursor !== undefined || authoritativeHasMore === true
         : authoritativeHasMore ??
           (mode === "none"
             ? target.pageSize !== undefined && records.length >= pageSize
@@ -236,7 +237,7 @@ export async function pullTarget(input: {
     }
 
     if (mode === "cursor") {
-      const next = nextCursor(body);
+      const next = sourceNextCursor;
       if (!next) {
         complete = false;
         truncated = true;
