@@ -27,9 +27,11 @@
  * 用 Number() 往返，避免 binary float 把 0.1+0.2 那类误差写进金额事实。
  *
  * 鉴权：ERP 的 /api/* 路由走 `require_auth()` + `require_role("finance")`
- * （auth.py:74/175），读 `request.session["user"]`，没有 API key / Bearer 分支。
- * 所以 ANARI_ERP_TOKEN 必须是 runner 能注入的已登录会话凭据（finance 或 admin
- * 角色），并且会过期；provider 本身不发请求，不在这里实现认证。
+ * （auth.py），读取 `request.session["user"]`。app.py 使用 Starlette
+ * SessionMiddleware（默认 Cookie 名 `session`），没有 API key / Bearer 分支。
+ * ANARI_ERP_TOKEN 因此是已登录 finance/admin 会话的签名 Cookie 原始值；
+ * importer 通过 LocalProvider.buildAuthHeaders 注入 `Cookie: session=...`。
+ * 会话有空闲超时；provider 本身不发请求，也不保存用户密码。
  */
 
 import type { CanonicalWrite, LocalProvider, PullTarget } from "./types.js";
