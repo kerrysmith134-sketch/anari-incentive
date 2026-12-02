@@ -227,9 +227,16 @@ export async function pullTarget(input: {
       pageSize,
     });
     const sourceNextCursor = mode === "cursor" ? nextCursor(body) : undefined;
+    if (
+      mode === "cursor" &&
+      authoritativeHasMore === false &&
+      sourceNextCursor !== undefined
+    ) {
+      throw new Error(`${target.path}: source returned next_cursor while has_more=false`);
+    }
     const hasMore =
       mode === "cursor"
-        ? sourceNextCursor !== undefined || authoritativeHasMore === true
+        ? authoritativeHasMore ?? sourceNextCursor !== undefined
         : authoritativeHasMore ??
           (mode === "none"
             ? target.pageSize !== undefined && records.length >= pageSize
