@@ -69,8 +69,9 @@ Journal list 当前返回 journal header 和 lines；Business Event list 暴露 
 3. **POSTED 证据规则待映射**：N-Perform 的 POSTED FinancialFact 需要源记录可追溯的法人、期间、instrument type、source version，以及 order/contract/document 关系。必须决定以哪个 CFO 记录/事件/Journal Line 为来源事实，并定义 order/contract 关联、必要的凭证关联、更正、冲销、reversal、period reopen 的一一对应规则。
 4. **法人和账簿不等价**：同一法人可有不同 ledger book/accounting basis/functional currency。需明确按法人 + authoritative ledger book + 期间选择，不可合并管理账和法定账的同名/同额数据。
 5. **Business Event 法人 scope 缺口（源端 P0）**：`GET /accounting/business-events` 目前仅在显式传入 `legal_entity_id` 时检查该 ID 是否在 allowlist；未传时调用底层 `list_business_events` 只按 tenant/status/source_system/limit 查询，没有把 `allowed_entity_ids` 作为过滤条件。allowlist token 因此可能在省略 `legal_entity_id` 时读到该 tenant 其他法人的事件。源端应将允许法人集合下推到查询中，并增加 ALL / ALLOWLIST / NONE 对照测试。在修复前，任何 CFO adapter 都不得对该 endpoint 发无 `legal_entity_id` 的请求。
-6. **Legal Entity NONE 语义例外需复核（源端 P1）**：`GET /tenants/{tenant_id}/legal-entities` 在 `allowed_entity_ids=[]` 时，对 role=admin 特殊放行为无过滤列表；这与 `allowed_entity_ids()` 明确将空数组定义为 NONE，以及其他读取端点的 fail-closed 行为不一致。需确认这是有意的 admin bootstrap 例外，还是 scope 漏洞，并通过 route-level tests 固定预期。
-7. **真实源数据未对账**：尚无真实 staging token、法人范围、账簿、凭证和历史期间的端到端只读抽样、数量核对、金额核对及重放测试。
+6. **Reconciliation Run 法人 scope 缺口（源端 P0）**：`GET /accounting/reconciliation/runs` 的 route/service 只按 tenant、可选 `ledger_book_id`、status 和 limit 查询；未调用 `enforce_entity_scope`，也未传入 `allowed_entity_ids`。不传账簿时会列出 tenant 下所有 reconciliation runs；传入其他法人账簿 ID 时也没有 scope 检查。源端应校验账簿属于该 tenant 并匹配 token entity scope，或在查询层按 allowed entity IDs 过滤；NONE 必须 fail-closed。
+7. **Legal Entity NONE 语义例外需复核（源端 P1）**：`GET /tenants/{tenant_id}/legal-entities` 在 `allowed_entity_ids=[]` 时，对 role=admin 特殊放行为无过滤列表；这与 `allowed_entity_ids()` 明确将空数组定义为 NONE，以及其他读取端点的 fail-closed 行为不一致。需确认这是有意的 admin bootstrap 例外，还是 scope 漏洞，并通过 route-level tests 固定预期。
+8. **真实源数据未对账**：尚无真实 staging token、法人范围、账簿、凭证和历史期间的端到端只读抽样、数量核对、金额核对及重放测试。
 
 ## 5. 推荐实现顺序
 
