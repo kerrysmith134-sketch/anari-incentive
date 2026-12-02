@@ -238,6 +238,8 @@ export interface AgentToolContract {
   timeoutMs?: number;
   /** 失败自动重试次数（默认 0；仅超时与执行异常）。 */
   retries?: number;
+  /** WRITE 工具只有明确保证同一 idempotencyKey 不重复产生副作用时才可重试。 */
+  idempotent?: boolean;
   /**
    * 后置条件校验：工具成功返回后调用。返回 false 或抛错 → 动作记
    * FAILED（POSTCONDITION_FAILED），且不产生副作用确认。

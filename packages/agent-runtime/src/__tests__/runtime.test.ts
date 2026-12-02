@@ -1054,13 +1054,17 @@ describe("tool contract: timeout/retry/postcondition (NPV2-021)", () => {
   });
 
   it("blocks automatic retry after a WRITE tool reports an uncertain outcome", async () => {
+    let writeCalls = 0;
     const uncertainWrite: AgentTool = {
       name: "uncertain_write",
       riskTier: "T1",
       access: "WRITE",
       description: "simulates a lost response after a possibly committed write",
-      contract: { scope: "probe", sideEffect: true },
-      async execute() { throw new Error("CONNECTION_LOST_AFTER_COMMIT"); },
+      contract: { scope: "probe", sideEffect: true, retries: 3 },
+      async execute() {
+        writeCalls += 1;
+        throw new Error("CONNECTION_LOST_AFTER_COMMIT");
+      },
     };
     const skill: AgentSkill = {
       name: "UNCERTAIN_WRITE",
@@ -1084,6 +1088,7 @@ describe("tool contract: timeout/retry/postcondition (NPV2-021)", () => {
     });
     const first = await runtime.run(task.id);
     expect(first.status).toBe("FAILED");
+    expect(writeCalls).toBe(1);
     expect((await runtime.getToolInvocations(task.id))[0]?.status).toBe("FAILED");
 
     const retried = await runtime.retryFailed({ minAgeMs: -1_000, maxAttempts: 3 });

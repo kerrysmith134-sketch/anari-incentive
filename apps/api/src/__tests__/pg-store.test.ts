@@ -1574,6 +1574,24 @@ evidenceOpened: 1,rationale: "Self",
       idempotencyKey: `pg-agent-lease-uncertain-${stamp}`,
       actorRole: "ACTOR",
     });
+    const approvalTask = await runtime.enqueue({
+      tenantId: DEMO_TENANT_ID,
+      agentType: "EVIDENCE_GAP",
+      triggerType: "MANUAL",
+      idempotencyKey: `pg-agent-lease-approval-${stamp}`,
+      actorRole: "ACTOR",
+    });
+    const now = new Date().toISOString();
+    await repository.appendStep({
+      id: randomUUID(), tenantId: DEMO_TENANT_ID, taskId: safeTask.id,
+      stepIndex: 0, kind: "EXECUTE", status: "RUNNING", attempts: 1,
+      startedAt: now, createdAt: now, updatedAt: now,
+    });
+    await repository.appendStep({
+      id: randomUUID(), tenantId: DEMO_TENANT_ID, taskId: uncertainTask.id,
+      stepIndex: 0, kind: "EXECUTE", status: "RUNNING", attempts: 1,
+      startedAt: now, createdAt: now, updatedAt: now,
+    });
 
     await withTenantContext(DEMO_TENANT_ID, (client) =>
       client.query(
@@ -1584,6 +1602,27 @@ evidenceOpened: 1,rationale: "Self",
         [DEMO_TENANT_ID, [safeTask.id, uncertainTask.id]],
       ),
     );
+    await withTenantContext(DEMO_TENANT_ID, (client) =>
+      client.query(
+        `UPDATE agent_tasks
+            SET status = 'WAITING_APPROVAL', updated_at = now() - interval '30 minutes'
+          WHERE tenant_id = $1 AND id = $2`,
+        [DEMO_TENANT_ID, approvalTask.id],
+      ),
+    );
+    await repository.recordToolInvocation({
+      id: randomUUID(),
+      tenantId: DEMO_TENANT_ID,
+      taskId: approvalTask.id,
+      actionId: randomUUID(),
+      tool: "create_todo",
+      riskTier: "T1",
+      status: "EXECUTED",
+      inputHash: `sha256:${"b".repeat(64)}`,
+      retries: 0,
+      executedBy: "api",
+      createdAt: new Date().toISOString(),
+    });
     await repository.recordToolInvocation({
       id: randomUUID(),
       tenantId: DEMO_TENANT_ID,
@@ -1610,6 +1649,13 @@ evidenceOpened: 1,rationale: "Self",
     expect(blocked.output?.recoveryState).toBe("ACTION_OUTCOME_UNKNOWN");
     expect(blocked.output?.requiresHumanReconciliation).toBe(true);
     expect(blocked.output?.unresolvedToolInvocationCount).toBe(1);
+    const safeSteps = await repository.listSteps(safeTask.id);
+    const blockedSteps = await repository.listSteps(uncertainTask.id);
+    expect(safeSteps[0]?.status).toBe("PENDING");
+    expect(blockedSteps[0]?.status).toBe("FAILED");
+    expect(blockedSteps[0]?.error).toBe("AGENT_ACTION_OUTCOME_UNKNOWN");
+    const approval = reloaded.tasks.find((t) => t.id === approvalTask.id)!;
+    expect(approval.status).toBe("WAITING_APPROVAL");
   });
 
   it("rejects stale writes via version CAS (NPV2-018)", async () => {

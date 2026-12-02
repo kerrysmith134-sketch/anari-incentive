@@ -17,15 +17,15 @@ before a tool call and fails closed when the outcome is ambiguous.
 2. Persist tool invocation as `PENDING` (input hash and stable action key) before
    calling the tool.
 3. Persist tool result as `EXECUTED`, `FAILED` or `REJECTED`.
-4. An expired task with no non-rejected tool invocation may return to `QUEUED`.
+4. Only expired leases and stale orphaned `RUNNING` tasks are recovered.\n   `WAITING_APPROVAL` is a normal human-wait state and must never be recovered\n   merely because the task is old. An expired task with no non-rejected invocation\n   may return to `QUEUED`.
    An interrupted approval with no invocation returns to `WAITING_APPROVAL` and
    needs a fresh approval.
 5. A task with any non-`REJECTED` invocation whose outcome is uncertain becomes
    `BLOCKED`. This is deliberately conservative because the durable invocation
    schema does not prove that a tool was read-only.
-6. A failed WRITE invocation is not automatically retried. A successful tool call
+6. WRITE tools are retried inside a call only when the contract explicitly declares\n   `idempotent: true` and the provider honors the same stable idempotency key. A failed\n   non-idempotent WRITE invocation is not automatically retried. A successful tool call
    is not repeated merely because the task summary failed to persist.
-7. Single-tenant and multi-tenant workers recover leases at startup and periodically,
+7. Interrupted step rows are repaired in the same PostgreSQL transaction: safe tasks'\n   RUNNING steps become PENDING; blocked tasks' RUNNING steps become FAILED with an\n   explicit reconciliation error.\n8. Single-tenant and multi-tenant workers recover leases at startup and periodically,
    renew active leases, and persist step/tool records through PostgreSQL. API-side
    runs use the same durable adapter.
 

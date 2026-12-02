@@ -847,7 +847,11 @@ export class AgentRuntime {
         approvedBy ?? task.approvedBy ?? this.options.actor ?? "system",
       approvedBy,
     };
-    let attemptsLeft = 1 + (contract.retries ?? 0);
+    const retryBudget =
+      tool.access === "READ" || contract.idempotent === true
+        ? contract.retries ?? 0
+        : 0;
+    let attemptsLeft = 1 + retryBudget;
     let lastError = "";
     while (attemptsLeft > 0) {
       attemptsLeft -= 1;
