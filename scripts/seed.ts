@@ -49,15 +49,23 @@ async function readAppRole(): Promise<AppRoleState | undefined> {
          SELECT 1 FROM pg_auth_members membership
           WHERE membership.member = role.oid
        ) AS "hasMemberships",
-       EXISTS (
-         SELECT 1
-           FROM pg_db_role_setting setting_row
-           CROSS JOIN LATERAL unnest(setting_row.setconfig) AS config(setting)
-          WHERE setting_row.setrole = role.oid
-            AND (
-              config.setting LIKE 'app.platform_admin=%'
-              OR config.setting LIKE 'app.tenant_id=%'
-            )
+       (
+         EXISTS (
+           SELECT 1
+             FROM pg_db_role_setting setting_row
+             CROSS JOIN LATERAL unnest(setting_row.setconfig) AS config(setting)
+            WHERE setting_row.setrole IN (0, role.oid)
+              AND setting_row.setdatabase IN (
+                0,
+                (SELECT db.oid FROM pg_database db WHERE db.datname = current_database())
+              )
+              AND (
+                config.setting LIKE 'app.platform_admin=%'
+                OR config.setting LIKE 'app.tenant_id=%'
+              )
+         )
+         OR NULLIF(current_setting('app.platform_admin', true), '') IS NOT NULL
+         OR NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL
        ) AS "hasPersistentRlsContext"
        FROM pg_roles role
       WHERE role.rolname = 'anari_app'`,
