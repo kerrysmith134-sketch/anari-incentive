@@ -50,12 +50,18 @@ describe("PingCode provider contract", () => {
     expect(target.cursorParam).toBeUndefined();
   });
 
-  it("extracts the values array and tolerates malformed pages", () => {
+  it("extracts values and rejects malformed list envelopes", () => {
     const sample = readFixture("pingcode-work-items.sample.json");
     expect(target.extract(sample)).toHaveLength(6);
-    expect(target.extract({ values: "not-an-array" })).toEqual([]);
-    expect(target.extract({})).toEqual([]);
-    expect(target.extract(null)).toEqual([]);
+    expect(() => target.extract({ values: "not-an-array" })).toThrow(
+      "pingcode: response is missing values array",
+    );
+    expect(() => target.extract({})).toThrow(
+      "pingcode: response is missing values array",
+    );
+    expect(() => target.extract(null)).toThrow(
+      "pingcode: response is missing values array",
+    );
   });
 
   it("maps a story to the canonical work-item import endpoint", () => {
