@@ -67,6 +67,12 @@ describe("local provider import safety", () => {
     expect(() => buildSourceAuthHeaders(erp, "bad;cookie")).toThrow(
       "raw signed session cookie value",
     );
+    expect(() => buildSourceAuthHeaders(erp, "line\nbreak")).toThrow(
+      "raw signed session cookie value",
+    );
+    expect(() => buildSourceAuthHeaders(erp, "line\rbreak")).toThrow(
+      "raw signed session cookie value",
+    );
   });
 
   it("rejects ambiguous or unsafe command-line combinations", () => {
