@@ -331,7 +331,7 @@ describe("local provider import safety", () => {
     expect(result.duplicateWrites).toBe(1);
   });
 
-  it("applies writes only with explicit apply mode and counts failures accurately", async () => {
+  it("applies writes only with explicit apply mode and stops after the first failure", async () => {
     let destinationCalls = 0;
     const fetchImpl = vi.fn(async (_input: URL, init?: { method?: string }) => {
       destinationCalls += 1;
