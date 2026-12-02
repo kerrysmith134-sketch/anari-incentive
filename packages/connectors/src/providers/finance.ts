@@ -307,6 +307,7 @@ export const financeProvider: LocalProvider = {
   sourceSystem: FINANCE_SOURCE_SYSTEM,
   baseUrlEnv: FINANCE_BASE_URL_ENV,
   tokenEnv: FINANCE_API_KEY_ENV,
+  buildAuthHeaders: financeAuthHeaders,
   targets: financeTargets,
 };
 
