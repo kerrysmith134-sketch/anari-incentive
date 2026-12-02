@@ -13,6 +13,7 @@ import {
   PgOutboxSource,
 } from "@anari/agent-persistence";
 import { createAgentContext } from "../agent-context.js";
+import type { AgentSkill, AgentTool } from "@anari/agent-runtime";
 import { createPlatformPool, createSettlementExecutionPool } from "../platform-pool.js";
 import { PgPlatformStore } from "../platform-store.js";
 import { PgPlatformStoreBase } from "../adapters/postgres/base.postgres.js";
@@ -1549,6 +1550,92 @@ evidenceOpened: 1,rationale: "Self",
     });
     expect(reclaimed?.id).toBe(task.id);
     expect(reclaimed?.leaseOwner).toBe(other);
+  });
+
+  it("allows only one concurrent T3 approval to execute a write", async () => {
+    let toolExecutions = 0;
+    const writeTool: AgentTool = {
+      name: "concurrent_approval_write",
+      riskTier: "T3",
+      access: "WRITE",
+      description: "test write protected by human approval CAS",
+      contract: { scope: "concurrency-test", sideEffect: true },
+      async execute() {
+        toolExecutions += 1;
+        return { committed: true };
+      },
+    };
+    const skill: AgentSkill = {
+      name: "CONCURRENT_APPROVAL",
+      async observe() {
+        return [{
+          code: "APPROVAL_REQUIRED",
+          severity: "WARNING",
+          subjectType: "TEST",
+          subjectId: "approval-cas",
+          message: "manual approval required",
+        }];
+      },
+      plan() {
+        return [{
+          id: randomUUID(),
+          tool: writeTool.name,
+          riskTier: "T3",
+          targetType: "TEST",
+          targetId: "approval-cas",
+          description: "execute the protected write",
+          payload: {},
+          requiresApproval: true,
+        }];
+      },
+    };
+    const repository = new PgAgentTaskRepository(pool, DEMO_TENANT_ID);
+    const seedRuntime = new AgentRuntime(
+      createAgentContext(store),
+      [writeTool],
+      { CONCURRENT_APPROVAL: skill },
+      { actor: "api", requireApprovalAtOrAbove: "T3", repository, stepRepository: repository },
+    );
+    const task = await seedRuntime.enqueue({
+      tenantId: DEMO_TENANT_ID,
+      agentType: "CONCURRENT_APPROVAL",
+      triggerType: "MANUAL",
+      idempotencyKey: `pg-concurrent-approval-${Date.now()}`,
+      actorRole: "ACTOR",
+    });
+    const waiting = await seedRuntime.run(task.id);
+    expect(waiting.status).toBe("WAITING_APPROVAL");
+    const action = waiting.actions[0]!;
+    expect(waiting.results.find((result) => result.actionId === action.id)?.status)
+      .toBe("PENDING_APPROVAL");
+
+    // Load the same version in two independent API runtimes before racing.
+    const runtimeA = new AgentRuntime(
+      createAgentContext(store),
+      [writeTool],
+      { CONCURRENT_APPROVAL: skill },
+      { actor: "api-a", requireApprovalAtOrAbove: "T3", repository: new PgAgentTaskRepository(pool, DEMO_TENANT_ID), stepRepository: new PgAgentTaskRepository(pool, DEMO_TENANT_ID) },
+    );
+    const runtimeB = new AgentRuntime(
+      createAgentContext(store),
+      [writeTool],
+      { CONCURRENT_APPROVAL: skill },
+      { actor: "api-b", requireApprovalAtOrAbove: "T3", repository: new PgAgentTaskRepository(pool, DEMO_TENANT_ID), stepRepository: new PgAgentTaskRepository(pool, DEMO_TENANT_ID) },
+    );
+    await Promise.all([runtimeA.list(), runtimeB.list()]);
+
+    const results = await Promise.allSettled([
+      runtimeA.approve(task.id, action.id, OWNER),
+      runtimeB.approve(task.id, action.id, ADJUDICATOR),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect(toolExecutions).toBe(1);
+
+    const finalTask = (await repository.load()).tasks.find((candidate) => candidate.id === task.id)!;
+    expect(finalTask.status).toBe("SUCCEEDED");
+    expect(finalTask.results.find((result) => result.actionId === action.id)?.status)
+      .toBe("EXECUTED");
   });
 
   it("requeues safe expired tasks but blocks uncertain tool outcomes (NPV2-018)", async () => {
