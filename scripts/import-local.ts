@@ -341,7 +341,7 @@ export async function applyWrites(input: {
   return result;
 }
 
-export export async function applyPreparedTargets(input: {
+export async function applyPreparedTargets(input: {
   targets: Array<{ writes: CanonicalWrite[] }>;
   apply: boolean;
   baseUrl?: string;
@@ -368,7 +368,7 @@ export export async function applyPreparedTargets(input: {
   return total;
 }
 
-function requireEnv(
+export function requireEnv(
   name: string,
   env: Record<string, string | undefined> = process.env,
 ): string {
