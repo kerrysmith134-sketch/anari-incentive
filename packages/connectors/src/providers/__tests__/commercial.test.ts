@@ -119,6 +119,15 @@ describe("Commercial envelope extraction", () => {
       extractCommercialRecords({ success: true, data: { id: "x" } }),
     ).toThrow(/records array/);
   });
+
+  it("rejects success=false even when an empty data array is present", () => {
+    expect(() =>
+      extractCommercialRecords({ success: false, data: [], message: "session expired" }),
+    ).toThrow("API returned an error: session expired");
+    expect(() =>
+      extractCommercialRecords({ data: [] }),
+    ).toThrow("missing success=true");
+  });
 });
 
 describe("customer → /api/v1/commercial/import/accounts", () => {
