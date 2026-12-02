@@ -38,7 +38,7 @@ npx tsx scripts/import-local.ts --provider anari-erp --apply
 
 - `ANARI_ERP_BASE_URL` / `ANARI_ERP_TOKEN`（Anari-ERP 登录后签发的 `session` Cookie 原始值；不能填用户名密码、Bearer Token 或完整的 `session=` 头）
 - `ANARI_COMMERCIAL_BASE_URL` / `ANARI_COMMERCIAL_TOKEN`（推荐使用 Commercial 长期 service API token `anari_sk_...`；必须绑定全公司可见角色 `admin`、`general_manager` 或 `business_affairs`）
-- `ANARI_CRM_BASE_URL` / `ANARI_CRM_TOKEN`（CRM session JWT，15 分钟有效；全量同步必须用当前角色为 `owner` 或 `admin` 的账号。CRM 普通成员/manager 受 owner/share 可见范围约束，不能作为全量导入凭据）
+- `ANARI_CRM_BASE_URL` / `ANARI_CRM_TOKEN`（CRM session JWT，15 分钟有效；全量同步必须用当前角色为 `owner` 或 `admin` 的账号。CLI 会在请求前检查 JWT payload 声明的角色和剩余有效期至少 120 秒，但签名/撤销状态仍由 CRM 服务端验证。CRM 普通成员/manager 受 owner/share 可见范围约束，不能作为全量导入凭据）
 - `ANARI_TICKETING_BASE_URL` / `ANARI_TICKETING_TOKEN` / `ANARI_TICKETING_PROJECT_ID`
 - `ANARI_HR_BASE_URL` / `ANARI_HR_TOKEN`
 - `ANARI_FINANCE_BASE_URL` / `ANARI_FINANCE_API_KEY`
