@@ -78,6 +78,44 @@ echo "explicit development app-role bootstrap created a least-privilege role"
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "DROP OWNED BY anari_app; DROP ROLE anari_app"
 
+# A safe role must still be rejected when database-level RLS context defaults
+# are inherited by every new pooled connection. Verify both the runner and
+# direct SQL seed guard fail before any seed mutation.
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
+  "CREATE ROLE anari_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'anari_app'"
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
+  "ALTER DATABASE anari_incentive SET app.platform_admin = 'on'"
+if NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-db-guc-rejection.log" 2>&1; then
+  echo "seed unexpectedly accepted a database-level RLS elevation default" >&2
+  cat "$ROOT/.seed-db-guc-rejection.log" >&2
+  rm -f "$ROOT/.seed-db-guc-rejection.log"
+  exit 1
+fi
+if ! grep -q "persistent app.platform_admin/app.tenant_id defaults" "$ROOT/.seed-db-guc-rejection.log"; then
+  echo "runner rejected a database-level GUC for an unexpected reason" >&2
+  cat "$ROOT/.seed-db-guc-rejection.log" >&2
+  rm -f "$ROOT/.seed-db-guc-rejection.log"
+  exit 1
+fi
+rm -f "$ROOT/.seed-db-guc-rejection.log"
+if docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
+  < "$ROOT/db/seed/001_demo.sql" >"$ROOT/.seed-sql-db-guc-rejection.log" 2>&1; then
+  echo "direct SQL seed unexpectedly accepted a database-level RLS elevation default" >&2
+  cat "$ROOT/.seed-sql-db-guc-rejection.log" >&2
+  rm -f "$ROOT/.seed-sql-db-guc-rejection.log"
+  exit 1
+fi
+if ! grep -q "must not inherit persistent app.platform_admin/app.tenant_id defaults" "$ROOT/.seed-sql-db-guc-rejection.log"; then
+  echo "direct SQL seed rejected a database-level GUC for an unexpected reason" >&2
+  cat "$ROOT/.seed-sql-db-guc-rejection.log" >&2
+  rm -f "$ROOT/.seed-sql-db-guc-rejection.log"
+  exit 1
+fi
+rm -f "$ROOT/.seed-sql-db-guc-rejection.log"
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
+  "ALTER DATABASE anari_incentive RESET app.platform_admin; DROP OWNED BY anari_app; DROP ROLE anari_app"
+echo "database-level RLS context defaults were rejected by runner and direct SQL seed"
+
 # Simulate a pre-existing but over-privileged app role. The seed must reject
 # it; only the separate DBA step below may repair SUPERUSER/BYPASSRLS attributes.
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
