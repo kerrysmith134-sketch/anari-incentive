@@ -75,12 +75,17 @@ CREATE ROLE anari_app
 
 ## 4. 部署步骤(容器)
 
-镜像为多阶段构建:builder 阶段安装依赖并构建 console;运行阶段仅安装
-生产依赖、以非 root `node` 用户运行,内置 `/health` HEALTHCHECK,
-默认 `NODE_ENV=production`、`npm run start`。
+镜像为多阶段构建:builder 阶段使用 npm 安装依赖并构建 console;运行阶段仅安装
+生产依赖、以非 root `node` 用户运行,内置 `/health` HEALTHCHECK。
+为减小攻击面并避免把 npm CLI 的打包依赖带入生产,**runtime image 不包含 npm/npx**；
+API 默认直接执行 `./node_modules/.bin/tsx apps/api/src/server.ts`，
+Worker 直接执行 `./node_modules/.bin/tsx apps/worker/src/index.ts`。
+迁移/seed 由独立、一次性 Node 22 runner 执行,不得在 runtime 容器内运行 npm。
 
 ```bash
-# 1) 迁移 + 种子(checksum 跟踪,幂等;已应用文件被修改会失败)
+# 1) 从受控部署工作站或一次性 Node 22 migrator runner 执行迁移 + 种子
+# 该 runner 使用构建工具链；命令不要在不包含 npm 的 API/Worker runtime image 中执行。
+# checksum 跟踪幂等;已应用文件被修改会失败。
 # 前置:由 DBA/secret manager 预建 anari_app 强密码角色；seed 仅验证 least-privilege
 # 属性、无角色成员关系且无 role-level app.platform_admin/app.tenant_id 默认值。
 # 发现角色缺失或不安全配置时 seed fail-closed；开发默认口令开关不得用于生产。
@@ -103,7 +108,7 @@ docker run -d --name anari-worker \
   -e NODE_ENV=production -e DATABASE_URL=... \
   -e API_BASE_URL=http://anari-api:3000 \
   -e TENANT_ID=<tenant-uuid> -e WORKER_TOKEN=<secret> \
-  -p 3100:3100 <image> npm run start:worker
+  -p 3100:3100 <image> ./node_modules/.bin/tsx apps/worker/src/index.ts
 ```
 
 `docker-compose.yml` 是开发/演示栈(`NODE_ENV=development`),不要直接用于
