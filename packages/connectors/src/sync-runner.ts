@@ -165,6 +165,7 @@ async function resolveSubject(
 /** NP-015：路由由 mapping.targetType 显式决定；不再从 evidenceType 猜测。 */
 export function routeTarget(targetType: string | undefined): {
   route:
+    | "RAW_SOURCE_ONLY"
     | "EVIDENCE"
     | "FINANCIAL_FACT"
     | "COMMERCIAL_ACCOUNT"
@@ -176,6 +177,7 @@ export function routeTarget(targetType: string | undefined): {
     | "QUARANTINE";
   reason?: string;
 } {
+  if (targetType === "RAW_SOURCE_ONLY") return { route: "RAW_SOURCE_ONLY" };
   if (targetType === "EVIDENCE") return { route: "EVIDENCE" };
   if (targetType === "FINANCIAL_FACT") return { route: "FINANCIAL_FACT" };
   if (targetType === "COMMERCIAL_ACCOUNT") {
@@ -751,18 +753,21 @@ export async function runSyncCycle(deps: {
               event.sourceRecordId ?? canonical.externalObjectId,
             );
             const retentionClass =
-              mapping.targetType === "FINANCIAL_FACT"
-                ? "FINANCIAL"
-                : mapping.sourceSystem === "feishu" ||
-                    mapping.sourceSystem === "hr"
-                  ? "PII"
-                  : "DEFAULT";
+              mapping.targetType === "RAW_SOURCE_ONLY"
+                ? (mapping.config.rawRetentionClass as "DEFAULT" | "PII" | "FINANCIAL")
+                : mapping.targetType === "FINANCIAL_FACT"
+                  ? "FINANCIAL"
+                  : mapping.sourceSystem === "feishu" ||
+                      mapping.sourceSystem === "hr"
+                    ? "PII"
+                    : "DEFAULT";
             // INT-202：raw-first——先落地原始记录（版本化、带内容哈希），
             // 落地失败抛出 → 整页失败，checkpoint 不推进（重放不丢数据）。
             let rawRecord: {
               id: string;
               payloadHash?: string;
               sourceVersion?: string;
+              created?: boolean;
             };
             try {
               rawRecord = await request(
@@ -826,6 +831,18 @@ export async function runSyncCycle(deps: {
             projectedKeys.add(projectionKey);
             const routing = routeTarget(mapping.targetType);
             try {
+              if (routing.route === "RAW_SOURCE_ONLY") {
+                // The encrypted append-only raw ledger is the explicit target.
+                // A source snapshot must not become Evidence, FinancialFact,
+                // or a commercial object unless a separate mapping says so.
+                if (rawRecord.created === false) {
+                  counters.recordsDuplicate += 1;
+                } else {
+                  counters.recordsCreated += 1;
+                  counters.recordsUpserted += 1;
+                }
+                continue;
+              }
               if (routing.route === "COMMERCIAL_ACCOUNT") {
                 const payload = (event.payload ?? {}) as Record<string, unknown>;
                 const externalAccountId = String(
