@@ -29,7 +29,7 @@ services:
       # Explicitly opt in to the local-only anari_app/anari_app RLS test role.
       ALLOW_DEV_APP_ROLE_BOOTSTRAP: "true"
     command:
-      ["sh", "-c", "npm run db:migrate && npm run db:seed"]
+      ["sh", "-c", "./node_modules/.bin/tsx scripts/migrate.ts && ./node_modules/.bin/tsx scripts/seed.ts"]
 
   api:
     build: .
@@ -74,7 +74,7 @@ services:
     build: .
     init: true
     restart: unless-stopped
-    command: ["npm", "run", "worker"]
+    command: ["./node_modules/.bin/tsx", "apps/worker/src/index.ts"]
     depends_on:
       api:
         condition: service_healthy
