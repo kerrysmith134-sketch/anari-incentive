@@ -268,9 +268,11 @@ describe("local provider import safety", () => {
   });
 
   it("applies writes only with explicit apply mode and counts failures accurately", async () => {
+    let destinationCalls = 0;
     const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      destinationCalls += 1;
       expect(init?.method).toBe("POST");
-      return jsonResponse({}, fetchImpl.mock.calls.length === 1 ? 201 : 503);
+      return jsonResponse({}, destinationCalls === 1 ? 201 : 503);
     }) as unknown as typeof fetch;
 
     const result = await applyWrites({
