@@ -310,6 +310,25 @@ describe("local provider import safety", () => {
     expect(result.truncated).toBe(true);
   });
 
+  it("rejects contradictory cursor metadata when has_more=false but next_cursor is present", async () => {
+    await expect(
+      pullTarget({
+        baseUrl: "https://source.example",
+        target: target({
+          cursorParam: "cursor",
+          paginationMode: "cursor",
+          pageSize: 1,
+          hasMore: () => false,
+        }),
+        headers: {},
+        maxPages: 10,
+        fetchImpl: vi.fn(async () =>
+          jsonResponse({ records: ["a"], next_cursor: "unexpected-next" }),
+        ) as unknown as typeof fetch,
+      }),
+    ).rejects.toThrow("next_cursor while has_more=false");
+  });
+
   it("fails closed when the source repeats an opaque cursor", async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({ records: ["a"], next_cursor: "same-cursor" }),
