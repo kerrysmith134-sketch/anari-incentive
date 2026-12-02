@@ -1095,6 +1095,18 @@ describe("RAW_SOURCE_ONLY: append-only archive without business projections", ()
     expect(raw.every((row) => row.resourceId === resource.id)).toBe(true);
     expect(raw.find((row) => row.externalRecordId === "CFO-CUSTOMER-001")?.sourceVersion).toBe("17");
 
+    // Replaying a raw-only mapping must acknowledge the archive entry without
+    // writing it into Evidence or FinancialFact.
+    const replay = await inject<{
+      replayed: boolean;
+      targetType: string;
+    }>(`/api/v1/raw-source-records/${raw[0]!.id}/replay`, {
+      method: "POST",
+      body: JSON.stringify({ mappingId: seed.mapping.id }),
+    });
+    expect(replay.replayed).toBe(true);
+    expect(replay.targetType).toBe("RAW_SOURCE_ONLY");
+
     const evidence = await inject<Array<unknown>>("/api/v1/evidence");
     const facts = await inject<Array<unknown>>("/api/v1/financial-facts");
     expect(evidence).toHaveLength(0);
@@ -1125,6 +1137,37 @@ describe("RAW_SOURCE_ONLY: append-only archive without business projections", ()
     const factsAfterRepeat = await inject<Array<unknown>>("/api/v1/financial-facts");
     expect(evidenceAfterRepeat).toHaveLength(0);
     expect(factsAfterRepeat).toHaveLength(0);
+
+    // Reusing a source version with different content is quarantined; the
+    // immutable first payload remains the only stored version.
+    const conflictRun = await runSyncCycle({
+      request: inject,
+      limit: 10,
+      maxPages: 1,
+      claimNow: new Date(Date.now() + 6 * 3600_000).toISOString(),
+      providerFetchImpl: stubProviderFetch([
+        { records: [{ ...records[0]!, name: "Customer One Corrected" }] },
+      ]) as unknown as typeof fetch,
+      credentialRefResolver: () => "Bearer cfo-test",
+    });
+    expect(conflictRun.schedules[0]!.counters.recordsInvalid).toBe(1);
+    expect(conflictRun.schedules[0]!.counters.recordsQuarantined).toBe(1);
+    expect(conflictRun.schedules[0]!.counters.recordsCreated).toBe(0);
+    const quarantine = await inject<Array<{
+      externalRecordId: string | null;
+      reason: string;
+    }>>("/api/v1/ingestion-quarantine?sourceSystem=wave1-system");
+    expect(
+      quarantine.some(
+        (row) =>
+          row.externalRecordId === "CFO-CUSTOMER-001" &&
+          row.reason === "OTHER",
+      ),
+    ).toBe(true);
+    const rawAfterConflict = await inject<Array<{ externalRecordId: string }>>(
+      "/api/v1/raw-source-records?sourceSystem=wave1-system",
+    );
+    expect(rawAfterConflict).toHaveLength(2);
   });
 
   it("requires an explicit PII or FINANCIAL retention class", async () => {
@@ -1159,36 +1202,14 @@ describe("RAW_SOURCE_ONLY: append-only archive without business projections", ()
       },
       headers: { "content-type": "application/json" },
     });
-    expect(mapping.statusCode).toBe(201);
-
-    const resource = await inject<{ id: string }>(
-      "/api/v1/sync-resources",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          connectionId: missing.id,
-          resourceKey: "cfo-products-no-retention",
-          mappingId: mapping.json().data.id,
-        }),
-      },
+    expect(mapping.statusCode).toBe(400);
+    expect(mapping.json().error.message).toMatch(
+      /RAW_SOURCE_ONLY requires rawRetentionClass PII or FINANCIAL/,
     );
-    const result = await runSyncCycle({
-      request: inject,
-      limit: 10,
-      maxPages: 1,
-      claimNow: new Date(Date.now() + 2 * 3600_000).toISOString(),
-      providerFetchImpl: stubProviderFetch([
-        { records: [{ record_id: "CFO-PRODUCT-1", name: "Product" }] },
-      ]) as unknown as typeof fetch,
-      credentialRefResolver: () => "Bearer cfo-test",
-    });
 
-    expect(result.schedules[0]!.status).toBe("FAILED");
-    expect(result.schedules[0]!.counters.recordsFetched).toBe(0);
     const raw = await inject<Array<{ externalRecordId: string }>>(
       "/api/v1/raw-source-records?sourceSystem=wave1-system",
     );
     expect(raw).toHaveLength(0);
-    expect(resource.id).toBeDefined();
   });
 });
