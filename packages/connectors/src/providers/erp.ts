@@ -40,6 +40,23 @@ export const ERP_SOURCE_SYSTEM = "ANARI_ERP";
 /** `POST /api/v1/financial-facts`（apps/api/src/modules/budget/budget.routes.ts:207）。 */
 export const FINANCIAL_FACTS_PATH = "/api/v1/financial-facts";
 
+/**
+ * Anari-ERP is a Starlette SessionMiddleware application, not a Bearer-token
+ * API. ANARI_ERP_TOKEN holds the opaque value of its signed `session` cookie
+ * (copied from an authenticated finance/admin session); never put a password
+ * or the complete Cookie header in this variable.
+ */
+export function erpSessionAuthHeaders(sessionCookieValue: string): Record<string, string> {
+  const value = sessionCookieValue.trim();
+  if (!value || /[\\r\\n;]/.test(value) || value.includes("=") && value.startsWith("session=")) {
+    throw new Error("anari-erp: ANARI_ERP_TOKEN must be the raw signed session cookie value");
+  }
+  return {
+    Cookie: `session=${value}`,
+    Accept: "application/json",
+  };
+}
+
 export const AP_PAYMENT_PLAN_PATH = "/api/finance/ap-payment-plan";
 export const AR_COLLECTION_PLAN_PATH = "/api/finance/ar-collection-plan";
 export const MARGIN_PORTFOLIO_PATH = "/api/finance/margin-portfolio";
@@ -167,6 +184,7 @@ export const erpProvider: LocalProvider = {
   sourceSystem: ERP_SOURCE_SYSTEM,
   baseUrlEnv: "ANARI_ERP_BASE_URL",
   tokenEnv: "ANARI_ERP_TOKEN",
+  buildAuthHeaders: erpSessionAuthHeaders,
   targets: [
     erpApPaymentTarget,
     erpArCollectionTarget,
