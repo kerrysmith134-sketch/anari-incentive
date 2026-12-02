@@ -232,6 +232,14 @@ export function extractCommercialRecords(json: unknown): unknown[] {
   );
 }
 
+/** Commercial page endpoints report an authoritative camelCase hasMore flag. */
+export function extractCommercialHasMore(json: unknown): boolean {
+  if (!isRecord(json) || !isRecord(json.meta) || typeof json.meta.hasMore !== "boolean") {
+    throw new Error("ANARI Commercial response is missing boolean meta.hasMore");
+  }
+  return json.meta.hasMore;
+}
+
 /** 读取 `{success,data,meta.next_cursor}` 的游标；页码模式下可为 null。 */
 export function extractCommercialNextCursor(json: unknown): string | null {
   if (!isRecord(json)) return null;
@@ -624,6 +632,7 @@ const targets: PullTarget[] = [
     paginationMode: "page",
     pageStart: 1,
     pageSize: PAGE_SIZE,
+    hasMore: extractCommercialHasMore,
     extract: extractCommercialRecords,
     normalize: normalizeCommercialAccount,
   },
@@ -636,6 +645,7 @@ const targets: PullTarget[] = [
     paginationMode: "page",
     pageStart: 1,
     pageSize: PAGE_SIZE,
+    hasMore: extractCommercialHasMore,
     extract: extractCommercialRecords,
     normalize: normalizeCommercialQuote,
   },
@@ -647,6 +657,7 @@ const targets: PullTarget[] = [
     paginationMode: "page",
     pageStart: 1,
     pageSize: PAGE_SIZE,
+    hasMore: extractCommercialHasMore,
     extract: extractCommercialRecords,
     normalize: normalizeCommercialOrder,
   },
