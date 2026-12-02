@@ -403,6 +403,7 @@ export function buildSourceAuthHeaders(
 ): Record<string, string> {
   const value = credential.trim();
   if (!value) throw new Error(`missing credential for ${provider.code}`);
+  provider.validateCredential?.(value);
   return {
     Accept: "application/json",
     ...(provider.buildAuthHeaders
