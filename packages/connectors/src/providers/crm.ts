@@ -35,7 +35,10 @@ import type { CanonicalWrite, LocalProvider, PullTarget } from "./types.js";
 /**
  * Local preflight only: inspect JWT claims to reject obviously wrong scope or an
  * access token that is about to expire. This does not authenticate the token;
- * the CRM API still verifies the JWT signature, expiry and session version.
+ * the CRM API verifies signature/expiry on each request. Its list routes use
+ * the role carried in the access-token claim; role changes are re-read by the
+ * refresh handler before issuing a new pair, but an existing access token can
+ * retain a prior role until it expires. Reissue/refresh after any role change.
  */
 export function validateCrmSessionTokenClaims(
   token: string,
