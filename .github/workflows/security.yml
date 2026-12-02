@@ -155,6 +155,9 @@ jobs:
             --provenance=false \
             .
 
+      - name: Smoke-test npm-free runtime image
+        run: bash scripts/smoke-runtime-image.sh anari-incentive:scan
+
       - name: Trivy image scan (fail on fixable HIGH/CRITICAL)
         # --ignore-unfixed: 只对"有修复版本"的 HIGH/CRITICAL 失败，
         # 避免上游还没发补丁的 CVE 把所有人长期卡红（策略见 docs/runbooks/release-governance.md）。
