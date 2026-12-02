@@ -336,8 +336,11 @@ export async function applyWrites(input: {
   return result;
 }
 
-function requireEnv(name: string): string {
-  const value = process.env[name]?.trim();
+export function requireEnv(
+  name: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const value = env[name]?.trim();
   if (!value) throw new Error(`missing env ${name}`);
   // Opaque credentials must be preserved verbatim after surrounding whitespace
   // is removed. A trailing slash may be part of a token or signed cookie.
