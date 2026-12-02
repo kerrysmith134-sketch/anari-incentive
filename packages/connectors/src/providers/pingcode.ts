@@ -21,7 +21,7 @@ import type {
   WorkItemStatus,
   WorkItemType,
 } from "@anari/domain";
-import type { CanonicalWrite, LocalProvider, PullTarget } from "./types.js";
+import type { CanonicalWrite, LocalProvider, PaginationContext, PullTarget } from "./types.js";
 
 const SOURCE_SYSTEM = "PINGCODE";
 /** 官方现行文档为 v2（open.pingcode.com/api_data.js）；没有 v1 工作项列表。 */
@@ -246,7 +246,7 @@ function normalizeWorkItem(record: unknown): CanonicalWrite | undefined {
 export function pingcodeHasMore(
   json: unknown,
   records: unknown[],
-  context: { mode: string; value?: number; pageSize: number },
+  context: PaginationContext,
 ): boolean {
   if (context.mode !== "page" || context.value === undefined) {
     throw new Error("pingcode: pagination context must include page_index");
