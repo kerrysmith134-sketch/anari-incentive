@@ -32,7 +32,7 @@ ANARI_ERP_TOKEN=<finance-session-token> \
 npx tsx scripts/import-local.ts --provider anari-erp --apply
 ```
 
-`--dry-run` 仍作为显式只读别名保留。每个 Provider 的所有 target 会先完整拉取，再统一决定是否写入；任一 target 失败、游标重复或分页不完整时，`--apply` 会阻止该 Provider 的全部写入。写入请求失败会被逐条统计，重跑前应先查询目标端已有来源键，避免人工重复操作。
+`--dry-run` 仍作为显式只读别名保留。每个 Provider 的所有 target 会先完整拉取，再统一决定是否写入；任一 target 失败、游标重复或分页不完整时，`--apply` 会阻止该 Provider 的全部写入。写入时遇到首个目标端失败立即停止后续写入，以免创建依赖缺失的子记录；但已成功的 POST 不会自动回滚，**这不是跨接口事务**。重跑前必须按来源键检查已成功写入记录，避免人工重复操作。导入器也拒绝自动跟随 source/destination HTTP redirect，防止把会话 Cookie 或 Bearer 凭据带到重定向目标。
 
 ## 环境变量
 
