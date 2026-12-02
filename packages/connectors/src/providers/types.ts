@@ -60,6 +60,8 @@ export interface LocalProvider {
   baseUrlEnv: string;
   /** Env var holding the provider credential (bearer token, API key or session-cookie value). */
   tokenEnv: string;
+  /** Optional local claim/format guard; the source server remains authoritative for signature and access checks. */
+  validateCredential?: (credential: string) => void;
   /** Provider-specific source authentication. Defaults to Authorization: Bearer <credential>. */
   buildAuthHeaders?: (credential: string) => Record<string, string>;
   targets: PullTarget[];
