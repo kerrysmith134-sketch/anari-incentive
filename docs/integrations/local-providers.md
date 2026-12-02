@@ -24,7 +24,8 @@ N-Perform 按本地项目真实 API 拉取：
 用户 Bearer JWT；本仓库目前没有针对该系统的 Provider，不能把 CFO 的 URL、
 租户 JWT 或 `tenant_id` 填入 Baoxiao 的 `ANARI_FINANCE_*` 配置。该连接器需
 单独定义会计读取范围、法人范围、凭证/总账事实语义和来源版本映射后再接入。
-在此之前，N-Perform 不应宣称已完成 Anari AI CFO Provider 接入。
+在此之前，N-Perform 不应宣称已完成 Anari AI CFO Provider 接入。已核实的 CFO API 路由、tenant/法人权限、分页上限、账务映射阻断项和后续验收顺序见
+[`anari-ai-cfo-provider-readiness.md`](./anari-ai-cfo-provider-readiness.md)。
 
 ## 运行
 
