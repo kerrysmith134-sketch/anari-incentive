@@ -50,7 +50,7 @@ export const FINANCIAL_FACTS_PATH = "/api/v1/financial-facts";
  */
 export function erpSessionAuthHeaders(sessionCookieValue: string): Record<string, string> {
   const value = sessionCookieValue.trim();
-  if (!value || /[\\r\\n;]/.test(value) || value.includes("=") && value.startsWith("session=")) {
+  if (!value || /[\r\n;]/.test(value) || value.includes("=") && value.startsWith("session=")) {
     throw new Error("anari-erp: ANARI_ERP_TOKEN must be the raw signed session cookie value");
   }
   return {
