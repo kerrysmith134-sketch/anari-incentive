@@ -61,6 +61,16 @@ describe("local provider import safety", () => {
       Authorization: "Bearer pingcode-token",
       Accept: "application/json",
     });
+
+    const finance = LOCAL_PROVIDERS["anari-finance"]!;
+    expect(buildSourceAuthHeaders(finance, "anari_test_api_key")).toMatchObject({
+      Authorization: "Bearer anari_test_api_key",
+      Accept: "application/json",
+    });
+    expect(() => buildSourceAuthHeaders(finance, "ordinary-bearer")).toThrow(
+      "must be an anari_ API key",
+    );
+
     expect(() => buildSourceAuthHeaders(erp, "session=already-prefixed")).toThrow(
       "raw signed session cookie value",
     );
