@@ -1,4 +1,5 @@
 export * from "./types.js";
+export { erpSessionAuthHeaders } from "./erp.js";
 export * from "./erp.js";
 export * from "./commercial.js";
 export * from "./crm.js";
