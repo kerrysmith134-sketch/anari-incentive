@@ -642,6 +642,10 @@ docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
 echo "incremental invariants, legacy backfill and UTC session-independence OK"
 
 echo "== phase 5: store contract on the upgraded database =="
+# The upgrade fixture uses an isolated disposable cluster. Seed itself never
+# invents an application password; provision the test-only RLS role explicitly.
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
+  -c "CREATE ROLE anari_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'anari_app'"
 DATABASE_URL="$MIGRATION_URL" npm run db:seed
 
 echo "== phase 5a: strategic-pool source entity trigger behavior =="
