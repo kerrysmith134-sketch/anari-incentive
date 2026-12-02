@@ -156,6 +156,51 @@ jobs:
             --provenance=false \
             .
 
+      - name: Runtime image smoke test (API health + no package manager)
+        run: |
+          set -euo pipefail
+          name="anari-runtime-smoke"
+          cleanup() {
+            docker rm -f "$name" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name "$name" \
+            -p 127.0.0.1:32123:3000 \
+            -e NODE_ENV=development \
+            -e STORE=memory \
+            -e AUTH_MODE=dev \
+            anari-incentive:scan
+
+          healthy=0
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent --show-error http://127.0.0.1:32123/health >/tmp/anari-runtime-health.json; then
+              healthy=1
+              break
+            fi
+            if [ "$(docker inspect --format '{{.State.Running}}' "$name")" != "true" ]; then
+              docker logs "$name"
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$healthy" -ne 1 ]; then
+            docker logs "$name"
+            echo "::error::runtime API did not become healthy within 45 seconds"
+            exit 1
+          fi
+          cat /tmp/anari-runtime-health.json
+
+          # Runtime image must contain Node + production dependencies, not npm/npx.
+          docker exec "$name" sh -ec '
+            test ! -e /usr/local/bin/npm
+            test ! -e /usr/local/bin/npx
+            test ! -d /usr/local/lib/node_modules/npm
+            ! command -v npm
+            ! command -v npx
+            node --version
+          '
+
       - name: Trivy image scan (fail on fixable HIGH/CRITICAL)
         # --ignore-unfixed: 只对"有修复版本"的 HIGH/CRITICAL 失败，
         # 避免上游还没发补丁的 CVE 把所有人长期卡红（策略见 docs/runbooks/release-governance.md）。
