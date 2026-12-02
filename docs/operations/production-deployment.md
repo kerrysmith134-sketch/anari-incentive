@@ -51,6 +51,9 @@ worker 在生产环境缺 `WORKER_TOKEN`/OAuth client credentials 同样拒绝�
 `node --import=tsx` 直接启动，减少运行时包管理器攻击面。
 
 ```bash
+# 创建 API/Worker/迁移任务共用的私有网络
+docker network create anari-net
+
 # 1) 迁移 + 种子(checksum 跟踪,幂等;已应用文件被修改会失败)
 docker run --rm --network anari-net \
   -e DATABASE_URL=postgres://anari:anari@db-host:5432/anari_incentive \
