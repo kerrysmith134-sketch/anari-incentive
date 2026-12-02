@@ -67,7 +67,7 @@ describe("local provider import safety", () => {
       { records: ["c", "d"], more: true },
       { records: ["e"], more: false },
     ];
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchImpl = vi.fn(async (input: URL) => {
       const url = new URL(String(input));
       requested.push(Number(url.searchParams.get("offset")));
       return jsonResponse(payloads[requested.length - 1]);
@@ -96,7 +96,7 @@ describe("local provider import safety", () => {
 
   it("supports zero-based page-index and one-based page pagination", async () => {
     const pageIndexes: number[] = [];
-    const pageFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const pageFetch = vi.fn(async (input: URL) => {
       const url = new URL(String(input));
       pageIndexes.push(Number(url.searchParams.get("page_index")));
       return jsonResponse({
@@ -119,7 +119,7 @@ describe("local provider import safety", () => {
     expect(pageIndexes).toEqual([0, 1]);
 
     const pages: number[] = [];
-    const numberedFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const numberedFetch = vi.fn(async (input: URL) => {
       const url = new URL(String(input));
       pages.push(Number(url.searchParams.get("page")));
       return jsonResponse({ records: pages.length === 1 ? ["a", "b"] : ["c"] });
@@ -179,7 +179,7 @@ describe("local provider import safety", () => {
       { records: ["a"], meta: { pagination: { next_cursor: "cursor-2" } } },
       { records: ["b"], meta: { pagination: { next_cursor: null } } },
     ];
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchImpl = vi.fn(async (input: URL) => {
       const url = new URL(String(input));
       cursors.push(url.searchParams.get("cursor"));
       return jsonResponse(payloads[cursors.length - 1]);
@@ -243,7 +243,7 @@ describe("local provider import safety", () => {
 
   it("deduplicates identical target identities across pages", async () => {
     const requested: number[] = [];
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchImpl = vi.fn(async (input: URL) => {
       const url = new URL(String(input));
       requested.push(Number(url.searchParams.get("offset")));
       return requested.length === 1
@@ -269,7 +269,7 @@ describe("local provider import safety", () => {
 
   it("applies writes only with explicit apply mode and counts failures accurately", async () => {
     let destinationCalls = 0;
-    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchImpl = vi.fn(async (_input: URL, init?: { method?: string }) => {
       destinationCalls += 1;
       expect(init?.method).toBe("POST");
       return jsonResponse({}, destinationCalls === 1 ? 201 : 503);
