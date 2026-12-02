@@ -250,8 +250,11 @@ const workItemsTarget: PullTarget = {
   limitParam: "page_size",
   pageSize: PAGE_SIZE,
   extract(json) {
-    const values = asObject(json)?.values;
-    return Array.isArray(values) ? values : [];
+    const body = asObject(json);
+    if (!body || !Array.isArray(body.values)) {
+      throw new Error("pingcode: response is missing values array");
+    }
+    return body.values;
   },
   normalize(record) {
     const write = normalizeWorkItem(record);
