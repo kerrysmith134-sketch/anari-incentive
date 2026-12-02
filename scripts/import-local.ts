@@ -331,12 +331,18 @@ function requireEnv(name: string): string {
   return value.replace(/\/+$/, "");
 }
 
-function authHeaders(provider: LocalProvider): Record<string, string> {
-  const token = requireEnv(provider.tokenEnv);
-  return {
-    Authorization: `Bearer ${token}`,
-    Accept: "application/json",
-  };
+export function buildSourceAuthHeaders(
+  provider: LocalProvider,
+  credential: string,
+): Record<string, string> {
+  const value = credential.trim();
+  if (!value) throw new Error(`missing credential for ${provider.code}`);
+  return provider.buildAuthHeaders
+    ? provider.buildAuthHeaders(value)
+    : {
+        Authorization: `Bearer ${value}`,
+        Accept: "application/json",
+      };
 }
 
 function printUsage(): void {
@@ -364,7 +370,8 @@ async function main(): Promise<void> {
   }
 
   const baseUrl = requireEnv(provider.baseUrlEnv);
-  const sourceHeaders = authHeaders(provider);
+  const sourceCredential = requireEnv(provider.tokenEnv);
+  const sourceHeaders = buildSourceAuthHeaders(provider, sourceCredential);
   const destinationBaseUrl = args.apply
     ? requireEnv("N_PERFORM_BASE_URL")
     : process.env.N_PERFORM_BASE_URL?.trim();
