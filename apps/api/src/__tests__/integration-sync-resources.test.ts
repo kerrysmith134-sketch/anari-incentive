@@ -71,6 +71,10 @@ async function seedConnectionMappingSchedule(
   app: Awaited<ReturnType<typeof buildApp>>,
   providerUrl: string,
   targetType: string,
+  options?: {
+    fieldMap?: Record<string, string>;
+    config?: Record<string, unknown>;
+  },
 ) {
   const inject = injectRequestFactory(app);
   const connection = await inject<{ id: string }>("/api/v1/integration-connections", {
@@ -91,7 +95,7 @@ async function seedConnectionMappingSchedule(
         mappingType: "HTTP_JSON",
         sourceSystem: "wave1-system",
         targetType,
-        fieldMap: {
+        fieldMap: options?.fieldMap ?? {
           sourceRecordId: "record_id",
           eventType: "event_type",
           subjectType: "subject_type",
@@ -100,7 +104,7 @@ async function seedConnectionMappingSchedule(
           occurredAt: "occurred_at",
           sourceUpdatedAt: "updated_at",
         },
-        config: { allowUuidPassthrough: true },
+        config: { allowUuidPassthrough: true, ...(options?.config ?? {}) },
         version: 1,
       }),
     },
@@ -1005,5 +1009,186 @@ describe("sync-run 级重放（INT-209 run-level）", () => {
       },
     });
     expect(missing.statusCode).toBe(404);
+  });
+});
+
+
+describe("RAW_SOURCE_ONLY: append-only archive without business projections", () => {
+  it("accepts a minimal source-id mapping, archives versions, and never creates Evidence or FinancialFacts", async () => {
+    const app = buildAppFor(TENANT_A);
+    const inject = injectRequestFactory(app);
+    const seed = await seedConnectionMappingSchedule(
+      app,
+      "https://provider.example/api/cfo/customers",
+      "RAW_SOURCE_ONLY",
+      {
+        fieldMap: {
+          sourceRecordId: "record_id",
+          sourceUpdatedAt: "updated_at",
+          sourceEventVersion: "version",
+        },
+        config: { rawRetentionClass: "PII" },
+      },
+    );
+    const resource = await inject<{ id: string }>(
+      "/api/v1/sync-resources",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          connectionId: seed.connection.id,
+          resourceKey: "cfo-customers-raw",
+          mappingId: seed.mapping.id,
+        }),
+      },
+    );
+
+    const records = [
+      {
+        record_id: "CFO-CUSTOMER-001",
+        version: "17",
+        updated_at: "2026-12-01T10:00:00.000Z",
+        code: "C-001",
+        name: "Customer One",
+        currency: "USD",
+      },
+      {
+        record_id: "CFO-CUSTOMER-002",
+        version: "4",
+        updated_at: "2026-12-01T11:00:00.000Z",
+        code: "C-002",
+        name: "Customer Two",
+        currency: "EUR",
+      },
+    ];
+    const providerFetch = stubProviderFetch([{ records }]);
+    const run = await runSyncCycle({
+      request: inject,
+      limit: 10,
+      maxPages: 1,
+      claimNow: new Date(Date.now() + 2 * 3600_000).toISOString(),
+      providerFetchImpl: providerFetch as unknown as typeof fetch,
+      credentialRefResolver: () => "Bearer cfo-test",
+    });
+
+    const counters = run.schedules[0]!.counters;
+    expect(counters.recordsFetched).toBe(2);
+    expect(counters.recordsRawPersisted).toBe(2);
+    expect(counters.recordsCreated).toBe(2);
+    expect(counters.recordsUpserted).toBe(2);
+    expect(counters.recordsDuplicate).toBe(0);
+    expect(counters.recordsQuarantined).toBe(0);
+    expect(counters.recordsFailed).toBe(0);
+
+    const raw = await inject<Array<{
+      id: string;
+      externalRecordId: string;
+      sourceVersion: string;
+      retentionClass: string;
+      resourceId: string;
+    }>>("/api/v1/raw-source-records?sourceSystem=wave1-system");
+    expect(raw).toHaveLength(2);
+    expect(raw.map((row) => row.externalRecordId).sort()).toEqual([
+      "CFO-CUSTOMER-001",
+      "CFO-CUSTOMER-002",
+    ]);
+    expect(raw.every((row) => row.retentionClass === "PII")).toBe(true);
+    expect(raw.every((row) => row.resourceId === resource.id)).toBe(true);
+    expect(raw.find((row) => row.externalRecordId === "CFO-CUSTOMER-001")?.sourceVersion).toBe("17");
+
+    const evidence = await inject<Array<unknown>>("/api/v1/evidence");
+    const facts = await inject<Array<unknown>>("/api/v1/financial-facts");
+    expect(evidence).toHaveLength(0);
+    expect(facts).toHaveLength(0);
+
+    // Repeat the same provider snapshot: the append-only source version is
+    // acknowledged as duplicate, not overwritten or projected elsewhere.
+    const replayed = await runSyncCycle({
+      request: inject,
+      limit: 10,
+      maxPages: 1,
+      claimNow: new Date(Date.now() + 4 * 3600_000).toISOString(),
+      providerFetchImpl: stubProviderFetch([{ records }]) as unknown as typeof fetch,
+      credentialRefResolver: () => "Bearer cfo-test",
+    });
+    const replayCounters = replayed.schedules[0]!.counters;
+    expect(replayCounters.recordsRawPersisted).toBe(2);
+    expect(replayCounters.recordsCreated).toBe(0);
+    expect(replayCounters.recordsUpserted).toBe(0);
+    expect(replayCounters.recordsDuplicate).toBe(2);
+
+    const rawAfterRepeat = await inject<Array<{ id: string }>>(
+      "/api/v1/raw-source-records?sourceSystem=wave1-system",
+    );
+    expect(rawAfterRepeat).toHaveLength(2);
+
+    const evidenceAfterRepeat = await inject<Array<unknown>>("/api/v1/evidence");
+    const factsAfterRepeat = await inject<Array<unknown>>("/api/v1/financial-facts");
+    expect(evidenceAfterRepeat).toHaveLength(0);
+    expect(factsAfterRepeat).toHaveLength(0);
+  });
+
+  it("requires an explicit PII or FINANCIAL retention class", async () => {
+    const app = buildAppFor(TENANT_A);
+    const inject = injectRequestFactory(app);
+    const missing = await inject<{ id: string }>(
+      "/api/v1/integration-connections",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          provider: "generic",
+          connectionName: "raw-only-missing-retention",
+          credentialRef: "vault/creds",
+          config: {
+            url: "https://provider.example/api/cfo/products",
+            recordsPath: "records",
+          },
+        }),
+      },
+    );
+    const mapping = await app.inject({
+      method: "POST",
+      url: `/api/v1/integration-connections/${missing.id}/mappings`,
+      payload: {
+        name: "raw-only missing retention",
+        mappingType: "HTTP_JSON",
+        sourceSystem: "wave1-system",
+        targetType: "RAW_SOURCE_ONLY",
+        fieldMap: { sourceRecordId: "record_id" },
+        config: {},
+        version: 1,
+      },
+      headers: { "content-type": "application/json" },
+    });
+    expect(mapping.statusCode).toBe(201);
+
+    const resource = await inject<{ id: string }>(
+      "/api/v1/sync-resources",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          connectionId: missing.id,
+          resourceKey: "cfo-products-no-retention",
+          mappingId: mapping.json().data.id,
+        }),
+      },
+    );
+    const result = await runSyncCycle({
+      request: inject,
+      limit: 10,
+      maxPages: 1,
+      claimNow: new Date(Date.now() + 2 * 3600_000).toISOString(),
+      providerFetchImpl: stubProviderFetch([
+        { records: [{ record_id: "CFO-PRODUCT-1", name: "Product" }] },
+      ]) as unknown as typeof fetch,
+      credentialRefResolver: () => "Bearer cfo-test",
+    });
+
+    expect(result.schedules[0]!.status).toBe("FAILED");
+    expect(result.schedules[0]!.counters.recordsFetched).toBe(0);
+    const raw = await inject<Array<{ externalRecordId: string }>>(
+      "/api/v1/raw-source-records?sourceSystem=wave1-system",
+    );
+    expect(raw).toHaveLength(0);
+    expect(resource.id).toBeDefined();
   });
 });
