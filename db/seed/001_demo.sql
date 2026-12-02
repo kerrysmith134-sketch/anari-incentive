@@ -38,14 +38,20 @@ BEGIN
     SELECT 1
       FROM pg_db_role_setting setting_row
       CROSS JOIN LATERAL unnest(setting_row.setconfig) AS config(setting)
-     WHERE setting_row.setrole = app_role.oid
+     WHERE setting_row.setrole IN (0, app_role.oid)
+       AND setting_row.setdatabase IN (
+         0,
+         (SELECT db.oid FROM pg_database db WHERE db.datname = current_database())
+       )
        AND (
          config.setting LIKE 'app.platform_admin=%'
          OR config.setting LIKE 'app.tenant_id=%'
        )
-  ) THEN
+  )
+  OR NULLIF(current_setting('app.platform_admin', true), '') IS NOT NULL
+  OR NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL THEN
     RAISE EXCEPTION
-      'anari_app must not have persistent app.platform_admin/app.tenant_id role defaults';
+      'anari_app must not inherit persistent app.platform_admin/app.tenant_id defaults from role, database or server settings';
   END IF;
 END
 $role_guard$;
