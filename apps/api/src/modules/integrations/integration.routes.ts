@@ -1112,6 +1112,16 @@ export function registerIntegrationRoutes(deps: {
           resource.mappingId,
         );
         if (mapping.targetType === "FINANCIAL_FACT") inferredRetention = "FINANCIAL";
+        if (mapping.targetType === "RAW_SOURCE_ONLY") {
+          const configured = mapping.config?.rawRetentionClass;
+          if (configured !== "PII" && configured !== "FINANCIAL") {
+            throw new BadRequestError(
+              "RAW_SOURCE_ONLY_RETENTION_REQUIRED",
+              "RAW_SOURCE_ONLY mappings must declare rawRetentionClass as PII or FINANCIAL",
+            );
+          }
+          inferredRetention = configured;
+        }
       }
     }
     if (!inferredRetention) {
@@ -1139,7 +1149,7 @@ export function registerIntegrationRoutes(deps: {
         `RAW_PAYLOAD_HASH_MISMATCH: provided ${body.payloadHash}, computed ${payloadHash}`,
       );
     }
-    const record = await platformStore.appendRawSourceRecord({
+    const appended = await platformStore.appendRawSourceRecord({
       tenantId: tenantOf(request),
       sourceSystem: body.sourceSystem,
       externalRecordId: body.externalRecordId,
@@ -1151,9 +1161,18 @@ export function registerIntegrationRoutes(deps: {
       resourceId: body.resourceId,
       sourceUpdatedAt: body.sourceUpdatedAt,
     });
-    countEvent("raw_source_record_appended");
-    return reply.status(201).send(
-      data({ ...record, payload: undefined, payloadEncrypted: "[ENCRYPTED]" }, request),
+    countEvent(
+      appended.created
+        ? "raw_source_record_appended"
+        : "raw_source_record_duplicate",
+    );
+    return reply.status(appended.created ? 201 : 200).send(
+      data({
+        ...appended.record,
+        created: appended.created,
+        payload: undefined,
+        payloadEncrypted: "[ENCRYPTED]",
+      }, request),
     );
   });
 
