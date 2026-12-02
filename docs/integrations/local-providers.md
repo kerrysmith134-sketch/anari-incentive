@@ -9,8 +9,22 @@ N-Perform 按本地项目真实 API 拉取：
 | anari-crm | anari-ai-crm | `/api/deals`、`/api/companies`、`/api/contacts` | commercial import opportunities/accounts |
 | anari-ticketing | anari-ticketing | `/api/v1/admin/tickets` | `/api/v1/work-items/import` |
 | anari-hr | anari-hr | `/api/v1/people`、`/legal-entities`、`/organization-units` | `/api/v1/people/import`（人员）；其余只读映射 |
-| anari-finance | anari-baoxiao | `/api/v1/reports`、`/payments`、`/vouchers` | `/api/v1/financial-facts` |
+| anari-finance（legacy Baoxiao adapter） | anari-baoxiao | `/api/v1/reports`、`/payments`、`/vouchers` | `/api/v1/financial-facts` |
 | pingcode | PingCode 官方 | `GET /v2/pjm/workitems` | `/api/v1/work-items/import` |
+
+## 重要：Baoxiao 与 Anari AI CFO 是两个不同的数据源
+
+当前表中的 `anari-finance` 是历史 Provider ID；它的 `sourceSystem` 是
+`ANARI_BAOXIAO`，实际连接对象是报销系统 **anari-baoxiao**，使用
+`/api/v1/reports`、`/api/v1/payments`、`/api/v1/vouchers` 和
+`anari_` API Key。它**不是**集团总账/AI CFO 项目
+`kerrysmith134-sketch/anari-finance` 的连接器。
+
+第一方 Anari AI CFO 使用租户路径（`/api/v1/tenants/{tenant_id}/...`）和
+用户 Bearer JWT；本仓库目前没有针对该系统的 Provider，不能把 CFO 的 URL、
+租户 JWT 或 `tenant_id` 填入 Baoxiao 的 `ANARI_FINANCE_*` 配置。该连接器需
+单独定义会计读取范围、法人范围、凭证/总账事实语义和来源版本映射后再接入。
+在此之前，N-Perform 不应宣称已完成 Anari AI CFO Provider 接入。
 
 ## 运行
 
@@ -41,7 +55,7 @@ npx tsx scripts/import-local.ts --provider anari-erp --apply
 - `ANARI_CRM_BASE_URL` / `ANARI_CRM_TOKEN`（CRM session JWT，15 分钟有效；全量同步必须用当前角色为 `owner` 或 `admin` 的账号。CLI 会在请求前检查 JWT payload 声明的角色和剩余有效期至少 120 秒，但签名/撤销状态仍由 CRM 服务端验证。CRM 普通成员/manager 受 owner/share 可见范围约束，不能作为全量导入凭据）
 - `ANARI_TICKETING_BASE_URL` / `ANARI_TICKETING_TOKEN` / `ANARI_TICKETING_PROJECT_ID`
 - `ANARI_HR_BASE_URL` / `ANARI_HR_TOKEN`
-- `ANARI_FINANCE_BASE_URL` / `ANARI_FINANCE_API_KEY`
+- `ANARI_FINANCE_BASE_URL` / `ANARI_FINANCE_API_KEY`（仅用于 legacy Baoxiao adapter；不是 AI CFO 的地址或 JWT）
 - `PINGCODE_BASE_URL` / `PINGCODE_ACCESS_TOKEN`
 - `N_PERFORM_BASE_URL` / `N_PERFORM_TOKEN`
 
@@ -54,7 +68,7 @@ npx tsx scripts/import-local.ts --provider anari-erp --apply
 - Commercial 的 quotation 没有 opportunity、order 没有 contract：provider 用稳定派生父键建链（`CUST-<customerId>`、`QUOTE-<quotationId>`、`CONTRACT-<quotationId>`），不是伪造来源外键；源记录仍在 payload/来源 ID 中可追溯。
 - Ticketing 响应没有 project：必须配置真实存在的 `ANARI_TICKETING_PROJECT_ID`；未配置时记录会因 `MISSING_PROJECT_ID` 被跳过，不再自动投影到虚构项目桶。
 - HR 人员走幂等 `/api/v1/people/import`；法人/组织架构仍只读（N-Perform 目前没有对应主数据写端点）。
-- ERP/Finance 默认 DRAFT。设置 `ANARI_ERP_POSTED=1`（法人、期间、instrument、版本、订单/合同齐全）或 `ANARI_FINANCE_POSTED=1` + `ANARI_FINANCE_LEGAL_ENTITY`/`ANARI_FINANCE_ORDER_ID` 后，才投影为 POSTED。
+- ERP/Baoxiao 默认 DRAFT。设置 `ANARI_ERP_POSTED=1`（法人、期间、instrument、版本、订单/合同齐全）或 Baoxiao 的 `ANARI_FINANCE_POSTED=1` + `ANARI_FINANCE_LEGAL_ENTITY`/`ANARI_FINANCE_ORDER_ID` 后，才投影为 POSTED。
 - PingCode 使用官方 v2：`GET /v2/pjm/workitems`，Bearer token，`page_index` 从 0 开始。
 - Anari-ERP 使用 Starlette `SessionMiddleware` 默认的 `session` Cookie；导入器按 `Cookie: session=<value>` 发送，不会错误地把会话值放入 Authorization Bearer。该会话有空闲超时，失效时整个 Provider 预取失败并阻断 apply。
 - 分页模式由 Provider 明确声明（page / offset / cursor / none）；offset 按 pageSize 递增，单页接口只请求一次。对达到单页上限、超过 max-pages 或超过源端最大 offset 的数据，结果标记为不完整，禁止 apply。
