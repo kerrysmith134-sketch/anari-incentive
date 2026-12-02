@@ -30,7 +30,9 @@ import { pingcodeProvider } from "./pingcode.js";
 
 /** 本地系统 provider 注册表；CLI 按 code 选择。 */
 const localTicketingProvider = createTicketingProvider({
-  projectId: process.env.ANARI_TICKETING_PROJECT_ID ?? "ANARI-TICKETING",
+  // No synthetic project fallback: the operator must configure a real target
+  // project/board or ticket records are skipped with MISSING_PROJECT_ID.
+  projectId: process.env.ANARI_TICKETING_PROJECT_ID?.trim() || undefined,
 });
 
 export const LOCAL_PROVIDERS: Readonly<Record<string, LocalProvider>> =
