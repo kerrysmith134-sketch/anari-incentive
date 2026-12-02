@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CanonicalWrite, PullTarget } from "../packages/connectors/src/providers/types.js";
+import { LOCAL_PROVIDERS } from "../packages/connectors/src/providers/index.js";
 import {
   applyWrites,
+  buildSourceAuthHeaders,
   parseArgs,
   pullTarget,
 } from "../scripts/import-local.js";
@@ -46,6 +48,25 @@ describe("local provider import safety", () => {
     });
     expect(parseArgs(["--provider", "anari-erp", "--dry-run"]).apply).toBe(false);
     expect(parseArgs(["--provider", "anari-erp", "--apply"]).apply).toBe(true);
+  });
+
+  it("uses the provider-specific ERP session cookie and default bearer auth elsewhere", () => {
+    const erp = LOCAL_PROVIDERS["anari-erp"]!;
+    const erpHeaders = buildSourceAuthHeaders(erp, "signed-session-value");
+    expect(erpHeaders.Cookie).toBe("session=signed-session-value");
+    expect(erpHeaders.Authorization).toBeUndefined();
+
+    const pingcode = LOCAL_PROVIDERS.pingcode!;
+    expect(buildSourceAuthHeaders(pingcode, "pingcode-token")).toMatchObject({
+      Authorization: "Bearer pingcode-token",
+      Accept: "application/json",
+    });
+    expect(() => buildSourceAuthHeaders(erp, "session=already-prefixed")).toThrow(
+      "raw signed session cookie value",
+    );
+    expect(() => buildSourceAuthHeaders(erp, "bad;cookie")).toThrow(
+      "raw signed session cookie value",
+    );
   });
 
   it("rejects ambiguous or unsafe command-line combinations", () => {
