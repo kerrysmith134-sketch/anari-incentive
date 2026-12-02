@@ -17,9 +17,9 @@
 | T-013 | 同一 calculation line 重复入账 | PG concurrency | 唯一约束/幂等保证只一条有效 entry | P0 |
 | T-014 | 锁定 ledger UPDATE/DELETE | PG permission/trigger | 数据库层拒绝 | P0 |
 | T-015 | settlement 重复绑定同一 ledger | PG integration | active settlement 唯一约束生效 | P0 |
-| T-016 | action 执行后进程崩溃 | Agent fault injection | 重启后按幂等键继续，不重复副作用 | P1 |
+| T-016 | action 执行前/后崩溃、写入回执丢失 | Agent fault injection + PG | 有非 REJECTED 工具调用记录的任务必须 BLOCKED 并人工对账；无工具副作用才允许重排；不得盲目重放 WRITE | P0 |
 | T-017 | 两个 Worker 同时 claim 同一 AgentTask | PG concurrency | 只有一个得到有效 lease | P1 |
-| T-018 | 过期 lease 回收 | Agent integration | 新 Worker 可恢复未完成 task | P1 |
+| T-018 | 过期/孤儿 RUNNING lease 回收与心跳续租 | Agent integration + PG | Worker 启动和周期恢复；活动任务 lease 自动续期；无副作用任务可恢复；不确定结果转 BLOCKED | P0 |
 | T-019 | `create_todo` 创建业务待办 | Tool integration | 可从任务中心读取；有 owner/dueAt/source/idempotency | P1 |
 | T-020 | Tool 执行成功但业务状态未改变 | Agent verification | 验证失败，task 不得标记 SUCCEEDED | P1 |
 | T-021 | Outbox 重复投递 | Integration | 不产生重复 task/action | P1 |
@@ -37,6 +37,7 @@
 | T-033 | Evidence coverage 分层 | Pilot metric | 按 role/task/order type 出具覆盖率，目标 ≥70% | P0 |
 | T-034 | 贡献争议率 | Pilot metric | <10% 或触发原因分析/产品修订 | P0 |
 | T-035 | 角色工作空间可用性 | Usability | 五类用户完成核心任务，无关键阻塞 | P1 |
+| T-036 | 并发人工批准同一 T3 Agent action | PG concurrency / API fault injection | 仅一个 CAS 获得执行权；最多一次工具副作用；并发请求冲突/被拒绝 | P0 |
 
 ## 执行要求
 

@@ -1551,43 +1551,65 @@ evidenceOpened: 1,rationale: "Self",
     expect(reclaimed?.leaseOwner).toBe(other);
   });
 
-  it("recovers expired leases and re-queues interrupted RUNNING tasks (NPV2-018)", async () => {
+  it("requeues safe expired tasks but blocks uncertain tool outcomes (NPV2-018)", async () => {
     const repository = new PgAgentTaskRepository(pool, DEMO_TENANT_ID);
     const runtime = new AgentRuntime(
       createAgentContext(store),
       createDefaultTools(),
       createDefaultSkills(),
-      { actor: "test", repository },
+      { actor: "test", repository, stepRepository: repository },
     );
-    const task = await runtime.enqueue({
+    const stamp = Date.now();
+    const safeTask = await runtime.enqueue({
       tenantId: DEMO_TENANT_ID,
       agentType: "EVIDENCE_GAP",
       triggerType: "MANUAL",
-      idempotencyKey: `pg-agent-lease-${Date.now()}`,
+      idempotencyKey: `pg-agent-lease-safe-${stamp}`,
       actorRole: "READER",
     });
-    const claimed = await repository.claimNextReadyTask({
-      workerId: "dead-worker",
-      leaseMs: 50,
+    const uncertainTask = await runtime.enqueue({
+      tenantId: DEMO_TENANT_ID,
+      agentType: "EVIDENCE_GAP",
+      triggerType: "MANUAL",
+      idempotencyKey: `pg-agent-lease-uncertain-${stamp}`,
+      actorRole: "ACTOR",
     });
-    expect(claimed?.id).toBe(task.id);
 
-    // 模拟 worker 领取后开始执行但崩溃在 RUNNING。
-    await pool.query(
-      `UPDATE agent_tasks SET status = 'RUNNING'
-        WHERE tenant_id = $1 AND id = $2`,
-      [DEMO_TENANT_ID, task.id],
+    await withTenantContext(DEMO_TENANT_ID, (client) =>
+      client.query(
+        `UPDATE agent_tasks
+            SET status = 'RUNNING', lease_owner = 'dead-worker',
+                lease_until = now() - interval '1 second'
+          WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+        [DEMO_TENANT_ID, [safeTask.id, uncertainTask.id]],
+      ),
     );
-    // 等租约过期。
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await repository.recordToolInvocation({
+      id: randomUUID(),
+      tenantId: DEMO_TENANT_ID,
+      taskId: uncertainTask.id,
+      actionId: randomUUID(),
+      tool: "notify_owner",
+      riskTier: "T1",
+      status: "PENDING",
+      inputHash: `sha256:${"a".repeat(64)}`,
+      retries: 0,
+      executedBy: "dead-worker",
+      createdAt: new Date().toISOString(),
+    });
 
     const recovered = await repository.recoverExpiredLeases();
-    expect(recovered).toBeGreaterThanOrEqual(1);
+    expect(recovered).toBeGreaterThanOrEqual(2);
     const reloaded = await repository.load();
-    const restored = reloaded.tasks.find((t) => t.id === task.id)!;
-    expect(restored.status).toBe("QUEUED");
-    expect(restored.leaseOwner).toBeUndefined();
-    expect(restored.leaseUntil).toBeUndefined();
+    const safe = reloaded.tasks.find((t) => t.id === safeTask.id)!;
+    const blocked = reloaded.tasks.find((t) => t.id === uncertainTask.id)!;
+    expect(safe.status).toBe("QUEUED");
+    expect(safe.leaseOwner).toBeUndefined();
+    expect(safe.leaseUntil).toBeUndefined();
+    expect(blocked.status).toBe("BLOCKED");
+    expect(blocked.output?.recoveryState).toBe("ACTION_OUTCOME_UNKNOWN");
+    expect(blocked.output?.requiresHumanReconciliation).toBe(true);
+    expect(blocked.output?.unresolvedToolInvocationCount).toBe(1);
   });
 
   it("rejects stale writes via version CAS (NPV2-018)", async () => {

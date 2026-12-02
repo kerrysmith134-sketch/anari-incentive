@@ -1053,6 +1053,47 @@ describe("tool contract: timeout/retry/postcondition (NPV2-021)", () => {
     expect(invocations[0]!.retries).toBe(1);
   });
 
+  it("blocks automatic retry after a WRITE tool reports an uncertain outcome", async () => {
+    const uncertainWrite: AgentTool = {
+      name: "uncertain_write",
+      riskTier: "T1",
+      access: "WRITE",
+      description: "simulates a lost response after a possibly committed write",
+      contract: { scope: "probe", sideEffect: true },
+      async execute() { throw new Error("CONNECTION_LOST_AFTER_COMMIT"); },
+    };
+    const skill: AgentSkill = {
+      name: "UNCERTAIN_WRITE",
+      async observe() {
+        return [{
+          code: "WRITE_REQUIRED",
+          severity: "WARNING",
+          subjectType: "TEST",
+          subjectId: "uncertain-write-1",
+          message: "write needed",
+        }];
+      },
+      plan: planOneAction("uncertain_write"),
+    };
+    const runtime = new AgentRuntime(new FakeContext(), [uncertainWrite], { UNCERTAIN_WRITE: skill }, { actor: "recovery-test" });
+    const task = await runtime.enqueue({
+      tenantId: "t1",
+      agentType: "UNCERTAIN_WRITE",
+      triggerType: "MANUAL",
+      idempotencyKey: "uncertain-write-1",
+    });
+    const first = await runtime.run(task.id);
+    expect(first.status).toBe("FAILED");
+    expect((await runtime.getToolInvocations(task.id))[0]?.status).toBe("FAILED");
+
+    const retried = await runtime.retryFailed({ minAgeMs: -1_000, maxAttempts: 3 });
+    expect(retried).toHaveLength(0);
+    const blocked = await runtime.get(task.id);
+    expect(blocked.status).toBe("BLOCKED");
+    expect(blocked.output?.recoveryErrorCode).toBe("AGENT_ACTION_OUTCOME_UNKNOWN");
+    expect(blocked.output?.requiresHumanReconciliation).toBe(true);
+  });
+
   it("create_todo declares a contract and its verifier accepts real todos", async () => {
     const context = new FakeContext();
     const todoTool = createDefaultTools().find(

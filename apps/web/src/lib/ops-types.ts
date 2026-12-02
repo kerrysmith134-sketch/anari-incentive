@@ -157,6 +157,7 @@ export interface AgentTaskView {
   riskTier: "T0" | "T1" | "T2" | "T3";
   actorRole?: "READER" | "ACTOR";
   input: Record<string, unknown>;
+  output?: Record<string, unknown>;
   findings: Array<{
     code: string;
     severity: string;
