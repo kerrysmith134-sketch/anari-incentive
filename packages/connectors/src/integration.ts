@@ -51,11 +51,7 @@ export function buildHttpJsonConnectorConfig(
   }
   if (rawSourceOnly) {
     const retentionClass = mapping.config.rawRetentionClass;
-    if (
-      retentionClass !== "DEFAULT" &&
-      retentionClass !== "PII" &&
-      retentionClass !== "FINANCIAL"
-    ) {
+    if (retentionClass !== "PII" && retentionClass !== "FINANCIAL") {
       return null;
     }
   }
