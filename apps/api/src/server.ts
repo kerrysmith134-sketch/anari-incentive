@@ -117,17 +117,20 @@ const authenticator = sessionSecret
   : primaryAuthenticator;
 
 const createRuntime: AgentRuntimeFactory | undefined = pool
-  ? (store, tenantId) =>
-      new AgentRuntime(
+  ? (store, tenantId) => {
+      const repository = new PgAgentTaskRepository(pool, tenantId);
+      return new AgentRuntime(
         createAgentContext(store),
         createDefaultTools(),
         createDefaultSkills(),
         {
           requireApprovalAtOrAbove: "T3",
           actor: "api",
-          repository: new PgAgentTaskRepository(pool, tenantId),
+          repository,
+          stepRepository: repository,
         },
-      )
+      );
+    }
   : undefined;
 
 const platformStore = platformPool

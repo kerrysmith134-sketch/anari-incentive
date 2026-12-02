@@ -79,6 +79,7 @@ function createTokenProvider(): TokenProvider | undefined {
 const pool = new Pool({ connectionString: databaseUrl });
 const tokenProvider = createTokenProvider();
 const context = new HttpAgentContext(apiBaseUrl, tenantId, tokenProvider);
+const tenantRepository = new PgAgentTaskRepository(pool, tenantId);
 const runtime = new AgentRuntime(
   context,
   createDefaultTools(),
@@ -86,7 +87,8 @@ const runtime = new AgentRuntime(
   {
     requireApprovalAtOrAbove: "T3",
     actor: "agent-worker",
-    repository: new PgAgentTaskRepository(pool, tenantId),
+    repository: tenantRepository,
+    stepRepository: tenantRepository,
   },
 );
 /** 所有租户共享的调度规则（多租户模式按租户各建一个 scheduler 实例）。 */
@@ -138,7 +140,7 @@ function configureScheduler(scheduler: AgentScheduler): AgentScheduler {
 }
 
 const scheduler = configureScheduler(
-  new AgentScheduler(runtime, tenantId, "worker"),
+  new AgentScheduler(runtime, tenantId, "worker", { autoRun: false }),
 );
 
 // NPV2-022：多租户模式——一个 Worker Pool 按 tenant 公平消费任务，
@@ -151,26 +153,25 @@ if (process.env.WORKER_MULTI_TENANT === "1") {
     workerId: `worker-${process.pid}`,
     leaseMs: Number(process.env.LEASE_MS ?? 300_000),
     perTenantBatch: Number(process.env.PER_TENANT_BATCH ?? 1),
-    runtimeFactory: (tenant) =>
-      new AgentRuntime(
+    runtimeFactory: (tenant) => {
+      const repository = new PgAgentTaskRepository(pool, tenant);
+      return new AgentRuntime(
         new HttpAgentContext(apiBaseUrl, tenant, tokenProvider),
         createDefaultTools(),
         createDefaultSkills(),
         {
           requireApprovalAtOrAbove: "T3",
           actor: "agent-worker",
-          repository: new PgAgentTaskRepository(pool, tenant),
+          repository,
+          stepRepository: repository,
         },
-      ),
+      );
+    },
   });
-  dispatcher.start(pollIntervalMs);
-  console.log(
-    `[worker] multi-tenant dispatcher started (poll=${pollIntervalMs}ms, batch=${process.env.PER_TENANT_BATCH ?? 1}/tenant)`,
-  );
 }
 
-// AUD-013/P0：多租户模式下调度只入队（autoRun=false），由 Dispatcher 统一
-// claim 执行——避免「scheduler 直接 run」与「dispatcher claim」双执行。
+// AUD-013/P0：所有 Worker 调度只入队，由带租约的执行器统一 claim；
+// Worker 生产路径不绕过租约协议。
 const multiTenantSchedulers = new Map<string, AgentScheduler>();
 function schedulerForTenant(tenant: string): AgentScheduler {
   if (!dispatcher) return scheduler;
@@ -382,9 +383,38 @@ async function runFeishuDirectorySync(tenant: string): Promise<void> {
   console.log("agent worker: feishu directory sync completed");
 }
 
+const LEASE_RECOVERY_INTERVAL_MS = Number(process.env.LEASE_RECOVERY_INTERVAL_MS ?? 30_000);
+let lastLeaseRecoveryMs = 0;
+
+async function recoverAgentLeases(): Promise<number> {
+  const tenants = dispatcher ? await dispatcher.listTenantIds() : [tenantId];
+  let recovered = 0;
+  for (const tenant of tenants) {
+    try {
+      const tenantRuntime = dispatcher ? dispatcher.runtimeFor(tenant) : runtime;
+      recovered += await tenantRuntime.recoverExpiredLeases();
+    } catch (error) {
+      console.error("[worker] agent lease recovery failed", { tenant, error: String(error) });
+    }
+  }
+  if (recovered > 0) console.warn(`[worker] recovered ${recovered} expired/orphaned agent tasks`);
+  return recovered;
+}
+
+await recoverAgentLeases();
+lastLeaseRecoveryMs = Date.now();
+if (dispatcher) {
+  dispatcher.start(pollIntervalMs);
+  console.log(`[worker] multi-tenant dispatcher started (poll=${pollIntervalMs}ms, batch=${process.env.PER_TENANT_BATCH ?? 1}/tenant)`);
+}
+
 while (running) {
   heartbeat.lastTickStartedAt = Date.now();
   try {
+    if (Date.now() - lastLeaseRecoveryMs >= LEASE_RECOVERY_INTERVAL_MS) {
+      lastLeaseRecoveryMs = Date.now();
+      await recoverAgentLeases();
+    }
     if (Date.now() - lastBoundedWorkflowsMs >= BOUNDED_WORKFLOW_INTERVAL_MS) {
       lastBoundedWorkflowsMs = Date.now();
       const tenants = dispatcher ? await dispatcher.listTenantIds() : [tenantId];
@@ -414,6 +444,7 @@ while (running) {
       retried = await runtime.retryFailed({
         maxAttempts: 3,
         minAgeMs: 60_000,
+        execute: false,
       });
     }
     heartbeat.lastTickOkAt = Date.now();
@@ -444,6 +475,14 @@ while (running) {
         } catch (syncError) {
           console.error(`agent worker: feishu sync failed (${tenant})`, syncError);
         }
+      }
+    }
+    if (!dispatcher) {
+      const workerId = `worker-${process.pid}`;
+      const batchSize = Number(process.env.WORKER_TASK_BATCH ?? 10);
+      for (let index = 0; index < batchSize; index += 1) {
+        const executed = await runtime.runClaimed(workerId, Number(process.env.LEASE_MS ?? 300_000));
+        if (!executed) break;
       }
     }
     if (scheduled.length + events.length + retried.length > 0) {
