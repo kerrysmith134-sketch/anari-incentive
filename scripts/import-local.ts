@@ -374,11 +374,19 @@ async function main(): Promise<void> {
   let totalWritten = 0;
   let totalFailed = 0;
   let blockedTargets = 0;
+  const prepared: Array<{
+    target: PullTarget;
+    plan?: TargetPullResult;
+    error?: string;
+  }> = [];
 
   console.log(
     `mode=${args.apply ? "APPLY" : "READ_ONLY"} provider=${provider.code} maxPages=${args.maxPages}`,
   );
 
+  // Prepare every target before sending any write. A failure or incomplete page
+  // in one target blocks the provider's whole apply, avoiding partial parent/
+  // child imports such as accounts without their quotes or orders.
   for (const target of provider.targets) {
     try {
       const plan = await pullTarget({
@@ -389,35 +397,46 @@ async function main(): Promise<void> {
       });
       totalFetched += plan.recordsFetched;
       totalPlanned += plan.writesPlanned;
+      if (!plan.complete) blockedTargets += 1;
+      prepared.push({ target, plan });
+    } catch (error) {
+      blockedTargets += 1;
+      prepared.push({
+        target,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 
-      if (args.apply && !plan.complete) {
-        blockedTargets += 1;
-        console.error(
-          `[${provider.code}] ${target.path}: BLOCKED — pagination is incomplete; no writes issued for this target`,
-        );
-        continue;
-      }
+  for (const item of prepared) {
+    if (item.error) {
+      console.error(`[${provider.code}] ${item.target.path}: FAILED — ${item.error}`);
+      continue;
+    }
+    const plan = item.plan!;
+    console.log(
+      `[${provider.code}] ${item.target.path}: pages=${plan.pagesFetched} fetched=${plan.recordsFetched} planned=${plan.writesPlanned} skippedRecords=${plan.recordsWithoutWrites} duplicateWrites=${plan.duplicateWrites} complete=${plan.complete} truncated=${plan.truncated}`,
+    );
+  }
 
+  if (args.apply && blockedTargets > 0) {
+    console.error(
+      `[${provider.code}] APPLY BLOCKED — ${blockedTargets} target(s) failed or have incomplete pagination; no destination writes issued`,
+    );
+  } else {
+    for (const item of prepared) {
+      if (!item.plan) continue;
       const applied = await applyWrites({
-        writes: plan.writes,
+        writes: item.plan.writes,
         apply: args.apply,
         baseUrl: destinationBaseUrl,
         token: destinationToken,
       });
       totalWritten += applied.written;
       totalFailed += applied.failed;
-
-      console.log(
-        `[${provider.code}] ${target.path}: pages=${plan.pagesFetched} fetched=${plan.recordsFetched} planned=${plan.writesPlanned} written=${applied.written} failed=${applied.failed} skippedRecords=${plan.recordsWithoutWrites} duplicateWrites=${plan.duplicateWrites} complete=${plan.complete} truncated=${plan.truncated}`,
-      );
       for (const error of applied.errors.slice(0, 20)) {
         console.error(`- ${error}`);
       }
-    } catch (error) {
-      blockedTargets += 1;
-      console.error(
-        `[${provider.code}] ${target.path}: FAILED — ${error instanceof Error ? error.message : String(error)}`,
-      );
     }
   }
 
