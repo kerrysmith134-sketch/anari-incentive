@@ -139,7 +139,7 @@ function providerUrl(baseUrl: string, path: string): URL {
 export async function pullTarget(input: {
   baseUrl: string;
   target: PullTarget;
-  headers: HeadersInit;
+  headers: Record<string, string>;
   maxPages: number;
   fetchImpl?: typeof fetch;
 }): Promise<TargetPullResult> {
