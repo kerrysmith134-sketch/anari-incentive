@@ -36,7 +36,7 @@ npx tsx scripts/import-local.ts --provider anari-erp --apply
 
 ## 环境变量
 
-- `ANARI_ERP_BASE_URL` / `ANARI_ERP_TOKEN`
+- `ANARI_ERP_BASE_URL` / `ANARI_ERP_TOKEN`（Anari-ERP 登录后签发的 `session` Cookie 原始值；不能填用户名密码、Bearer Token 或完整的 `session=` 头）
 - `ANARI_COMMERCIAL_BASE_URL` / `ANARI_COMMERCIAL_TOKEN`
 - `ANARI_CRM_BASE_URL` / `ANARI_CRM_TOKEN`（CRM session JWT，会过期）
 - `ANARI_TICKETING_BASE_URL` / `ANARI_TICKETING_TOKEN` / `ANARI_TICKETING_PROJECT_ID`
@@ -52,5 +52,6 @@ npx tsx scripts/import-local.ts --provider anari-erp --apply
 - HR 人员走幂等 `/api/v1/people/import`；法人/组织架构仍只读（N-Perform 目前没有对应主数据写端点）。
 - ERP/Finance 默认 DRAFT。设置 `ANARI_ERP_POSTED=1`（法人、期间、instrument、版本、订单/合同齐全）或 `ANARI_FINANCE_POSTED=1` + `ANARI_FINANCE_LEGAL_ENTITY`/`ANARI_FINANCE_ORDER_ID` 后，才投影为 POSTED。
 - PingCode 使用官方 v2：`GET /v2/pjm/workitems`，Bearer token，`page_index` 从 0 开始。
+- Anari-ERP 使用 Starlette `SessionMiddleware` 默认的 `session` Cookie；导入器按 `Cookie: session=<value>` 发送，不会错误地把会话值放入 Authorization Bearer。该会话有空闲超时，失效时整个 Provider 预取失败并阻断 apply。
 - 分页模式由 Provider 明确声明（page / offset / cursor / none）；offset 按 pageSize 递增，单页接口只请求一次。对达到单页上限、超过 max-pages 或超过源端最大 offset 的数据，结果标记为不完整，禁止 apply。
 - 首次真实同步先运行默认只读模式；审核完整性、跳过原因和计划数量后，再显式使用 `--apply`。不要通过删除 `--dry-run` 来启用写入。
