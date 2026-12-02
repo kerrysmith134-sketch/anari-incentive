@@ -363,6 +363,13 @@ export const hrProvider: LocalProvider = {
       limitParam: "limit",
       paginationMode: "cursor",
       pageSize: 50,
+      hasMore(json) {
+        if (!isRecord(json) || !isRecord(json.meta) || !isRecord(json.meta.pagination)) {
+          throw new Error("anari-hr: response is missing pagination metadata");
+        }
+        const value = json.meta.pagination.has_more;
+        return typeof value === "boolean" ? value : undefined;
+      },
       extract: extractHrPeople,
       normalize: normalizeHrPerson,
     },
