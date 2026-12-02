@@ -43,6 +43,7 @@
 | `GET /tenants/{tenant_id}/accounting/accounts` | 必须 `ledger_book_id` | 全列表，无 limit/offset |
 | `GET /tenants/{tenant_id}/accounting/journals` | 可选 `ledger_book_id`、status | 默认 limit 100、最大 500；无 offset/cursor |
 | `GET /tenants/{tenant_id}/accounting/business-events` | 可选 status、source_system、legal_entity_id | 默认 limit 100、最大 500；无 offset/cursor |
+| `GET /tenants/{tenant_id}/accounting/reconciliation/runs` | 可选 ledger_book_id、status | 默认 limit 50、最大 500；无 offset/cursor；当前缺 entity-scope 检查 |
 | `GET /tenants/{tenant_id}/accounting/trial-balance` | 必须 `ledger_book_id`、`period_id` | 汇总视图 |
 | `GET /tenants/{tenant_id}/accounting/financial-statements` | 必须 `ledger_book_id`，可选期间起止 | 汇总报表，不是逐笔业务事实 |
 
