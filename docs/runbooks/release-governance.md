@@ -21,7 +21,8 @@
 | 依赖漏洞审计 | `security.yml` → `dependency-audit` | push / PR / 每周一 03:17 UTC / 手动 | `npm audit --audit-level=high` 非零 |
 | 锁文件完整性 | `security.yml` → `dependency-audit` | 同上 | lock 缺 integrity、workspace 缺失、`npm ci` 改写 lock |
 | 门禁存在性断言 | `security.yml` → `ci-gate-coverage` | 同上 | `ci.yml` 不再运行 `npm run typecheck` / `npm test` |
-| 镜像构建 + 漏洞扫描 | `security.yml` → `container-scan` | 同上 | Trivy 在 HIGH/CRITICAL（有修复版本）上非零 |
+| Runtime image smoke | `security.yml` → `container-scan`、`release.yml` → `release` | push / PR / tag | 生产镜像无法启动 API、`/health` 不可用、runtime 仍包含 npm/npx 或本地 `tsx` 不可执行 |
+| 镜像构建 + 漏洞扫描 | `security.yml` → `container-scan`、`release.yml` → `release` | 同上 | Trivy 在 HIGH/CRITICAL（有修复版本）上非零 |
 | 发布：main ancestry + 全量测试 + SBOM / keyless 签名 | `release.yml` → `release` | push tag `v*.*.*` | tag commit 不在 origin/main、type/unit/PG/PG upgrade/E2E/最新 schema restore/audit 任一失败 |
 
 两个刻意的设计选择：
@@ -41,8 +42,10 @@ Tag workflow 不是 PR CI 的替代品。当前 release.yml 在发布前应执�
 3. PostgreSQL 集成与上一版本升级路径；
 4. Playwright E2E；
 5. 使用仓库最高 migration 执行逻辑备份/恢复演练；
-6. npm audit HIGH/CRITICAL 门禁；
-7. 所有门禁通过后，才允许 buildx push、SBOM、cosign keyless 签名和上传 artifact。
+6. 构建候选 runtime image 后，启动容器并验证 API `/health`、项目本地 `tsx` 和 npm/npx 缺失；
+7. 对同一候选镜像 digest 进行 Trivy HIGH/CRITICAL 扫描；
+8. npm audit HIGH/CRITICAL 门禁；
+9. 所有门禁通过后，才允许 SBOM、cosign keyless 签名和提升同一已扫描 digest。
 
 若候选 commit 仅存在于 feature branch，即使对应分支的 CI 是绿的，也不能打 tag 直接发布。必须先经过 main 的 PR/review/required checks。
 
@@ -242,12 +245,12 @@ GitHub Actions：Security run [46737927118](https://github.com/kerrysmith134-ske
 
 ### 9.2 当前镜像安全扫描
 
-同一 PR #17 HEAD 的 Docker build + Trivy：PASS。门禁仍扫描 OS 与应用依赖的 HIGH/CRITICAL 漏洞，并仅忽略上游尚无修复版本的条目；没有通过 `skip-dirs` 排除 npm CLI 或应用目录。
+PR #17 的 Trivy 结果属于历史 HEAD。当前 runtime image 另有独立 smoke gate：在容器内验证本地 `tsx` 可执行、npm/npx 不存在，API `/health` 返回成功；随后 Trivy 对同一个 runtime image 扫描 OS 与应用依赖的可修复 HIGH/CRITICAL。没有通过 `skip-dirs` 排除 npm CLI 或应用目录。
 
 本次修复了两个真实问题：
 
 - Alpine 基础层的 `libcrypto3/libssl3 3.5.9-r0` 命中 `CVE-2026-124709`（HIGH，修复版本 `3.5.9-r2`）。Dockerfile 在 build/runtime 两阶段执行 `apk upgrade --no-cache`；CI/release build 使用 `--pull --no-cache`，避免复用带漏洞的旧基础层。
-- 基础镜像自带 npm CLI 的可达传递依赖漏洞，通过更新最终镜像中的 npm CLI 后重新扫描；没有从 Trivy 评分范围排除该目录。
+- Trivy 曾在全局 npm CLI 打包的 `tar@7.5.22` 上发现 `CVE-2026-140252`（HIGH，修复版本 `8.0.0`）。当前 npm 10/11/12 CLI manifest 仍依赖 `tar:^7.5.22`，不应在 CLI 内部强行替换 tar 8 这一 major。现在 npm/npx 仅存在于 builder/migrator 工具链；runtime 镜像在 `npm ci --omit=dev` 后删除 npm CLI/npx，仅通过项目内 `tsx` 启动 API/Worker。Security workflow 的 runtime smoke 已验证 `/health` 成功，然后 Trivy 对该镜像扫描通过。没有降低扫描阈值或排除目录。
 
 GitHub Actions：Security run [46737927118](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46737927118)。
 
@@ -288,3 +291,13 @@ PR #17 的历史证据来自 HEAD `8a7b847`，不能替代当前整合 HEAD 的�
   后者需要新增文件（超出本次改动范围）——两者都列入 §8 季度复审。
 - 未做 SLSA provenance 的独立 attestation 存储：`buildx --provenance=mode=max` 的证明随镜像推送到 GHCR，
   未额外签名 provenance（如有需要，再加 `cosign attest --type slsaprovenance`）。
+
+### 9.5 当前 npm-free runtime image 验收（2026-12-02）
+
+生产 runtime 镜像不再携带 npm/npx：builder 阶段仍使用 npm 安装依赖并构建 Web console；runtime 阶段安装生产依赖后移除全局 npm CLI，API 默认 CMD 与 Worker 命令均直接执行项目内 `./node_modules/.bin/tsx`。
+
+- `scripts/smoke-runtime-image.sh` 对镜像执行容器级检查：断言 `/app/node_modules/.bin/tsx` 可执行、`npm` / `npx` 不存在，并启动 API 验证 `GET /health`。
+- `security.yml` 在 Trivy 前对加载到本机的 runtime image 执行 smoke。
+- `release.yml` 在 build/push immutable candidate tag 后，对该 candidate tag 执行 smoke，再扫描该候选 digest；签名和发布 tag 仍指向同一已扫描 digest。
+- 最新 integration HEAD `9a306270fd1124bed8d4589e9fe85673db4b66fc` 的 Security run [46829514093](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46829514093)：runtime image smoke 与 Trivy 均 PASS。日志确认 API 启动并在随机映射端口返回 `/health`，npm/npx 缺失断言通过。
+

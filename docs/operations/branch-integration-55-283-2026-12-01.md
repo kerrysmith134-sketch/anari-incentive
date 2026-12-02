@@ -177,3 +177,16 @@ The branch remains an integration candidate only. Do not merge it to `main`, dep
 2. Security: dependency/lockfile audit and Docker build plus Trivy scan for fixable HIGH/CRITICAL findings.
 3. Production rehearsal: secrets/OIDC/database-role and connection-budget review, encrypted offsite and WAL/PITR restore, production-scale recovery, and data-aware rollback/cutover approval.
 
+## Current integration verification addendum (2026-12-02)
+
+The current integration HEAD `9a306270fd1124bed8d4589e9fe85673db4b66fc` has completed fresh CI and Security workflows:
+
+- CI [46829514101](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46829514101): typecheck, unit tests, migration manifest, Compose config, PostgreSQL integration, PostgreSQL upgrade (89→133), full-schema backup/restore, Playwright E2E all PASS.
+- Security [46829514093](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46829514093): dependency/lockfile audit, CI gate coverage, Docker build, npm-free runtime smoke, Trivy fixable HIGH/CRITICAL scan all PASS.
+- The runtime smoke verifies `/app/node_modules/.bin/tsx` is executable, `npm` and `npx` are absent, and the API started from the image and returned HTTP success from `/health`.
+- The latest RLS seed guard covers role-level and database-level persistent settings and checks effective `current_setting('app.platform_admin')` / `current_setting('app.tenant_id')`; the PG suite proves both runner and direct SQL seed reject database-level elevation defaults.
+- Latest restore: 133/133 migrations dumped/restored, 101 schema/data fingerprints identical, 33 representative tables compared, 151 tables, 147 RLS policies, 147 FORCE-RLS tables, 42 triggers; GL debit/credit both 3060.000000.
+- D-07 restore remains a single REQUESTED event, with complete request/event hash/Pilot binding, a PENDING equity exercise, and `activeGO=false`; five-table post-restore tenant/foreign-tenant RLS assertions pass.
+
+The npm-free runtime smoke step is now in both Security and Release workflows. The Release workflow itself is tag-triggered and has **not** been run for this feature branch: it first requires the tagged commit to be an ancestor of `main`. No production tag, main merge, production deployment, or live settlement GO has been performed or authorized.
+

@@ -7,7 +7,7 @@
 
 ## 1. 前置条件
 
-- PostgreSQL 16(或兼容版本),已创建数据库；**必须在运行 seed 前**通过 DBA/secret manager 预建 `anari_app`，使用高熵独立密码，并设置 `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，且不得加入其他 PostgreSQL 角色。SQL seed 不创建应用角色；本地开发如需默认口令，必须显式设置 `ALLOW_DEV_APP_ROLE_BOOTSTRAP=true` 且 `NODE_ENV` 不能是 production。生产 seed 只验证 DBA 预置角色，缺失或不安全立即失败；
+- PostgreSQL 16(或兼容版本),已创建数据库；**必须在运行 seed 前**通过 DBA/secret manager 预建 `anari_app`，使用高熵独立密码，并设置 `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，且不得加入其他 PostgreSQL 角色。SQL seed 不创建应用角色；本地开发如需默认口令，必须显式设置 `ALLOW_DEV_APP_ROLE_BOOTSTRAP=true` 且 `NODE_ENV` 不能是 production。生产 seed 只验证 DBA 预置角色，缺失或不安全立即失败；还必须确保 role/database/server 级没有 `app.platform_admin` 或 `app.tenant_id` 持久默认值，且迁移连接的有效 `current_setting()` 为空。
 - OIDC 提供方(IdP):签发包含 `tenant_id` claim 的 JWT,暴露 JWKS 端点;
 - 容器运行时(推荐)或 Node.js 22+;
 - 网关/负载均衡:TLS 终止、共享限流、静态 console 资源缓存。
@@ -71,7 +71,7 @@ CREATE ROLE anari_app
   PASSWORD '<secret-manager-generated-password>';
 ```
 
-若角色已存在，DBA 必须核验/修正上述属性，移除其所有角色成员关系，并清除 role-level `app.platform_admin` 与 `app.tenant_id` 默认值。普通 migrator 不需要、也不应获得修改 SUPERUSER/BYPASSRLS 的权限。seed 会拒绝不安全角色，不会替 DBA 修改角色属性。
+若角色已存在，DBA 必须核验/修正上述属性，移除其所有角色成员关系，并清除 role-level、database-level 以及 server-level 的 `app.platform_admin` / `app.tenant_id` 默认值（必要时检查 `pg_db_role_setting`、`ALTER DATABASE ... RESET`、`ALTER SYSTEM RESET` 与 `pg_reload_conf()`）。seed runner 和直接执行的 SQL seed 都会检查这些持久设置及有效 `current_setting()`；发现任何上下文默认值即 fail-closed。普通 migrator 不需要、也不应获得修改 SUPERUSER/BYPASSRLS 的权限。
 
 ## 4. 部署步骤(容器)
 
@@ -87,7 +87,7 @@ Worker 直接执行 `./node_modules/.bin/tsx apps/worker/src/index.ts`。
 # 该 runner 使用构建工具链；命令不要在不包含 npm 的 API/Worker runtime image 中执行。
 # checksum 跟踪幂等;已应用文件被修改会失败。
 # 前置:由 DBA/secret manager 预建 anari_app 强密码角色；seed 仅验证 least-privilege
-# 属性、无角色成员关系且无 role-level app.platform_admin/app.tenant_id 默认值。
+# 属性、无角色成员关系且无 role/database/server-level app.platform_admin/app.tenant_id 默认值；有效 current_setting() 必须为空。
 # 发现角色缺失或不安全配置时 seed fail-closed；开发默认口令开关不得用于生产。
 NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
   npm run db:migrate && \
@@ -184,7 +184,7 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 
 - [ ] `NODE_ENV=production` 且无覆盖标志;
 - [ ] OIDC issuer/audience/JWKS 与 IdP 一致,token 含 `tenant_id`;
-- [ ] `anari_app` 已由 DBA 以 secret manager 强密码预建，`NOSUPERUSER NOBYPASSRLS`、无角色成员关系/持久 RLS GUC；生产 seed 的 `NODE_ENV=production` 已设置且 `ALLOW_DEV_APP_ROLE_BOOTSTRAP` 未开启;
+- [ ] `anari_app` 已由 DBA 以 secret manager 强密码预建，`NOSUPERUSER NOBYPASSRLS`、无角色成员关系、无 role/database/server-level 持久 RLS GUC，且有效 `current_setting()` 为空；生产 seed 的 `NODE_ENV=production` 已设置且 `ALLOW_DEV_APP_ROLE_BOOTSTRAP` 未开启;
 - [ ] API/Worker 使用 app-role `DATABASE_URL`; migrator-only `MIGRATOR_DATABASE_URL` 未注入运行时容器;
 - [ ] 迁移已应用,`schema_migrations` 无失败记录;
 - [ ] 审计耐久性配置就绪(`GET /audit-events/durability`,WORM/镜像/TSA);
