@@ -50,8 +50,13 @@ export function buildHttpJsonConnectorConfig(
     if (!mapping.fieldMap[column]?.trim()) return null;
   }
   if (rawSourceOnly) {
+    const sourceRecordId = mapping.fieldMap.sourceRecordId?.trim();
     const retentionClass = mapping.config.rawRetentionClass;
-    if (retentionClass !== "PII" && retentionClass !== "FINANCIAL") {
+    if (
+      !sourceRecordId ||
+      sourceRecordId.startsWith("=") ||
+      (retentionClass !== "PII" && retentionClass !== "FINANCIAL")
+    ) {
       return null;
     }
   }
