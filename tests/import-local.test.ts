@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CanonicalWrite, PullTarget } from "../packages/connectors/src/providers/types.js";
 import { LOCAL_PROVIDERS } from "../packages/connectors/src/providers/index.js";
 import {
+  applyPreparedTargets,
   applyWrites,
   buildSourceAuthHeaders,
   parseArgs,
@@ -373,6 +374,31 @@ describe("local provider import safety", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({ written: 1, failed: 1 });
     expect(result.errors[0]).toContain("two");
+  });
+
+  it("stops later target plans when an earlier parent target fails", async () => {
+    let destinationCalls = 0;
+    const result = await applyPreparedTargets({
+      targets: [
+        { writes: [write("parent-one"), write("parent-two")] },
+        { writes: [write("child-one")] },
+      ],
+      apply: true,
+      baseUrl: "https://nperform.example",
+      token: "destination-secret",
+      fetchImpl: vi.fn(async () => {
+        destinationCalls += 1;
+        return new Response(JSON.stringify({ error: "rejected" }), {
+          status: destinationCalls === 1 ? 503 : 201,
+          headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch,
+    });
+
+    expect(destinationCalls).toBe(1);
+    expect(result).toMatchObject({ written: 0, failed: 1 });
+    expect(result.errors[0]).toContain("parent-one");
+    expect(result.errors[0]).not.toContain("child-one");
   });
 
   it("does not follow HTTP redirects while using source or destination credentials", async () => {
