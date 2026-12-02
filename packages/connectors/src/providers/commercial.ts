@@ -5,8 +5,9 @@
  * - `GET /api/v1/customers`   → `{success,data,meta}`（customers.py:205）
  * - `GET /api/v1/quotations`  → `{success,data,meta}`（quotes.py:52；注意不是 /quotes）
  * - `GET /api/v1/orders`      → `{success,data,meta}`（orders.py:326）
- * 分页均为 `page`/`limit`（limit ≤ 100），`meta.next_cursor` 是 keyset 游标；
- * 本 provider 用页码翻页，同时导出游标读取器供调用方切换深分页。
+ * 分页均为 `page`/`limit`（limit ≤ 100）；页码模式响应包含权威
+ * `meta.hasMore`，同时回传 `meta.next_cursor` 供调用方切换 keyset 深分页。
+ * 本 provider 当前按稳定的页码模式导入，并且严格消费 `meta.hasMore`。
  *
  * 关键约束：N-Perform 的 import/quote 必须有 externalOpportunityId，
  * import/order 必须有 externalContractId。真实 Commercial API 的报价只有
