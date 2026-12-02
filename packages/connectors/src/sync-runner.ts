@@ -554,8 +554,9 @@ export async function runSyncCycle(deps: {
           // INT-211：映射不可用是配置错误，必须让 run FAILED——绝不能
           // 静默跳过、让排期看起来成功但实际没有同步。
           throw new Error(
-            `MAPPING_CONFIG_INVALID: mapping ${mapping.id} ` +
-              `is missing url or required fieldMap columns (sourceRecordId/eventType/subjectType/subjectId/evidenceType)`,
+            mapping.targetType === "RAW_SOURCE_ONLY"
+              ? `MAPPING_CONFIG_INVALID: RAW_SOURCE_ONLY mapping ${mapping.id} requires url, sourceRecordId, and config.rawRetentionClass (PII or FINANCIAL)`
+              : `MAPPING_CONFIG_INVALID: mapping ${mapping.id} is missing url or required fieldMap columns (sourceRecordId/eventType/subjectType/subjectId/evidenceType)`,
           );
         }
         if (deps.providerFetchImpl) config.fetchImpl = deps.providerFetchImpl;
