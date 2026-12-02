@@ -99,7 +99,12 @@ describe("round 41: cliff means zero vested before month 12", () => {
 
 describe("round 42: exercises cannot exceed available units", () => {
   it("rejects over-exercise at creation and tracks availability", async () => {
-    // Start 2025-01-01, cliff 12, 48-month schedule → vested today (22 months) = 550.
+    // Anchor the grant to the first day 22 calendar months before the
+    // current month. This keeps the vesting expectation stable as CI time moves.
+    const now = new Date();
+    const grantStart = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 22, 1),
+    ).toISOString();
     const grant = await call("POST", "/api/v1/equity-grants", {
       personId: OWNER,
       grantCode: "G-TDD-EX",
@@ -107,8 +112,8 @@ describe("round 42: exercises cannot exceed available units", () => {
       totalUnits: "1200",
       strikePrice: "0",
       currency: "CNY",
-      grantDate: "2025-01-01T00:00:00Z",
-      vestingStart: "2025-01-01T00:00:00Z",
+      grantDate: grantStart,
+      vestingStart: grantStart,
       cliffMonths: 12,
       vestingMonths: 48,
     });
