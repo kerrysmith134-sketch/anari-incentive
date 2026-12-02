@@ -1,7 +1,8 @@
 /**
  * 本地系统（ERP/CRM/Commercial/Ticketing/HR/Finance/PingCode）接入契约。
  * 每个 provider 负责：实际 endpoint、分页、记录提取、映射到 N-Perform 已有写接口。
- * 不在这里发请求；CLI/runner 负责认证、分页、重试。
+ * 不在这里发请求；CLI/runner 负责认证、分页和顺序写入。当前不自动重试 POST：
+ * 写入失败会停止后续依赖记录，重跑前必须按来源键对账，避免非事务重放。
  */
 export interface CanonicalWrite {
   /** N-Perform API path, e.g. /api/v1/commercial/import/opportunities */
