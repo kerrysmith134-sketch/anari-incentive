@@ -378,7 +378,11 @@ export function registerIntegrationRoutes(deps: {
     const routing = routeTarget(mappingLike.targetType);
     /** 已成功投影过的记录在 run 级重放中应计入 skipped，而不是重复写目标。 */
     let skipped = false;
-    if (routing.route === "EVIDENCE") {
+    if (routing.route === "RAW_SOURCE_ONLY") {
+      // The raw ledger is already the target. Replay acknowledges the raw-only
+      // mapping without creating a second projection in another domain.
+      skipped = true;
+    } else if (routing.route === "EVIDENCE") {
       const ingested = await storeFor(request).ingestEvents({
         sourceSystem: mapping.sourceSystem,
         events: [
