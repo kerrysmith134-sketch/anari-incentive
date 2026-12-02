@@ -39,6 +39,7 @@ jobs:
           bash -n scripts/docker-container-ownership.sh
           bash -n scripts/test-backup-restore-container-ownership.sh
           bash -n scripts/test-pg.sh
+          bash -n scripts/smoke-runtime-image.sh
           bash scripts/test-backup-restore-container-ownership.sh
       - run: npm run typecheck
       - run: npm test
