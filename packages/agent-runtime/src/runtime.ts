@@ -544,7 +544,18 @@ export class AgentRuntime {
 
   async recoverExpiredLeases(): Promise<number> {
     if (this.options.repository) {
-      return this.options.repository.recoverExpiredLeases();
+      await this.ensureLoaded();
+      const recovered = await this.options.repository.recoverExpiredLeases();
+      if (recovered > 0) {
+        // Repository recovery mutates the durable rows outside this runtime's
+        // task objects. Reload the authoritative snapshot so callers never
+        // observe stale lease owners/status after recovery.
+        const snapshot = await this.options.repository.load();
+        this.tasks.clear();
+        for (const task of snapshot.tasks) this.tasks.set(task.id, task);
+        this.audit.splice(0, this.audit.length, ...snapshot.audit);
+      }
+      return recovered;
     }
     await this.ensureLoaded();
     const nowMs = Date.now();
