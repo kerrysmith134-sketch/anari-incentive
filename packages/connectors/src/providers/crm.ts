@@ -233,6 +233,7 @@ export const crmDealTarget: PullTarget = {
   // deals 接口默认 50、上限 100（parsePagination maxLimit: 100）。
   pageSize: 50,
   extract: (json) => recordsFrom(json, "deals", "/api/deals"),
+  hasMore: (json, records, context) => hasMoreFromTotal(json, records, context, "/api/deals"),
   normalize: normalizeCrmDeal,
 };
 
@@ -246,6 +247,7 @@ export const crmCompanyTarget: PullTarget = {
   // companies 默认 50、上限 200；与 deals 取同一个 50，翻页步长统一。
   pageSize: 50,
   extract: (json) => recordsFrom(json, "companies", "/api/companies"),
+  hasMore: (json, records, context) => hasMoreFromTotal(json, records, context, "/api/companies"),
   normalize: normalizeCrmCompany,
 };
 
@@ -258,6 +260,7 @@ export const crmContactTarget: PullTarget = {
   paginationMode: "offset",
   pageSize: 50,
   extract: (json) => recordsFrom(json, "contacts", "/api/contacts"),
+  hasMore: (json, records, context) => hasMoreFromTotal(json, records, context, "/api/contacts"),
   normalize: normalizeCrmContact,
 };
 
@@ -281,6 +284,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * 取信封里的列表。形状不对时**抛错**而不是返回 []：CRM 鉴权失败返回的是
  * { error: "..." }，静默当成“这一页没有数据”会让一次全量同步悄悄同步了 0 条。
  */
+function hasMoreFromTotal(
+  json: unknown,
+  records: unknown[],
+  context: { mode: string; value?: number },
+  path: string,
+): boolean {
+  if (context.mode !== "offset" || context.value === undefined) {
+    throw new Error(`${path}: pagination context must include an offset`);
+  }
+  if (!isRecord(json) || !Number.isSafeInteger(json.total) || (json.total as number) < 0) {
+    throw new Error(`${path}: response is missing a non-negative integer total`);
+  }
+  const nextOffset = context.value + records.length;
+  if (nextOffset > (json.total as number)) {
+    throw new Error(`${path}: page extends beyond source total`);
+  }
+  return nextOffset < (json.total as number);
+}
+
 function recordsFrom(json: unknown, key: string, path: string): unknown[] {
   if (!isRecord(json)) {
     const actual = Array.isArray(json)
