@@ -46,7 +46,9 @@ export interface LocalProvider {
   sourceSystem: string;
   /** Env var for base URL, e.g. ANARI_ERP_BASE_URL. */
   baseUrlEnv: string;
-  /** Env var for bearer token / API key, e.g. ANARI_ERP_TOKEN. */
+  /** Env var holding the provider credential (bearer token, API key or session-cookie value). */
   tokenEnv: string;
+  /** Provider-specific source authentication. Defaults to Authorization: Bearer <credential>. */
+  buildAuthHeaders?: (credential: string) => Record<string, string>;
   targets: PullTarget[];
 }
