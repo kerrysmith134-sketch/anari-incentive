@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
+import type { AgentRuntime, AgentTask } from "@anari/agent-runtime";
 import { MultiTenantAgentDispatcher } from "../pg-dispatcher.js";
 
 describe("MultiTenantAgentDispatcher signed tenant scope", () => {
@@ -50,10 +51,6 @@ describe("MultiTenantAgentDispatcher signed tenant scope", () => {
     expect(query).not.toHaveBeenCalled();
   });
 });
-
-import type { Pool } from "pg";
-import type { AgentRuntime, AgentTask } from "@anari/agent-runtime";
-import { MultiTenantAgentDispatcher } from "../pg-dispatcher.js";
 
 describe("multi-tenant dispatcher fault isolation", () => {
   it("continues to other tenants when a tenant's claimed execution fails", async () => {
