@@ -136,7 +136,7 @@ describe("round 42: exercises cannot exceed available units", () => {
     );
     expect([200, 201]).toContain(approve.status);
 
-    const vesting = await call("GET", `/api/v1/equity-grants/${grantId}/vesting?asOf=2026-11-01T00:00:00Z`);
+    const vesting = await call("GET", `/api/v1/equity-grants/${grantId}/vesting`);
     expect(vesting.body.data.availableUnits).toBe("450");
 
     const over = await call(
