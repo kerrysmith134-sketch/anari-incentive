@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T00:00:00.000Z",
+  "generatedAt": "2026-12-03T19:10:01.924Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -665,6 +665,11 @@
       "file": "133_settlement_contract_utc_calendar_semantics.sql",
       "bytes": 5736,
       "sha256": "aa2f1b355e83b7b4566e489f9e9f24c69131d2a7af1ae3866f4d560480838b8a"
+    },
+    {
+      "file": "134_notification_read_receipts.sql",
+      "bytes": 1078,
+      "sha256": "fb8da9ba99d371d5a8630ba9a8117edfc8474119b32c0b12cf692bc82c2755dd"
     }
   ]
 }

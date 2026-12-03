@@ -116,6 +116,8 @@ export class StoreBase {
   protected readonly evaluationCycles = new Map<string, EvaluationCycle>();
   protected readonly dataQualityIssues = new Map<string, DataQualityIssue>();
   protected readonly notifications = new Map<string, InAppNotification>();
+  /** Broadcast notification read receipts are scoped to (notification, person). */
+  protected readonly notificationReadReceipts = new Map<string, string>();
   protected readonly evaluationDrafts = new Map<string, EvaluationDraft>();
   protected readonly evaluationDecisions = new Map<string, EvaluationDecision>();
   protected readonly contributionEvents = new Map<string, ContributionEvent>();

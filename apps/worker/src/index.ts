@@ -21,7 +21,10 @@ import {
   type TokenProvider,
 } from "@anari/auth";
 import { HttpAgentContext } from "./http-context.js";
-import { runCycleReadinessSweep } from "./cycle-readiness-scheduler.js";
+import {
+  buildCycleReadinessManagerNotification,
+  runCycleReadinessSweep,
+} from "./cycle-readiness-scheduler.js";
 import { createSignedTenantIdsProvider } from "./signed-tenant-scope.js";
 import { PgOutboxSource } from "@anari/agent-persistence";
 
@@ -383,9 +386,13 @@ async function runBoundedWorkflowsForTenant(tenant: string): Promise<void> {
           new CycleReadinessWorkflow(agentContext).run({ cycleId: cycle.id }),
         (cycle, error) =>
           console.error(
-            `[bounded] cycle-readiness failed (${tenant}, ${cycle.id})`,
+            `[bounded] cycle-readiness scan/notification failed (${tenant}, ${cycle.id})`,
             error,
           ),
+        async (_cycle, report) => {
+          const notification = buildCycleReadinessManagerNotification(report);
+          await agentContext.createNotification(notification);
+        },
       ),
     );
   } catch (error) {

@@ -1180,6 +1180,93 @@ evidenceOpened: 1,rationale: "Self",
     expect(read.readAt).toBeDefined();
   });
 
+  it("isolates shared notification read receipts by viewer in PostgreSQL", async () => {
+    const broadcast = await store.createNotification({
+      audience: "MANAGER",
+      title: `Manager broadcast ${randomUUID()}`,
+      body: "Cycle readiness needs manager review.",
+    });
+    const ownerPersonal = await store.createNotification({
+      recipientPersonId: OWNER,
+      audience: "PERSON",
+      title: `Owner personal ${randomUUID()}`,
+      body: "Only owner can see this.",
+    });
+    const memberPersonal = await store.createNotification({
+      recipientPersonId: MEMBER,
+      audience: "PERSON",
+      title: `Member personal ${randomUUID()}`,
+      body: "Only member can see this.",
+    });
+
+    const ownerBefore = await store.listNotifications({
+      viewerPersonId: OWNER,
+      viewerAudiences: ["MANAGER"],
+    });
+    const memberBefore = await store.listNotifications({
+      viewerPersonId: MEMBER,
+      viewerAudiences: ["MANAGER"],
+    });
+    expect(ownerBefore.map((row) => row.id)).toContain(broadcast.id);
+    expect(ownerBefore.map((row) => row.id)).toContain(ownerPersonal.id);
+    expect(ownerBefore.map((row) => row.id)).not.toContain(memberPersonal.id);
+    expect(memberBefore.map((row) => row.id)).toContain(broadcast.id);
+    expect(memberBefore.map((row) => row.id)).toContain(memberPersonal.id);
+    expect(memberBefore.map((row) => row.id)).not.toContain(ownerPersonal.id);
+
+    const ownerRead = await store.markNotificationRead(
+      broadcast.id,
+      OWNER,
+      ["MANAGER"],
+    );
+    expect(ownerRead.status).toBe("READ");
+    const ownerAfter = await store.listNotifications({
+      viewerPersonId: OWNER,
+      viewerAudiences: ["MANAGER"],
+    });
+    const memberAfter = await store.listNotifications({
+      viewerPersonId: MEMBER,
+      viewerAudiences: ["MANAGER"],
+    });
+    expect(ownerAfter.find((row) => row.id === broadcast.id)?.status).toBe("READ");
+    expect(memberAfter.find((row) => row.id === broadcast.id)?.status).toBe("UNREAD");
+
+    await expect(
+      store.markNotificationRead(memberPersonal.id, OWNER, ["MANAGER"]),
+    ).rejects.toThrow();
+  });
+
+  it("re-notifies a readiness state after an intervening state transition", async () => {
+    const cycleId = randomUUID();
+    const digestA = "a".repeat(32);
+    const digestB = "b".repeat(32);
+    const createState = (digest: string, title: string) =>
+      store.createNotification({
+        audience: "MANAGER",
+        title,
+        body: title,
+        sourceType: "EVALUATION_CYCLE",
+        sourceId: cycleId,
+        idempotencyKey: `cycle-readiness:${cycleId}:${digest}`,
+      });
+
+    const firstA = await createState(digestA, "Blocked");
+    const unchangedA = await createState(digestA, "Blocked");
+    expect(unchangedA.id).toBe(firstA.id);
+    await store.markNotificationRead(firstA.id, OWNER, ["MANAGER"]);
+
+    const stateB = await createState(digestB, "Ready");
+    expect(stateB.id).not.toBe(firstA.id);
+    const secondA = await createState(digestA, "Blocked again");
+    expect(secondA.id).not.toBe(firstA.id);
+    expect(secondA.id).not.toBe(stateB.id);
+    expect(secondA.idempotencyKey).toContain(":transition:3:");
+    expect(secondA.status).toBe("UNREAD");
+
+    const unchangedSecondA = await createState(digestA, "Blocked again");
+    expect(unchangedSecondA.id).toBe(secondA.id);
+  });
+
   it("stores an evidence graph with provenance and links", async () => {
     const workPackageId = await acceptedWorkPackage();
     const first = await store.createEvidence({
