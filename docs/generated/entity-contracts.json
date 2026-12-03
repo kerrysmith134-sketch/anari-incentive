@@ -1396,6 +1396,13 @@
           "exposed": true
         },
         {
+          "column": "contract_id",
+          "field": "contractId",
+          "tsType": "UUID",
+          "optional": true,
+          "exposed": true
+        },
+        {
           "column": "created_at",
           "field": "createdAt",
           "tsType": "string",
@@ -1428,6 +1435,13 @@
           "field": "ledgerId",
           "tsType": "UUID",
           "optional": false,
+          "exposed": true
+        },
+        {
+          "column": "legal_entity_ref",
+          "field": "legalEntityRef",
+          "tsType": "string",
+          "optional": true,
           "exposed": true
         },
         {

@@ -531,6 +531,14 @@ export function AgentOpsPage() {
                         <td>{titleCase(task.agentType)}</td>
                         <td>
                           <Badge status={task.status} />
+                          {task.status === "BLOCKED" ? (
+                            <div className="cell-sub">
+                              写入结果待人工核对 · 禁止自动重放
+                              {typeof task.output?.recoveryErrorCode === "string"
+                                ? ` · ${task.output.recoveryErrorCode}`
+                                : ""}
+                            </div>
+                          ) : null}
                         </td>
                         <td>
                           <Badge tone={task.riskTier === "T3" ? "danger" : "neutral"}>
@@ -552,6 +560,7 @@ export function AgentOpsPage() {
                           <Button
                             size="sm"
                             variant="secondary"
+                            disabled={task.status === "BLOCKED"}
                             loading={busy === `run:${task.id}`}
                             onClick={() => runTask(task)}
                           >

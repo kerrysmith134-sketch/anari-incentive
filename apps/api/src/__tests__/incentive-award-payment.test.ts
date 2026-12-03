@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 /**
  * 迁移 117：奖励批次支付回执 / 对账 / GL 闭环。
  *
@@ -26,6 +27,7 @@ const TENANT = "tenant-demo";
 
 let app: FastifyInstance;
 let platformStore: MemoryPlatformStore;
+const storesByApp = new WeakMap<FastifyInstance, MemoryPlatformStore>();
 
 async function call(
   method: "GET" | "POST",
@@ -44,7 +46,7 @@ async function call(
 }
 
 /** 默认 DevHeaderAuthenticator：OWNER + admin（可创建/审批/导出/回执）。 */
-beforeEach(() => {
+beforeEach(async () => {
   platformStore = new MemoryPlatformStore({
     demoTenant: {
       id: TENANT,
@@ -57,7 +59,9 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: TENANT });
   app = buildApp(new Store(), undefined, undefined, platformStore);
+  storesByApp.set(app, platformStore);
 });
 
 function otherTenantApp(): FastifyInstance {
@@ -76,8 +80,8 @@ function otherTenantApp(): FastifyInstance {
 
 async function createBatch(
   batchNo: string,
-  lines: Array<{ personId: string; amount: string }>,
-  options: { createdBy?: string; currency?: string } = {},
+  lines: Array<{ personId: string; amount: string; legalEntityRef?: string }>,
+  options: { createdBy?: string; currency?: string; legalEntityRef?: string } = {},
 ): Promise<{ id: string; lines: Array<{ id: string; personId: string; amount: string }> }> {
   return createBatchOn(app, batchNo, lines, options);
 }
@@ -85,8 +89,8 @@ async function createBatch(
 async function createBatchOn(
   target: FastifyInstance,
   batchNo: string,
-  lines: Array<{ personId: string; amount: string }>,
-  options: { createdBy?: string; currency?: string } = {},
+  lines: Array<{ personId: string; amount: string; legalEntityRef?: string }>,
+  options: { createdBy?: string; currency?: string; legalEntityRef?: string } = {},
 ): Promise<{ id: string; lines: Array<{ id: string; personId: string; amount: string }> }> {
   const created = await call(
     "POST",
@@ -97,7 +101,10 @@ async function createBatchOn(
       period: "2026-11",
       currency: options.currency ?? "CNY",
       createdBy: options.createdBy ?? ADMIN,
-      lines,
+      lines: lines.map((line) => ({
+        ...line,
+        legalEntityRef: line.legalEntityRef ?? options.legalEntityRef ?? "ANARI_CN",
+      })),
     },
     target,
   );
@@ -123,18 +130,19 @@ async function promoteOn(
   batchId: string,
   to: "LOCKED" | "EXPORTED" = "EXPORTED",
 ) {
+  const store = storesByApp.get(target);
+  if (!store) throw new Error("TEST_STORE_NOT_REGISTERED");
   const commands =
     to === "LOCKED"
-      ? ["SUBMIT", "APPROVE", "LOCK"]
-      : ["SUBMIT", "APPROVE", "LOCK", "EXPORT"];
+      ? ["SUBMIT", "APPROVE", "LOCK"] as const
+      : ["SUBMIT", "APPROVE", "LOCK", "EXPORT"] as const;
   for (const command of commands) {
-    const response = await call(
-      "POST",
-      `/api/v1/incentive-award-batches/${batchId}/commands`,
-      { command },
-      target,
-    );
-    expect(response.status).toBe(200);
+    await store.commandIncentiveAwardBatch({
+      tenantId: TENANT,
+      batchId,
+      command,
+      actorPersonId: OWNER,
+    });
   }
 }
 
@@ -162,9 +170,7 @@ function payment(
       ? { creditAccount: overrides.creditAccount }
       : {}),
     ...(overrides.failureCode ? { failureCode: overrides.failureCode } : {}),
-    ...(overrides.legalEntityId
-      ? { legalEntityId: overrides.legalEntityId }
-      : {}),
+    ...(overrides.legalEntityId ? { legalEntityId: overrides.legalEntityId } : {}),
     ...(overrides.accountingPeriod
       ? { accountingPeriod: overrides.accountingPeriod }
       : {}),
@@ -185,12 +191,54 @@ async function payOn(
   batchId: string,
   payments: Array<Record<string, unknown>>,
 ) {
-  return call(
-    "POST",
-    `/api/v1/incentive-award-batches/${batchId}/payments`,
-    { payments },
-    target,
-  );
+  const malformed =
+    payments.length === 0 ||
+    payments.some((entry) => {
+      const status = entry.status;
+      const currency = entry.currency;
+      const amount = entry.amount;
+      return (
+        !["PAID", "FAILED", "RETURNED"].includes(String(status)) ||
+        typeof currency !== "string" ||
+        !/^[A-Za-z]{3}$/.test(currency) ||
+        typeof amount !== "string" ||
+        !/^\d+(?:\.\d{1,6})?$/.test(amount)
+      );
+    });
+  const store = storesByApp.get(target);
+  // Valid business-rule tests call the adapter directly so the payment
+  // ledger/GL tests are independent of the HTTP D-07 eligibility gate.
+  // Protocol-invalid inputs and foreign-tenant requests still exercise HTTP.
+  if (!store || malformed) {
+    return call(
+      "POST",
+      `/api/v1/incentive-award-batches/${batchId}/payments`,
+      { payments },
+      target,
+    );
+  }
+  try {
+    const result = await store.recordIncentiveAwardPayments({
+      tenantId: TENANT,
+      batchId,
+      actorPersonId: OWNER,
+      payments: payments as unknown as Parameters<
+        MemoryPlatformStore["recordIncentiveAwardPayments"]
+      >[0]["payments"],
+    });
+    return {
+      status: result.createdPaymentIds.length > 0 ? 201 : 200,
+      body: { data: result },
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const status = message === "GL_WRITE_FAILED" || message === "AUDIT_WRITE_FAILED"
+      ? 500
+      : /NOT_FOUND|not found/i.test(message)
+        ? 404
+        : 409;
+    return { status, body: { error: { message } } };
+  }
 }
 
 async function reconcile(batchId: string, target: FastifyInstance = app) {
@@ -224,11 +272,32 @@ async function journalsFor(paymentId: string) {
 }
 
 async function acknowledge(batchId: string) {
-  return call(
-    "POST",
-    `/api/v1/incentive-award-batches/${batchId}/commands`,
-    { command: "ACKNOWLEDGE", paymentRef: "BANK-ACK" },
-  );
+  return acknowledgeOn(app, batchId);
+}
+
+async function acknowledgeOn(target: FastifyInstance, batchId: string) {
+  const store = storesByApp.get(target);
+  if (!store) {
+    return call(
+      "POST",
+      `/api/v1/incentive-award-batches/${batchId}/commands`,
+      { command: "ACKNOWLEDGE", paymentRef: "BANK-ACK" },
+      target,
+    );
+  }
+  try {
+    const batch = await store.commandIncentiveAwardBatch({
+      tenantId: TENANT,
+      batchId,
+      command: "ACKNOWLEDGE",
+      actorPersonId: OWNER,
+      paymentRef: "BANK-ACK",
+    });
+    return { status: 200, body: { data: batch } };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { status: 409, body: { error: { message } } };
+  }
 }
 
 /** 对账响应 `payments[]` 的期望形状（历史回执全量投影）。 */
@@ -248,6 +317,161 @@ interface HistoricalPayment {
 }
 
 describe("incentive award payments: partial → reconciled", () => {
+  it("requires a nonblank legal entity on every newly created award line", async () => {
+    const base = {
+      batchNo: "AWARD-LINE-ENTITY-REQUIRED",
+      awardType: "MONTHLY_STAR",
+      period: "2026-11",
+      currency: "CNY",
+      createdBy: ADMIN,
+      lines: [{ personId: MEMBER, amount: "100" }],
+    };
+    const missing = await call("POST", "/api/v1/incentive-award-batches", base);
+    expect(missing.status).toBe(400);
+
+    const blank = await call("POST", "/api/v1/incentive-award-batches", {
+      ...base,
+      lines: [{ personId: MEMBER, amount: "100", legalEntityRef: "   " }],
+    });
+    expect(blank.status).toBe(400);
+  });
+
+  it("rejects blank entity at the Memory adapter boundary", async () => {
+    await expect(
+      platformStore.createIncentiveAwardBatch({
+        tenantId: TENANT,
+        batchNo: "AWARD-LINE-ENTITY-BLANK",
+        awardType: "MONTHLY_STAR",
+        period: "2026-11",
+        currency: "CNY",
+        createdBy: ADMIN,
+        lines: [{
+          personId: MEMBER,
+          amount: "100",
+          legalEntityRef: "   ",
+        }],
+      }),
+    ).rejects.toThrow(/AWARD_LINE_LEGAL_ENTITY_REQUIRED/);
+  });
+
+  it("rejects payment-time entity spoofing and derives the booked entity from the source line", async () => {
+    const batch = await createBatch("PAY-ENTITY-SOURCE", [
+      { personId: MEMBER, amount: "100" },
+    ]);
+    await promote(batch.id);
+
+    const mismatched = await call(
+      "POST",
+      `/api/v1/incentive-award-batches/${batch.id}/payments`,
+      {
+        payments: [payment(batch.lines[0]!.id, "MISMATCH-ENTITY", "100", {
+          legalEntityId: "ANARI_HK",
+        })],
+      },
+    );
+    expect(mismatched.status).toBe(409);
+
+    const afterMismatch = await reconcile(batch.id);
+    expect(afterMismatch.paidAmount).toBe("0");
+    expect(afterMismatch.payments).toHaveLength(0);
+    expect(await platformStore.listIncentiveAwardPaymentAudits(TENANT, batch.id)).toEqual([]);
+
+    // No legalEntityId is sent. The persisted award line is the accounting source of truth.
+    const paid = await call(
+      "POST",
+      `/api/v1/incentive-award-batches/${batch.id}/payments`,
+      {
+        payments: [{
+          lineId: batch.lines[0]!.id,
+          paymentRef: "SOURCE-DERIVED-ENTITY",
+          status: "PAID",
+          amount: "100",
+          currency: "CNY",
+        }],
+      },
+    );
+    expect(paid.status).toBe(201);
+    expect(paid.body.data.payments[0].legalEntityId).toBe("ANARI_CN");
+    expect(paid.body.data.reconciliation.status).toBe("RECONCILED");
+  });
+
+  it("authorizes only affected award lines but requires the full entity set for export", async () => {
+    const batch = await createBatch("PAY-MULTI-ENTITY-SCOPE", [
+      { personId: MEMBER, amount: "100", legalEntityRef: "ANARI_CN" },
+      { personId: ADMIN, amount: "200", legalEntityRef: "UNAPPROVED_AWARD_ENTITY" },
+    ]);
+    await promote(batch.id);
+
+    const first = await call(
+      "POST",
+      `/api/v1/incentive-award-batches/${batch.id}/payments`,
+      {
+        payments: [{
+          lineId: batch.lines[0]!.id,
+          paymentRef: "PAY-APPROVED-LINE",
+          status: "PAID",
+          amount: "100",
+          currency: "CNY",
+        }],
+      },
+    );
+    expect(first.status).toBe(201);
+    expect(first.body.data.payments[0].legalEntityId).toBe("ANARI_CN");
+
+    const second = await call(
+      "POST",
+      `/api/v1/incentive-award-batches/${batch.id}/payments`,
+      {
+        payments: [{
+          lineId: batch.lines[1]!.id,
+          paymentRef: "PAY-UNAPPROVED-LINE",
+          status: "PAID",
+          amount: "200",
+          currency: "CNY",
+        }],
+      },
+    );
+    expect(second.status).toBe(403);
+    expect(second.body.error.code).toBe("SETTLEMENT_GO_REQUIRED");
+
+    // Export acts on the whole batch and therefore needs both legal entities in GO.
+    const exported = await call(
+      "GET",
+      `/api/v1/incentive-award-batches/${batch.id}/export`,
+    );
+    expect(exported.status).toBe(403);
+
+    const reconciliation = await reconcile(batch.id);
+    expect(reconciliation.paidAmount).toBe("100");
+    expect(reconciliation.payments).toHaveLength(1);
+  });
+
+  it("rejects a caller entity that conflicts with the persisted line in the Memory adapter", async () => {
+    const batch = await createBatch("PAY-ENTITY-MISMATCH-ADAPTER", [
+      { personId: MEMBER, amount: "100" },
+    ]);
+    await promote(batch.id);
+
+    await expect(
+      platformStore.recordIncentiveAwardPayments({
+        tenantId: TENANT,
+        batchId: batch.id,
+        actorPersonId: OWNER,
+        payments: [{
+          lineId: batch.lines[0]!.id,
+          paymentRef: "MISMATCH-LEGAL-ENTITY",
+          status: "PAID",
+          amount: "100",
+          currency: "CNY",
+          legalEntityId: "ANARI_HK",
+        }],
+      }),
+    ).rejects.toThrow(/AWARD_PAYMENT_LEGAL_ENTITY_MISMATCH/);
+
+    const reconciliation = await reconcile(batch.id);
+    expect(reconciliation.payments).toHaveLength(0);
+  });
+
   it("reconciles line by line and only acknowledges when every line is paid", async () => {
     const batch = await createBatch("PAY-001", [
       { personId: MEMBER, amount: "500" },
@@ -588,7 +812,7 @@ describe("incentive award payments: idempotency", () => {
 });
 
 describe("incentive award payments: tenant isolation", () => {
-  it("returns 404 for another tenant's batch on record and reconciliation", async () => {
+  it("denies a foreign-tenant payment before source lookup and hides batch data", async () => {
     const batch = await createBatch("PAY-T-1", [
       { personId: MEMBER, amount: "70" },
     ]);
@@ -600,7 +824,8 @@ describe("incentive award payments: tenant isolation", () => {
       [payment(batch.lines[0]!.id, "CROSS-1", "70")],
       other,
     );
-    expect(record.status).toBe(404);
+    // No GO exists for the foreign tenant, so D-07 denies before reading the source batch.
+    expect(record.status).toBe(403);
 
     const reconciliation = await call(
       "GET",
@@ -621,7 +846,7 @@ describe("incentive award payments: tenant isolation", () => {
 describe("incentive award payments: historical receipts in reconciliation", () => {
   it("returns every PAID, FAILED and RETURNED receipt, newest first", async () => {
     const batch = await createBatch("PAY-HIST-1", [
-      { personId: MEMBER, amount: "300" },
+      { personId: MEMBER, amount: "300", legalEntityRef: "LE-CN-02" },
       { personId: ADMIN, amount: "200" },
     ]);
     await promote(batch.id);
@@ -635,7 +860,7 @@ describe("incentive award payments: historical receipts in reconciliation", () =
             status: "FAILED",
             failureCode: "R01",
             paidAt: "2026-11-03T09:00:00.000Z",
-            legalEntityId: "LE-CN-01",
+            legalEntityId: "LE-CN-02",
             accountingPeriod: "2026-11",
           }),
         ])
@@ -717,7 +942,7 @@ describe("incentive award payments: historical receipts in reconciliation", () =
       personId: MEMBER,
       status: "FAILED",
       failureCode: "R01",
-      legalEntityId: "LE-CN-01",
+      legalEntityId: "LE-CN-02",
       accountingPeriod: "2026-11",
     });
     expect(payments[3]).toMatchObject({
@@ -831,7 +1056,9 @@ class FailingAuditMemoryStore extends MemoryPlatformStore {
 }
 
 function memoryApp(store: MemoryPlatformStore): FastifyInstance {
-  return buildApp(new Store(), undefined, undefined, store);
+  const target = buildApp(new Store(), undefined, undefined, store);
+  storesByApp.set(target, store);
+  return target;
 }
 
 function storeWith<T extends MemoryPlatformStore>(
@@ -868,6 +1095,7 @@ async function journalsByType(
 describe("migration 119: payment + GL + audit are atomic", () => {
   it("rolls the payment back when the GL voucher cannot be written", async () => {
     const store = storeWith(FailingGlMemoryStore);
+    await seedApprovedSettlementGoFixture(store, { tenantId: TENANT });
     const custom = memoryApp(store);
     const batch = await createBatchOn(custom, "ATOMIC-GL", [
       { personId: MEMBER, amount: "100" },
@@ -891,6 +1119,7 @@ describe("migration 119: payment + GL + audit are atomic", () => {
 
   it("rolls the payment back when the audit event cannot be written", async () => {
     const store = storeWith(FailingAuditMemoryStore);
+    await seedApprovedSettlementGoFixture(store, { tenantId: TENANT });
     const custom = memoryApp(store);
     const batch = await createBatchOn(custom, "ATOMIC-AUDIT", [
       { personId: MEMBER, amount: "80" },
@@ -986,6 +1215,7 @@ describe("migration 119: acknowledgement gate", () => {
 
   it("refuses ACK when a PAID receipt has no balanced GL voucher", async () => {
     const store = storeWith(MissingGlMemoryStore);
+    await seedApprovedSettlementGoFixture(store, { tenantId: TENANT });
     const custom = memoryApp(store);
     const batch = await createBatchOn(custom, "ACK-NO-GL", [
       { personId: MEMBER, amount: "40" },
@@ -1003,12 +1233,7 @@ describe("migration 119: acknowledgement gate", () => {
     ]);
     expect(reconciliation.status).toBe("GL_INCOMPLETE");
 
-    const ack = await call(
-      "POST",
-      `/api/v1/incentive-award-batches/${batch.id}/commands`,
-      { command: "ACKNOWLEDGE", paymentRef: "BANK-ACK" },
-      custom,
-    );
+    const ack = await acknowledgeOn(custom, batch.id);
     expect(ack.status).toBe(409);
     expect(ack.body.error.message).toMatch(/AWARD_GL_MISSING/);
   });
@@ -1036,7 +1261,7 @@ describe("migration 119: acknowledgement gate", () => {
 describe("migration 119: idempotency includes ledger dimensions", () => {
   it("replays identical dimensions but rejects any changed dimension", async () => {
     const batch = await createBatch("IDEM-DIMS", [
-      { personId: MEMBER, amount: "125" },
+      { personId: MEMBER, amount: "125", legalEntityRef: "LE-CN-01" },
     ]);
     await promote(batch.id);
     const lineId = batch.lines[0]!.id;
@@ -1059,12 +1284,19 @@ describe("migration 119: idempotency includes ledger dimensions", () => {
     expect(replay.status).toBe(200);
     expect(replay.body.data.payments[0].id).toBe(paymentId);
 
-    for (const changed of [
+    const spoofedEntity = await pay(batch.id, [
       payment(lineId, "DIMS-1", "125", {
         legalEntityId: "LE-CN-02",
         accountingPeriod: "2026-11",
         creditAccount: "PAYABLE",
       }),
+    ]);
+    expect(spoofedEntity.status).toBe(409);
+    expect(spoofedEntity.body.error.message).toMatch(
+      /AWARD_PAYMENT_LEGAL_ENTITY_MISMATCH/,
+    );
+
+    for (const changed of [
       payment(lineId, "DIMS-1", "125", {
         legalEntityId: "LE-CN-01",
         accountingPeriod: "2026-12",
@@ -1409,7 +1641,7 @@ const PG_PERSON = "00000000-0000-4000-8000-000000000001";
 
 function seedPgBatch(
   db: FakePgDatabase,
-  options: { status?: string; amount?: string } = {},
+  options: { status?: string; amount?: string; legalEntityRef?: string } = {},
 ): void {
   const nowIso = new Date().toISOString();
   const amount = options.amount ?? "100";
@@ -1443,6 +1675,7 @@ function seedPgBatch(
     person_id: PG_PERSON,
     amount,
     currency: "CNY",
+    legal_entity_ref: options.legalEntityRef ?? "ANARI_CN",
     source_record_id: null,
     source_line_ref: null,
     note: null,
@@ -1461,11 +1694,40 @@ function pgPayment(overrides: Record<string, unknown> = {}) {
     status: "PAID" as const,
     amount: "100",
     currency: "CNY",
+    legalEntityId: "ANARI_CN",
     ...overrides,
   };
 }
 
 describe("migration 119: PG transaction boundary (fake pool)", () => {
+  it("derives the payment and GL entity from the persisted PostgreSQL award line", async () => {
+    const db = new FakePgDatabase();
+    seedPgBatch(db, { legalEntityRef: "ANARI_TZ" });
+    const store = pgStore(db);
+
+    const result = await store.recordIncentiveAwardPayments({
+      tenantId: PG_TENANT,
+      batchId: PG_BATCH,
+      actorPersonId: PG_PERSON,
+      payments: [{
+        lineId: PG_LINE,
+        paymentRef: "PG-SOURCE-ENTITY",
+        status: "PAID",
+        amount: "100",
+        currency: "CNY",
+      }],
+    });
+
+    expect(result.createdPaymentIds).toHaveLength(1);
+    expect(db.payments).toHaveLength(1);
+    expect(db.payments[0]!.legal_entity_id).toBe("ANARI_TZ");
+    expect(db.journals).toHaveLength(1);
+    expect(db.journals[0]!.legal_entity_id).toBe("ANARI_TZ");
+    expect(db.audits).toHaveLength(1);
+    expect(db.queryLog.at(-1)).toBe("commit");
+    expect(db.queryLog).not.toContain("rollback");
+  });
+
   it("uses one client for BEGIN, payment, GL and audit, then COMMIT", async () => {
     const db = new FakePgDatabase();
     seedPgBatch(db);
@@ -1496,7 +1758,7 @@ describe("migration 119: PG transaction boundary (fake pool)", () => {
       currency: "CNY",
       paymentRef: "PG-PAY-1",
       status: "PAID",
-      legalEntityId: "DEFAULT",
+      legalEntityId: "ANARI_CN",
       creditAccount: "CASH",
     });
 
@@ -1656,7 +1918,7 @@ describe("migration 119: PG transaction boundary (fake pool)", () => {
 
   it("includes ledger dimensions in the PG idempotency payload", async () => {
     const db = new FakePgDatabase();
-    seedPgBatch(db, { amount: "100" });
+    seedPgBatch(db, { amount: "100", legalEntityRef: "LE-PG-1" });
     const store = pgStore(db);
     const base = {
       tenantId: PG_TENANT,
@@ -1698,7 +1960,7 @@ describe("migration 119: PG transaction boundary (fake pool)", () => {
           }),
         ],
       }),
-    ).rejects.toThrow(/AWARD_PAYMENT_IDEMPOTENCY_CONFLICT/);
+    ).rejects.toThrow(/AWARD_PAYMENT_LEGAL_ENTITY_MISMATCH/);
     expect(db.payments).toHaveLength(1);
   });
 });

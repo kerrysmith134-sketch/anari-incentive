@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-27T17:44:04.309Z",
+  "generatedAt": "2026-11-30T00:00:00.000Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -610,6 +610,61 @@
       "file": "122_decision_subject_unique.sql",
       "bytes": 3603,
       "sha256": "c480d393c210b10fc0991dd3d1f3128d59c8b121934d06f926f0b786ac1f0fc7"
+    },
+    {
+      "file": "123_auditable_settlement_go.sql",
+      "bytes": 8638,
+      "sha256": "b562ddf3c67f57221291560fcb677bb15d899e4f7b5819e5d27926a1522dfe79"
+    },
+    {
+      "file": "124_equity_exercise_settlement_go.sql",
+      "bytes": 1452,
+      "sha256": "cdadb024a4e14abdcb909059bc5767032b02a1479177b9e752713646f0e07d8c"
+    },
+    {
+      "file": "125_settlement_go_authorization_immutable.sql",
+      "bytes": 1916,
+      "sha256": "0b005af96881d15c8079fe61ecb5585849efd844d52710b597fe3c00b0a53c71"
+    },
+    {
+      "file": "126_settlement_go_decision_immutable_scope.sql",
+      "bytes": 8756,
+      "sha256": "ad52b9d71fbf5eeac9a14a8e9a980c7f6ba90636e58cf32919716a6e9f763066"
+    },
+    {
+      "file": "127_settlement_source_legal_entity_immutable.sql",
+      "bytes": 2924,
+      "sha256": "92b292bc179de1fcab3339498cca7851331feb6cac9683ff07e2137847a0995e"
+    },
+    {
+      "file": "128_bounty_legal_entity_binding.sql",
+      "bytes": 1639,
+      "sha256": "33f1876a8396707c7de17a6ebdb1836a6517446bf24c7772666e6a4303ce66ba"
+    },
+    {
+      "file": "129_award_line_legal_entity_binding.sql",
+      "bytes": 1751,
+      "sha256": "2d60fb0bc6e45fe517f6d1c28a48f4f38ca2d22b9d55a4017b8b91be8118369e"
+    },
+    {
+      "file": "130_award_line_batch_scope_immutable.sql",
+      "bytes": 1928,
+      "sha256": "0131f8796ac6e95b79985bfcd51111926d3e34807aa07455e87b69d7b8f57802"
+    },
+    {
+      "file": "131_strategic_pool_legal_entity_binding.sql",
+      "bytes": 1742,
+      "sha256": "3fa96ee2a925c8c3543d964d527cbe71eba63f745051b512c14fd227a6053de4"
+    },
+    {
+      "file": "132_settlement_line_contract_provenance.sql",
+      "bytes": 10576,
+      "sha256": "f23d955ab7decb64cb595842ba1843bf1118fe6ca3b9e2a27a7161b296c028f2"
+    },
+    {
+      "file": "133_settlement_contract_utc_calendar_semantics.sql",
+      "bytes": 5736,
+      "sha256": "aa2f1b355e83b7b4566e489f9e9f24c69131d2a7af1ae3866f4d560480838b8a"
     }
   ]
 }

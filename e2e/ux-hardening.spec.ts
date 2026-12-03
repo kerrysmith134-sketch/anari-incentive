@@ -95,7 +95,11 @@ test.describe("UI hardening rounds 01-08: calculators", () => {
         period: "2026-11",
         currency: "CNY",
         createdBy: ADMIN,
-        lines: [{ personId: MEMBER, amount: "500" }],
+        lines: [{
+          personId: MEMBER,
+          amount: "500",
+          legalEntityRef: "ANARI_CN",
+        }],
       },
     });
     expect(created.status()).toBe(201);

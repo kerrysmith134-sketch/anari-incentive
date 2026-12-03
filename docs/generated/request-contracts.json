@@ -262,6 +262,7 @@
         "currency",
         "employmentType",
         "fixedMonthlySalary",
+        "legalEntity",
         "minimumMonthlyWage",
         "personId",
         "startDate",
@@ -275,7 +276,6 @@
         "deductionOrder",
         "deductionTypeCaps",
         "endDate",
-        "legalEntity",
         "smoothingMaxStepRate",
         "smoothingMode",
         "smoothingThresholdRate",
@@ -283,6 +283,23 @@
         "socialInsuranceRate",
         "taxRate",
         "variableShareCapRate"
+      ]
+    },
+    "CreateEquityGrant": {
+      "required": [
+        "currency",
+        "grantCode",
+        "grantDate",
+        "grantType",
+        "legalEntityRef",
+        "personId",
+        "strikePrice",
+        "totalUnits",
+        "vestingMonths",
+        "vestingStart"
+      ],
+      "optional": [
+        "cliffMonths"
       ]
     },
     "CreateEvidence": {
@@ -429,11 +446,23 @@
         "kind"
       ]
     },
+    "CreateSettlementGoRequest": {
+      "required": [
+        "currencies",
+        "effectiveFrom",
+        "expiresAt",
+        "legalEntityRefs",
+        "payoutScopes",
+        "pilotAcceptanceRunId"
+      ],
+      "optional": []
+    },
     "CreateStrategicPoolCase": {
       "required": [
         "capAmount",
         "currency",
         "cycleId",
+        "legalEntityRef",
         "poolAmount",
         "rationale",
         "requestedBy"
@@ -815,6 +844,12 @@
         "cancelReason",
         "trialEndsAt"
       ]
+    },
+    "SettlementGoReason": {
+      "required": [
+        "reason"
+      ],
+      "optional": []
     },
     "StrategicPoolCostReview": {
       "required": [

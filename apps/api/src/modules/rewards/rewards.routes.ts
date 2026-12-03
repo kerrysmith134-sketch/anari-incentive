@@ -44,6 +44,8 @@ import {
   requireActor,
   requireActorRequired,
   requireTenantModule,
+  withSettlementGoExecution,
+  SettlementGoRequiredError,
 } from "../../http-helpers.js";
 
 export function registerRewardsRoutes(deps: {
@@ -67,6 +69,7 @@ export function registerRewardsRoutes(deps: {
         await platformStore.createEquityGrant({
           tenantId: tenantOf(request),
           personId: body.personId,
+          legalEntityRef: body.legalEntityRef,
           grantCode: body.grantCode,
           grantType: body.grantType,
           totalUnits: body.totalUnits,
@@ -228,11 +231,41 @@ export function registerRewardsRoutes(deps: {
 
   equity.post("/api/v1/equity-exercises/:id/settle", async (request) => {
     requireRoles(request, "finance");
+    const tenantId = tenantOf(request);
+    let approvedCurrency: string | undefined;
+    let approvedLegalEntityRef: string | undefined;
     return data(
-      await platformStore.settleEquityExercise({
-        tenantId: tenantOf(request),
-        exerciseId: idOf(request),
-      }),
+      await withSettlementGoExecution(
+        request,
+        platformStore,
+        "EQUITY_EXERCISE",
+        () =>
+          platformStore.settleEquityExercise({
+            tenantId,
+            exerciseId: idOf(request),
+            expectedCurrency: approvedCurrency!,
+            expectedLegalEntityRef: approvedLegalEntityRef!,
+          }),
+        async () => {
+          const exercise = await platformStore.getEquityExercise(
+            tenantId,
+            idOf(request),
+          );
+          const grant = await platformStore.getEquityGrant(
+            tenantId,
+            exercise.grantId,
+          );
+          const legalEntityRef = grant.legalEntityRef?.trim();
+          // Historical grants without a persisted legal entity remain NO-GO.
+          if (!legalEntityRef) throw new SettlementGoRequiredError();
+          approvedCurrency = exercise.currency;
+          approvedLegalEntityRef = legalEntityRef;
+          return {
+            currency: exercise.currency,
+            legalEntityRefs: [legalEntityRef],
+          };
+        },
+      ),
       request,
     );
   });
@@ -249,6 +282,7 @@ export function registerRewardsRoutes(deps: {
             description: body.description,
             rewardAmount: body.rewardAmount,
             currency: body.currency,
+            legalEntityRef: body.legalEntityRef,
             createdBy: requireActorRequired(request, body.createdBy, "create"),
             dueAt: body.dueAt,
           }),
@@ -317,6 +351,8 @@ export function registerRewardsRoutes(deps: {
     app.post("/api/v1/bounties/:id/accept", async (request) => {
       requireRoles(request, "manager", "finance");
       const body = parse(acceptBountySchema, request.body);
+      // A payment reference records a real disbursement. Resolve the
+      // persisted source legal entity under the GO execution lock.
       // NPV2-003：验收人必须是会话主体（平台管理员除外）。
       const bountyOwn = ownPersonId(request);
       if (bountyOwn && !isPlatformAdmin(request) && body.reviewerPersonId !== bountyOwn) {
@@ -324,15 +360,28 @@ export function registerRewardsRoutes(deps: {
           "bounty acceptance must use the authenticated identity",
         );
       }
-      return data(
-        await platformStore.acceptBounty({
-          tenantId: tenantOf(request),
-          bountyId: idOf(request),
-          reviewerPersonId: body.reviewerPersonId,
-          paymentRef: body.paymentRef,
-        }),
-        request,
-      );
+      const accept = () => platformStore.acceptBounty({
+        tenantId: tenantOf(request),
+        bountyId: idOf(request),
+        reviewerPersonId: body.reviewerPersonId,
+        paymentRef: body.paymentRef,
+      });
+      if (body.paymentRef) {
+        return withSettlementGoExecution(
+          request,
+          platformStore,
+          "BOUNTY",
+          async () => data(await accept(), request),
+          async () => {
+            const bounty = await platformStore.getBounty(tenantOf(request), idOf(request));
+            const legalEntityRef = bounty.legalEntityRef?.trim();
+            // Legacy unbound bounties remain NO-GO until explicitly remediated.
+            if (!legalEntityRef) throw new SettlementGoRequiredError();
+            return { currency: bounty.currency, legalEntityRefs: [legalEntityRef] };
+          },
+        );
+      }
+      return data(await accept(), request);
     });
 
     app.post("/api/v1/bounties/:id/cancel", async (request) => {

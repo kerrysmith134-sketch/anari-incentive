@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import {
@@ -41,7 +42,7 @@ async function call(
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   appStore = new Store();
   platformStore = new MemoryPlatformStore({
     demoTenant: {
@@ -55,6 +56,7 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
   app = buildApp(appStore, undefined, undefined, platformStore);
 });
 
@@ -216,7 +218,7 @@ describe("final confirmation rounds 65-80", () => {
       period: "2026-11",
       currency: "CNY",
       createdBy: ADMIN,
-      lines: [{ personId: MEMBER, amount: "500" }],
+      lines: [{ personId: MEMBER, amount: "500", legalEntityRef: "ANARI_TEST" }],
     });
     const id = created.body.data.id;
     for (const command of ["SUBMIT", "APPROVE", "LOCK", "EXPORT"]) {

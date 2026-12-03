@@ -80,6 +80,7 @@ export const createStrategicPoolCaseSchema = z.object({
   poolAmount: z.string().regex(/^\d+(\.\d{1,2})?$/),
   capAmount: z.string().regex(/^\d+(\.\d{1,2})?$/),
   currency: z.string().length(3),
+  legalEntityRef: z.string().trim().min(1).max(128),
   budgetPoolId: z.string().optional(),
   requestedBy: z.string().min(1),
   rationale: z.string().min(1),
@@ -236,6 +237,7 @@ export const createIncentiveAwardBatchSchema = z.object({
       z.object({
         personId: uuidSchema,
         amount: awardMoney,
+        legalEntityRef: z.string().trim().min(1).max(128),
         sourceRecordId: z.string().min(1).max(200).optional(),
         sourceLineRef: z.string().min(1).max(200).optional(),
         note: z.string().max(500).optional(),

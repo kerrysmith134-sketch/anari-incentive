@@ -156,6 +156,7 @@ describe("round 53: bounties enforce assignee-only submit and peer review", () =
       description: "De-flake the payroll suite",
       rewardAmount: "500",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       createdBy: OWNER,
     });
     const bountyId = bounty.body.data.id;

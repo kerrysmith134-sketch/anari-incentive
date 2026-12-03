@@ -21,6 +21,7 @@ const productionEnv = (): NodeJS.ProcessEnv => ({
   NODE_ENV: "production",
   AUTH_MODE: "oidc",
   OIDC_ISSUER: "https://issuer",
+  OIDC_AUDIENCE: "anari-incentive-api",
   OIDC_JWKS_URL: "https://issuer/jwks",
   STORE: "postgres",
   DATABASE_URL: "postgres://x",
@@ -40,7 +41,7 @@ describe("validateRuntimeConfig", () => {
     expect(issues.fatal[0]).toContain("AUTH_MODE must be");
   });
 
-  it("requires issuer and JWKS URL for oidc", () => {
+  it("requires issuer, audience and JWKS URL for oidc", () => {
     const issues = validateRuntimeConfig({
       ...baseEnv(),
       AUTH_MODE: "oidc",
@@ -49,8 +50,18 @@ describe("validateRuntimeConfig", () => {
     });
     expect(issues.fatal).toEqual([
       "AUTH_MODE=oidc requires OIDC_ISSUER",
+      "AUTH_MODE=oidc requires OIDC_AUDIENCE",
       "AUTH_MODE=oidc requires OIDC_JWKS_URL",
     ]);
+  });
+
+  it("accepts OIDC only when issuer, audience and JWKS are all configured", () => {
+    const env = productionEnv();
+    expect(validateRuntimeConfig(env).fatal).toEqual([]);
+    delete env.OIDC_AUDIENCE;
+    expect(validateRuntimeConfig(env).fatal).toContain(
+      "AUTH_MODE=oidc requires OIDC_AUDIENCE",
+    );
   });
 
   it("blocks dev auth in production unless explicitly accepted", () => {
@@ -89,6 +100,7 @@ describe("validateRuntimeConfig", () => {
       NODE_ENV: "production",
       AUTH_MODE: "oidc",
       OIDC_ISSUER: "https://issuer",
+      OIDC_AUDIENCE: "anari-incentive-api",
       OIDC_JWKS_URL: "https://issuer/jwks",
       STORE: "postgres",
       DATABASE_URL: "postgres://x",

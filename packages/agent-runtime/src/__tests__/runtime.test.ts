@@ -1012,7 +1012,9 @@ describe("tool contract: timeout/retry/postcondition (NPV2-021)", () => {
       riskTier: "T0",
       access: "WRITE",
       description: "fails once then succeeds",
-      contract: { scope: "probe", sideEffect: true, retries: 1 },
+      // This transient WRITE retry is safe because the tool honors the
+      // runtime-provided stable idempotency key.
+      contract: { scope: "probe", sideEffect: true, idempotent: true, retries: 1 },
       async execute() {
         attempts += 1;
         if (attempts === 1) throw new Error("TRANSIENT");
@@ -1051,6 +1053,100 @@ describe("tool contract: timeout/retry/postcondition (NPV2-021)", () => {
     const invocations = await runtime.getToolInvocations(task.id);
     expect(invocations[0]!.status).toBe("EXECUTED");
     expect(invocations[0]!.retries).toBe(1);
+  });
+
+  it("does not execute a tool after its claimed task lease is lost", async () => {
+    let calls = 0;
+    const writeTool: AgentTool = {
+      name: "fenced_write",
+      riskTier: "T1",
+      access: "WRITE",
+      description: "must not execute without lease ownership",
+      contract: { scope: "fence", sideEffect: true },
+      async execute() {
+        calls += 1;
+        return { ok: true };
+      },
+    };
+    const skill: AgentSkill = {
+      name: "FENCED_WRITE",
+      async observe() {
+        return [{
+          code: "FENCE_REQUIRED",
+          severity: "WARNING",
+          subjectType: "TEST",
+          subjectId: "lease-lost-before-write",
+          message: "write required",
+        }];
+      },
+      plan: planOneAction("fenced_write"),
+    };
+    const repository = new FakeRepository();
+    const runtime = new AgentRuntime(
+      new FakeContext(),
+      [writeTool],
+      { FENCED_WRITE: skill },
+      { actor: "fence-test", repository },
+    );
+    const task = await runtime.enqueue({
+      tenantId: "t1",
+      agentType: "FENCED_WRITE",
+      triggerType: "MANUAL",
+      idempotencyKey: "lease-lost-before-write",
+    });
+    const renew = repository.renewTaskLease.bind(repository);
+    repository.renewTaskLease = async () => false;
+    const result = await runtime.runClaimed("fenced-worker", 30_000);
+    expect(result?.id).toBe(task.id);
+    expect(calls).toBe(0);
+    expect(result?.status).toBe("FAILED");
+    repository.renewTaskLease = renew;
+  });
+
+  it("blocks automatic retry after a WRITE tool reports an uncertain outcome", async () => {
+    let writeCalls = 0;
+    const uncertainWrite: AgentTool = {
+      name: "uncertain_write",
+      riskTier: "T1",
+      access: "WRITE",
+      description: "simulates a lost response after a possibly committed write",
+      contract: { scope: "probe", sideEffect: true, retries: 3 },
+      async execute() {
+        writeCalls += 1;
+        throw new Error("CONNECTION_LOST_AFTER_COMMIT");
+      },
+    };
+    const skill: AgentSkill = {
+      name: "UNCERTAIN_WRITE",
+      async observe() {
+        return [{
+          code: "WRITE_REQUIRED",
+          severity: "WARNING",
+          subjectType: "TEST",
+          subjectId: "uncertain-write-1",
+          message: "write needed",
+        }];
+      },
+      plan: planOneAction("uncertain_write"),
+    };
+    const runtime = new AgentRuntime(new FakeContext(), [uncertainWrite], { UNCERTAIN_WRITE: skill }, { actor: "recovery-test" });
+    const task = await runtime.enqueue({
+      tenantId: "t1",
+      agentType: "UNCERTAIN_WRITE",
+      triggerType: "MANUAL",
+      idempotencyKey: "uncertain-write-1",
+    });
+    const first = await runtime.run(task.id);
+    expect(first.status).toBe("FAILED");
+    expect(writeCalls).toBe(1);
+    expect((await runtime.getToolInvocations(task.id))[0]?.status).toBe("FAILED");
+
+    const retried = await runtime.retryFailed({ minAgeMs: -1_000, maxAttempts: 3 });
+    expect(retried).toHaveLength(0);
+    const blocked = await runtime.get(task.id);
+    expect(blocked.status).toBe("BLOCKED");
+    expect(blocked.output?.recoveryErrorCode).toBe("AGENT_ACTION_OUTCOME_UNKNOWN");
+    expect(blocked.output?.requiresHumanReconciliation).toBe(true);
   });
 
   it("create_todo declares a contract and its verifier accepts real todos", async () => {

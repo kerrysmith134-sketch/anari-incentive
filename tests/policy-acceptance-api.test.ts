@@ -89,8 +89,8 @@ describe("policy acceptance through the HTTP API", () => {
       currency: "CNY",
       createdBy: ADMIN,
       lines: [
-        { personId: OWNER, amount: "500" },
-        { personId: MEMBER, amount: "250.50" },
+        { personId: OWNER, amount: "500", legalEntityRef: "ANARI_TEST" },
+        { personId: MEMBER, amount: "250.50", legalEntityRef: "ANARI_TEST" },
       ],
     });
     expect(response.status).toBe(201);

@@ -5,6 +5,7 @@
 import type { ZodType } from "zod/v3";
 import type { FastifyRequest } from "fastify";
 import type { PlatformStore } from "./platform-store.js";
+import type { SettlementPayoutScope } from "@anari/domain";
 import { ForbiddenError } from "@anari/auth";
 
 /** 与 app.ts 中的 BadRequestError 同语义（协议层 400）。 */
@@ -75,23 +76,70 @@ export class SettlementGoRequiredError extends Error {
 }
 
 /**
- * D-07 闸门：租户 settings.settlementGo 必须为 true 才允许创建结算批次/
- * 导出/支付薪酬。demo/试点租户显式开启；新租户默认 false（只跑影子）。
- * 无租户记录（纯内存/开发模式）不阻断——生产路径始终有租户记录。
+ * D-07 fail-closed gate. A mutable tenant settings flag is never an
+ * authorization source: the decision must be supported by a persisted,
+ * unexpired, non-revoked GO record whose pilot snapshot and hash chain verify.
+ * The requested operation must also be included in the approved payout scope.
  */
+/**
+ * D-07 execution gate. The adapter holds a decision-row lock (or matching
+ * in-memory tenant mutex) until the complete protected operation resolves.
+ */
+export async function withSettlementGoExecution<T>(
+  request: FastifyRequest,
+  platformStore: Pick<PlatformStore, "withSettlementGoAuthorization">,
+  payoutScope: SettlementPayoutScope,
+  operation: () => Promise<T>,
+  resolveScope: () => Promise<{
+    currency: string;
+    legalEntityRefs: string[];
+  }>,
+): Promise<T> {
+  const authorization = await platformStore.withSettlementGoAuthorization(
+    {
+      tenantId: tenantOf(request),
+      payoutScope,
+      resolveScope,
+    },
+    operation,
+  );
+  if (!authorization.authorized) throw new SettlementGoRequiredError();
+  return authorization.value;
+}
+
 export async function requireSettlementGo(
   request: FastifyRequest,
-  platformStore: TenantModulesSource,
+  platformStore: Pick<PlatformStore, "getActiveSettlementGo">,
+  payoutScope: SettlementPayoutScope,
+  scope: {
+    currency: string;
+    legalEntityRefs: string[];
+  },
 ): Promise<void> {
-  let tenant: { settings?: Record<string, unknown> };
-  try {
-    tenant = await platformStore.getTenant(tenantOf(request));
-  } catch {
-    return;
+  const decision = await platformStore.getActiveSettlementGo(tenantOf(request));
+  if (!decision || !decision.payoutScopes.includes(payoutScope)) {
+    throw new SettlementGoRequiredError();
   }
-  const flag = (tenant.settings as { settlementGo?: unknown } | undefined)
-    ?.settlementGo;
-  if (flag !== true) throw new SettlementGoRequiredError();
+  const currency = typeof scope?.currency === "string"
+    ? scope.currency.trim().toUpperCase()
+    : "";
+  const legalEntityRefs = Array.isArray(scope?.legalEntityRefs)
+    ? scope.legalEntityRefs.map((value) =>
+        typeof value === "string" ? value.trim() : "",
+      )
+    : [];
+  if (!currency || !decision.currencies.includes(currency)) {
+    throw new SettlementGoRequiredError();
+  }
+  if (
+    legalEntityRefs.length === 0 ||
+    legalEntityRefs.some(
+      (legalEntityRef) => !legalEntityRef ||
+        !decision.legalEntityRefs.includes(legalEntityRef),
+    )
+  ) {
+    throw new SettlementGoRequiredError();
+  }
 }
 
 /** 租户 settings.modules（缺省 = P0-only，扩展模块全部关闭）。 */

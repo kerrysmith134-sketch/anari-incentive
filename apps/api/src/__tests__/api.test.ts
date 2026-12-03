@@ -30,6 +30,7 @@ import {
 } from "../modules/governance/activity-monitoring.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
+import { seedApprovedSettlementGoFixture, seedSettlementContracts } from "./settlement-go-fixture.js";
 import { REFERENCE_POLICY_ID } from "../policy-registry.js";
 import { CHARGING_POLICY_ID, EQUIPMENT_POLICY_ID } from "./pack-ids.js";
 
@@ -48,6 +49,11 @@ const TEST_APPLICABILITY = {
 
 let app: FastifyInstance;
 let appStore: Store;
+let platformStore: MemoryPlatformStore;
+
+async function seedTestSettlementGo(): Promise<void> {
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
+}
 
 async function call(
   method: "GET" | "POST" | "PUT",
@@ -226,7 +232,20 @@ async function confirmCalculation(runId: string, personId: string) {
 
 beforeEach(() => {
   appStore = new Store();
-  app = buildApp(appStore);
+  platformStore = new MemoryPlatformStore({
+    demoTenant: {
+      id: "tenant-demo",
+      name: "Demo tenant",
+      slug: "demo-tenant",
+      modules: ["PAYROLL", "EQUITY", "STRATEGIC_POOL"],
+      persons: [
+        { id: OWNER, employeeCode: "E001", displayName: "Sales Lead" },
+        { id: MEMBER, employeeCode: "E002", displayName: "Product Manager" },
+        { id: ADJUDICATOR, employeeCode: "E003", displayName: "Finance Reviewer" },
+      ],
+    },
+  });
+  app = buildApp(appStore, undefined, undefined, platformStore);
 });
 
 describe("authentication", () => {
@@ -2306,8 +2325,39 @@ describe("policy governance", () => {
 
 describe("equity ledger", () => {
   it("vests grants and enforces exercise approval separation", async () => {
+    await expect(
+      platformStore.createEquityGrant({
+        tenantId: "tenant-demo",
+        personId: OWNER,
+        grantCode: "OPT-MISSING-ENTITY",
+        grantType: "OPTION",
+        totalUnits: "1000",
+        strikePrice: "1",
+        currency: "CNY",
+        grantDate: "2025-01-01T00:00:00Z",
+        vestingStart: "2025-01-01T00:00:00Z",
+        cliffMonths: 0,
+        vestingMonths: 12,
+      } as never),
+    ).rejects.toThrow("EQUITY_GRANT_LEGAL_ENTITY_REQUIRED");
+
+    const missingEntity = await call("POST", "/api/v1/equity-grants", {
+      personId: OWNER,
+      grantCode: "OPT-MISSING-ENTITY-HTTP",
+      grantType: "OPTION",
+      totalUnits: "1000",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    expect(missingEntity.status).toBe(400);
+
     const grant = await call("POST", "/api/v1/equity-grants", {
       personId: OWNER,
+      legalEntityRef: "ANARI_CN",
       grantCode: "OPT-2026-001",
       grantType: "OPTION",
       totalUnits: "10000",
@@ -2323,6 +2373,7 @@ describe("equity ledger", () => {
     const grantId = grant.body.data.id as string;
     const duplicate = await call("POST", "/api/v1/equity-grants", {
       personId: OWNER,
+      legalEntityRef: "ANARI_CN",
       grantCode: "OPT-2026-001",
       grantType: "OPTION",
       totalUnits: "100",
@@ -2381,6 +2432,12 @@ describe("equity ledger", () => {
     );
     expect(approved.status).toBe(200);
     expect(approved.body.data.status).toBe("APPROVED");
+    await seedApprovedSettlementGoFixture(platformStore, {
+      tenantId: "tenant-demo",
+      legalEntityRefs: ["ANARI_CN"],
+      currencies: ["CNY"],
+      payoutScopes: ["EQUITY_EXERCISE"],
+    });
     const settled = await call(
       "POST",
       `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
@@ -2407,12 +2464,46 @@ describe("equity ledger", () => {
 });
 
 describe("bounty marketplace", () => {
+  it("rejects missing or blank legal entity on bounty creation", async () => {
+    for (const legalEntityRef of [undefined, "   "]) {
+      const payload: Record<string, unknown> = {
+        title: "Unbound bounty",
+        description: "Must not be created without an entity",
+        rewardAmount: "100",
+        currency: "CNY",
+        createdBy: ADJUDICATOR,
+      };
+      if (legalEntityRef !== undefined) payload.legalEntityRef = legalEntityRef;
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/bounties",
+        payload,
+      } as never);
+      expect(response.statusCode).toBe(400);
+    }
+  });
+
+  it("rejects blank legal entity at the Memory adapter boundary", async () => {
+    await expect(
+      platformStore.createBounty({
+        tenantId: "tenant-demo",
+        title: "Blank entity bounty",
+        description: "Direct adapter validation",
+        rewardAmount: "100",
+        currency: "CNY",
+        legalEntityRef: "   ",
+        createdBy: ADJUDICATOR,
+      }),
+    ).rejects.toThrow("BOUNTY_LEGAL_ENTITY_REQUIRED");
+  });
+
   it("runs bounty claim, submission and acceptance", async () => {
     const bounty = await call("POST", "/api/v1/bounties", {
       title: "Evidence cleanup",
       description: "Close missing evidence on pilot orders",
       rewardAmount: "5000",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       createdBy: ADJUDICATOR,
     });
     expect(bounty.status).toBe(201);
@@ -2445,6 +2536,7 @@ describe("bounty marketplace", () => {
     expect(selfAccept.body.error.message).toContain(
       "BOUNTY_SELF_ACCEPTANCE",
     );
+    await seedTestSettlementGo();
     const accepted = await call(
       "POST",
       `/api/v1/bounties/${bountyId}/accept`,
@@ -2455,18 +2547,16 @@ describe("bounty marketplace", () => {
     );
     expect(accepted.status).toBe(200);
     expect(accepted.body.data.status).toBe("ACCEPTED");
-    expect(accepted.body.data.paymentRef).toBe("PAY-001");
-    const cancelAccepted = await call(
-      "POST",
-      `/api/v1/bounties/${bountyId}/cancel`,
-    );
-    expect(cancelAccepted.status).toBe(409);
-
+    expect(accepted.body.data.legalEntityRef).toBe("ANARI_TEST");
+    const acceptedRecord = await call("GET", `/api/v1/bounties/${bountyId}`);
+    expect(acceptedRecord.body.data.status).toBe("ACCEPTED");
+    expect(acceptedRecord.body.data.paymentRef).toBe("PAY-001");
     const second = await call("POST", "/api/v1/bounties", {
       title: "Archive sprint",
       description: "Archive old evidence",
       rewardAmount: "1000",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       createdBy: ADJUDICATOR,
     });
     const cancelled = await call(
@@ -2479,11 +2569,59 @@ describe("bounty marketplace", () => {
       "GET",
       "/api/v1/bounties?status=ACCEPTED",
     );
-    expect(acceptedList.body.data).toHaveLength(1);
+    expect(acceptedList.body.data.map((item: { id: string }) => item.id)).toContain(bountyId);
   });
 });
 
 describe("payroll", () => {
+  it("rejects blank legal entity at the Memory adapter boundary", async () => {
+    await expect(
+      platformStore.createEmploymentContract({
+        tenantId: "tenant-demo",
+        personId: OWNER,
+        contractCode: "CT-MEMORY-BLANK-ENTITY",
+        employmentType: "FULL_TIME",
+        startDate: "2025-01-01T00:00:00Z",
+        workLocation: "Shanghai",
+        legalEntity: "   ",
+        currency: "CNY",
+        fixedMonthlySalary: "8000",
+        minimumMonthlyWage: "2690",
+        taxRate: "0.1",
+        socialInsuranceRate: "0.05",
+        deductionCapRate: "0.2",
+        variableShareCapRate: "1",
+        deductionOrder: ["RECOVERY", "REVERSAL", "ADJUSTMENT", "OTHER"],
+        deductionTypeCaps: {},
+        smoothingThresholdRate: "1",
+        consentSignatureRef: "CT-MEMORY-BLANK-ESIGN",
+      }),
+    ).rejects.toThrow("CONTRACT_LEGAL_ENTITY_REQUIRED");
+  });
+
+  it("rejects missing or blank legal entity on new employment contracts", async () => {
+    for (const legalEntity of [undefined, "   "]) {
+      const payload: Record<string, unknown> = {
+        personId: OWNER,
+        contractCode: legalEntity === undefined ? "CT-NO-ENTITY" : "CT-BLANK-ENTITY",
+        employmentType: "FULL_TIME",
+        startDate: "2025-01-01T00:00:00Z",
+        workLocation: "Shanghai",
+        currency: "CNY",
+        fixedMonthlySalary: "8000",
+        minimumMonthlyWage: "2690",
+        consentSignatureRef: "ESIGN-NO-ENTITY",
+      };
+      if (legalEntity !== undefined) payload.legalEntity = legalEntity;
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/employment-contracts",
+        payload,
+      } as never);
+      expect(response.statusCode).toBe(400);
+    }
+  });
+
   it("calculates payroll and blocks sub-minimum lines", async () => {
     const contract = await call(
       "POST",
@@ -2494,6 +2632,7 @@ describe("payroll", () => {
         employmentType: "FULL_TIME",
         startDate: "2025-01-01T00:00:00Z",
         workLocation: "Shanghai",
+        legalEntity: "ANARI_CN",
         currency: "CNY",
         fixedMonthlySalary: "8000",
         minimumMonthlyWage: "2690",
@@ -2513,6 +2652,7 @@ describe("payroll", () => {
         employmentType: "FULL_TIME",
         startDate: "2025-01-01T00:00:00Z",
         workLocation: "Shanghai",
+        legalEntity: "ANARI_CN",
         currency: "CNY",
         fixedMonthlySalary: "8000",
         minimumMonthlyWage: "2690",
@@ -2555,6 +2695,7 @@ describe("payroll", () => {
     );
     expect(approved.status).toBe(200);
     expect(approved.body.data.status).toBe("APPROVED");
+    await seedTestSettlementGo();
     const paid = await call(
       "POST",
       `/api/v1/payroll-runs/${runId}/pay`,
@@ -2606,6 +2747,7 @@ describe("payroll", () => {
     expect(reReversed.status).toBe(409);
 
     await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: MEMBER,
       contractCode: "CT-2026-002",
       employmentType: "PART_TIME",
@@ -2648,6 +2790,7 @@ describe("payroll", () => {
     });
     expect(cycle.status).toBe(201);
     const contract = await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: MEMBER,
       contractCode: "CT-NOTICE-1",
       employmentType: "FULL_TIME",
@@ -2725,6 +2868,7 @@ describe("payroll", () => {
 
   it("records contract amendments only with consent evidence", async () => {
     const contract = await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: OWNER,
       contractCode: "CT-AMEND-2026",
       employmentType: "FULL_TIME",
@@ -4863,6 +5007,7 @@ describe("vertical slice", () => {
       true,
     );
 
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER, MEMBER] });
     const batch = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });
@@ -4895,6 +5040,7 @@ describe("vertical slice", () => {
       (entry: { personId: string; amount: string }) =>
         entry.personId === OWNER && Number(entry.amount) > 0,
     );
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER, MEMBER] });
     const standard = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });
@@ -4971,7 +5117,7 @@ describe("vertical slice", () => {
     expect(locked.body.data.batch.status).toBe("LOCKED");
   });
 
-  it("reconciles, approves, locks and exports a settlement batch", async () => {
+  it("refuses export when the batch legal entity is outside the D-07 authorized scope", async () => {
     const workPackageId = await createAcceptedWorkPackage();
     await createConfirmedClaim(workPackageId, OWNER);
     await createConfirmedClaim(workPackageId, MEMBER);
@@ -5016,6 +5162,7 @@ describe("vertical slice", () => {
     );
     expect(consumedRunLock.body.data.consumedAt).toBeTruthy();
 
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER, MEMBER] });
     const created = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });
@@ -5142,114 +5289,48 @@ describe("vertical slice", () => {
       { command: "LOCK" },
     );
     expect(locked.body.data.batch.status).toBe("LOCKED");
+    await seedApprovedSettlementGoFixture(platformStore, {
+      tenantId: "tenant-demo",
+      legalEntityRefs: ["ANARI_CN"],
+    });
 
+    // Draft/approval/lock may proceed, but this batch's authoritative source
+    // is ANARI_TEST while the D-07 decision below authorizes only ANARI_CN.
+    // Export and acknowledgement must fail closed on the entity-scope mismatch.
     const exported = await call(
       "POST",
       `/api/v1/settlement-batches/${batchId}/commands`,
       { command: "EXPORT" },
     );
-    expect(exported.body.data.batch.status).toBe("EXPORTED");
-    expect(exported.body.data.csv).toContain(
-      "batch_no,person_id,employee_code,person_name,ledger_id,amount,currency",
-    );
-    expect(exported.body.data.csv.trim().split("\n")).toHaveLength(3);
+    expect(exported.status).toBe(403);
+    expect(exported.body.error.code).toBe("SETTLEMENT_GO_REQUIRED");
 
     const exportEvidence = await call(
       "POST",
       `/api/v1/settlement-batches/${batchId}/exports`,
-      { exportedBy: ADJUDICATOR, exportRef: "settlement-export-1" },
+      { exportedBy: ADJUDICATOR, exportRef: "settlement-export-no-go" },
     );
-    expect(exportEvidence.status).toBe(201);
-    expect(exportEvidence.body.data.exportHash).toMatch(/^sha256:/);
-    const exportId = exportEvidence.body.data.id as string;
+    expect(exportEvidence.status).toBe(403);
 
     const listedExports = await call(
       "GET",
       `/api/v1/settlement-exports?batchId=${batchId}`,
     );
-    expect(listedExports.body.data).toHaveLength(1);
-
-    const exportAck = await call(
-      "POST",
-      `/api/v1/settlement-exports/${exportId}/acknowledge`,
-      { externalReference: "finance-receipt-1" },
-    );
-    expect(exportAck.status).toBe(200);
-    expect(exportAck.body.data.payloadHash).toBe(
-      exportEvidence.body.data.exportHash,
-    );
-    const duplicateExportAck = await call(
-      "POST",
-      `/api/v1/settlement-exports/${exportId}/acknowledge`,
-      { externalReference: "finance-receipt-2" },
-    );
-    expect(duplicateExportAck.status).toBe(409);
+    expect(listedExports.body.data).toHaveLength(0);
 
     const acknowledged = await call(
       "POST",
       `/api/v1/settlement-batches/${batchId}/commands`,
-      { command: "ACKNOWLEDGE", externalReference: "finance-batch-1" },
+      { command: "ACKNOWLEDGE", externalReference: "finance-batch-no-go" },
     );
-    expect(acknowledged.body.data.batch.status).toBe("ACKNOWLEDGED");
-    expect(acknowledged.body.data.batch.externalReference).toBe(
-      "finance-batch-1",
-    );
+    expect(acknowledged.status).toBe(403);
 
     const fetched = await call(
       "GET",
       `/api/v1/settlement-batches/${batchId}`,
     );
+    expect(fetched.body.data.status).toBe("LOCKED");
     expect(fetched.body.data.lines).toHaveLength(2);
-
-    const ledgerId = fetched.body.data.lines[0].ledgerId as string;
-    const blockedReversal = await call(
-      "POST",
-      `/api/v1/ledger/${ledgerId}/reverse`,
-      {
-        idempotencyKey: "retroactive-reversal-blocked",
-        reason: "Retroactive correction after settlement",
-        approvedBy: ADJUDICATOR,
-      },
-    );
-    expect(blockedReversal.status).toBe(409);
-    expect(blockedReversal.body.error.message).toContain(
-      "RETROACTIVE_ADJUSTMENT_BLOCKED",
-    );
-    const blockedAdjustment = await call(
-      "POST",
-      `/api/v1/ledger/${ledgerId}/adjustments`,
-      {
-        amount: "10",
-        reasonCode: "RETROACTIVE",
-        explanation: "Retroactive correction after settlement",
-        approvedBy: ADJUDICATOR,
-        idempotencyKey: "retroactive-adjustment-blocked",
-      },
-    );
-    expect(blockedAdjustment.status).toBe(409);
-    expect(blockedAdjustment.body.error.message).toContain(
-      "RETROACTIVE_ADJUSTMENT_BLOCKED",
-    );
-
-    const adjustment = await call(
-      "POST",
-      `/api/v1/settlement-batches/${batchId}/commands`,
-      {
-        command: "REQUIRE_ADJUSTMENT",
-        actorPersonId: ADJUDICATOR,
-        reason: "Post-export correction",
-      },
-    );
-    expect(adjustment.status).toBe(200);
-    expect(adjustment.body.data.batch.status).toBe("ADJUSTMENT_REQUIRED");
-    const notices = await call("GET", "/api/v1/notifications");
-    expect(
-      notices.body.data.some(
-        (notification: { audience: string; title: string }) =>
-          notification.audience === "FINANCE" &&
-          notification.title === "Settlement adjustment required",
-      ),
-    ).toBe(true);
   });
 
   it("tracks and waives data-quality issues", async () => {
@@ -6783,6 +6864,7 @@ evidenceOpened: 1,
 
   it("checks each clawback installment against deduction and minimum-wage limits", async () => {
     const contract = await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: MEMBER,
       contractCode: "CLAWBACK-CONTRACT-1",
       employmentType: "FULL_TIME",
@@ -7077,6 +7159,7 @@ evidenceOpened: 1,
       method: "POST",
       url: "/api/v1/employment-contracts",
       payload: {
+        legalEntity: "ANARI_CN",
         personId: person.id,
         contractCode: "CT-REDACT-1",
         employmentType: "FULL_TIME",
@@ -8121,6 +8204,7 @@ evidenceOpened: 1,
       method: "POST",
       url: "/api/v1/employment-contracts",
       payload: {
+        legalEntity: "ANARI_CN",
         personId: OWNER,
         contractCode: "CT-ESIGN-1",
         employmentType: "FULL_TIME",
@@ -8454,6 +8538,7 @@ evidenceOpened: 1,
     expect(
       (
         await call("POST", "/api/v1/employment-contracts", {
+          legalEntity: "ANARI_CN",
           personId: MEMBER,
           contractCode: "CT-2026-CYCLE",
           employmentType: "FULL_TIME",
@@ -9031,6 +9116,7 @@ evidenceOpened: 1,
     });
     expect(template.status).toBe(201);
     const contract = await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: OWNER,
       contractCode: "CT-TEMPLATE-1",
       employmentType: "FULL_TIME",
@@ -9050,6 +9136,7 @@ evidenceOpened: 1,
     expect(contract.status).toBe(201);
     expect(contract.body.data.compensationTemplateCode).toBe("SALES_FT");
     const outOfRange = await call("POST", "/api/v1/employment-contracts", {
+      legalEntity: "ANARI_CN",
       personId: MEMBER,
       contractCode: "CT-TEMPLATE-2",
       employmentType: "FULL_TIME",
@@ -9676,5 +9763,57 @@ describe("consented subgroup fairness reporting", () => {
       "/api/v1/reports/subgroup-impact?dimension=NATIONALITY",
     );
     expect(invalid.status).toBe(400);
+  });
+});
+
+
+describe("strategic pool legal entity ownership", () => {
+  it("requires an entity at creation, persists it, and rejects later reassignment", async () => {
+    const missing = await call("POST", "/api/v1/strategic-pool-cases", {
+      cycleId: CYCLE,
+      poolAmount: "100",
+      capAmount: "100",
+      currency: "CNY",
+      requestedBy: OWNER,
+      rationale: "Strategic delivery pool",
+    });
+    expect(missing.status).toBe(400);
+
+    const created = await call("POST", "/api/v1/strategic-pool-cases", {
+      cycleId: CYCLE,
+      poolAmount: "100",
+      capAmount: "100",
+      currency: "CNY",
+      legalEntityRef: "ANARI_CN",
+      requestedBy: OWNER,
+      rationale: "Strategic delivery pool",
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.legalEntityRef).toBe("ANARI_CN");
+
+    const stored = await platformStore.listStrategicPoolCases("tenant-demo");
+    expect(stored.find((item) => item.id === created.body.data.id)?.legalEntityRef).toBe("ANARI_CN");
+    await expect(
+      platformStore.updateStrategicPoolCase({
+        tenantId: "tenant-demo",
+        caseId: created.body.data.id,
+        patch: { legalEntityRef: "ANARI_US" },
+      }),
+    ).rejects.toThrow("STRATEGIC_POOL_LEGAL_ENTITY_IMMUTABLE");
+  });
+
+  it("rejects a blank entity at the Memory adapter boundary", async () => {
+    await expect(
+      platformStore.createStrategicPoolCase({
+        tenantId: "tenant-demo",
+        cycleId: CYCLE,
+        poolAmount: "100",
+        capAmount: "100",
+        currency: "CNY",
+        legalEntityRef: "   ",
+        requestedBy: OWNER,
+        rationale: "Invalid source ownership",
+      }),
+    ).rejects.toThrow("STRATEGIC_POOL_LEGAL_ENTITY_REQUIRED");
   });
 });

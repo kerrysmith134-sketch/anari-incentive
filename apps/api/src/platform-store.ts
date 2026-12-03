@@ -12,6 +12,7 @@ import type { Pool } from "pg";
 import type {
   ApprovalPort, AssessmentPort, BudgetPort, CommercialPort, CommsPort, DatagovPort, DecisionPort, DeliveryPort, DirectoryPort, IdentityPort, IncentivePort, IntegrationPort, ModelgovPort, PolicygovPort, SettlementPort, TenantPort, WorkItemPort
 } from "./store-ports.js";
+import type { SettlementContractCandidate } from "./settlement-contracts.js";
 import { MemoryPlatformStoreBase, type MemoryPlatformStoreBaseShape } from "./adapters/memory/base.memory.js";
 import { MemoryApprovalMixin } from "./adapters/memory/approval.memory.js";
 import { MemoryAssessmentMixin } from "./adapters/memory/assessment.memory.js";
@@ -146,7 +147,16 @@ export class PgPlatformStore
   )) as unknown as PgBaseCtor
   )
   implements PlatformStore {
-  constructor(pool: Pool) {
-    super(pool);
+  constructor(pool: Pool, settlementExecutionPool: Pool = pool) {
+    super(pool, settlementExecutionPool);
   }
+}
+
+
+/** Explicit type for the synchronous Memory settlement cross-store snapshot. */
+export interface MemoryPlatformStore {
+  listSettlementContractCandidates(
+    tenantId: string,
+    personIds: string[],
+  ): SettlementContractCandidate[];
 }

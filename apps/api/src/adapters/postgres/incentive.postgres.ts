@@ -174,7 +174,7 @@ function mapAwardPaymentRow(row: QueryResultRow): IncentiveAwardPayment {
   };
 }
 
-/** 迁移 119：幂等载荷的记账维度（显式值或服务端缺省）。 */
+/** 迁移 119：法人必须由调用方明确提供；会计期间/贷方科目才允许受控缺省。 */
 interface AwardPaymentLedgerDimensions {
   legalEntityId: string;
   accountingPeriod?: string;
@@ -198,8 +198,12 @@ function awardPaymentDimensions(
       `AWARD_PAYMENT_ACCOUNTING_PERIOD_INVALID: ${explicitPeriod}`,
     );
   }
+  const legalEntityId = input.legalEntityId?.trim();
+  if (!legalEntityId) {
+    throw new ConflictError("AWARD_PAYMENT_LEGAL_ENTITY_REQUIRED");
+  }
   return {
-    legalEntityId: input.legalEntityId?.trim() || "DEFAULT",
+    legalEntityId,
     accountingPeriod:
       explicitPeriod ||
       (fallbackPaidAt
@@ -252,15 +256,20 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       poolAmount: string;
       capAmount: string;
       currency: string;
+      legalEntityRef: string;
       budgetPoolId?: string;
       rationale: string;
       requestedBy: string;
     }): Promise<StrategicPoolCase> {
+      const legalEntityRef = input.legalEntityRef?.trim();
+      if (!legalEntityRef || legalEntityRef.length > 128) {
+        throw new ConflictError("STRATEGIC_POOL_LEGAL_ENTITY_REQUIRED");
+      }
       const { rows } = await this.tenantQuery(input.tenantId,
         `INSERT INTO strategic_pool_cases
            (tenant_id, cycle_id, pool_amount, cap_amount, currency,
-            budget_pool_id, rationale, requested_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+            legal_entity_ref, budget_pool_id, rationale, requested_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
          RETURNING *`,
         [
           input.tenantId,
@@ -268,6 +277,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           input.poolAmount,
           input.capAmount,
           input.currency,
+          legalEntityRef,
           input.budgetPoolId ?? null,
           input.rationale,
           input.requestedBy,
@@ -302,7 +312,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
            finance_approved_by=$9, finance_approved_at=$10,
            deferred_installment_months=$11, status=$12,
            rejected_reason=$13, activated_at=$14, settled_at=$15,
-           pool_amount=$16, cap_amount=$17, updated_at=now()
+           pool_amount=$16, cap_amount=$17, legal_entity_ref=$18, updated_at=now()
          WHERE tenant_id=$1 AND id=$2
          RETURNING *`,
         [
@@ -323,9 +333,50 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           next.settledAt ?? null,
           next.poolAmount,
           next.capAmount,
+          next.legalEntityRef?.trim() ?? null,
         ],
       );
       return this.mapStrategicPoolCase(rows[0]);
+    }
+
+    async settleStrategicPoolCase(input: {
+      tenantId: string;
+      caseId: string;
+      expectedCurrency: string;
+      expectedLegalEntityRef: string;
+    }): Promise<StrategicPoolCase> {
+      return this.transactionFor(input.tenantId, async (client) => {
+        const { rows: currentRows } = await client.query(
+          `SELECT * FROM strategic_pool_cases
+            WHERE tenant_id=$1 AND id=$2
+            FOR UPDATE`,
+          [input.tenantId, input.caseId],
+        );
+        if (!currentRows[0]) notFound("StrategicPoolCase", input.caseId);
+        const current = this.mapStrategicPoolCase(currentRows[0]);
+        if (
+          current.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
+          current.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
+        ) {
+          throw new ConflictError("STRATEGIC_POOL_SCOPE_CHANGED");
+        }
+        if (current.status !== "ACTIVE") {
+          throw new ConflictError(
+            `STRATEGIC_POOL_NOT_ACTIVE: case is ${current.status}`,
+          );
+        }
+        const { rows: updatedRows } = await client.query(
+          `UPDATE strategic_pool_cases
+              SET status='SETTLED', settled_at=now(), updated_at=now()
+            WHERE tenant_id=$1 AND id=$2 AND status='ACTIVE'
+            RETURNING *`,
+          [input.tenantId, input.caseId],
+        );
+        if (!updatedRows[0]) {
+          throw new ConflictError("STRATEGIC_POOL_NOT_ACTIVE");
+        }
+        return this.mapStrategicPoolCase(updatedRows[0]);
+      });
     }
 
     async createClawbackCase(input: {
@@ -518,6 +569,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
     async createEquityGrant(input: {
       tenantId: string;
       personId: string;
+      legalEntityRef: string;
       grantCode: string;
       grantType: EquityGrant["grantType"];
       totalUnits: string;
@@ -528,6 +580,10 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       cliffMonths: number;
       vestingMonths: number;
     }): Promise<EquityGrant> {
+      const legalEntityRef = input.legalEntityRef?.trim();
+      if (!legalEntityRef) {
+        throw new ConflictError("EQUITY_GRANT_LEGAL_ENTITY_REQUIRED");
+      }
       if (parseDecimal(input.totalUnits) <= 0n) {
         throw new ConflictError("EQ_TOTAL_UNITS_MUST_BE_POSITIVE");
       }
@@ -541,15 +597,16 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       try {
         const { rows } = await this.tenantQuery(input.tenantId,
           `INSERT INTO equity_grants
-            (id, tenant_id, person_id, grant_code, grant_type, total_units,
+            (id, tenant_id, person_id, legal_entity_ref, grant_code, grant_type, total_units,
              strike_price, currency, grant_date, vesting_start, cliff_months,
              vesting_months, status, version)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'ACTIVE',1)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'ACTIVE',1)
            RETURNING *`,
           [
             randomUUID(),
             input.tenantId,
             input.personId,
+            legalEntityRef,
             input.grantCode,
             input.grantType,
             input.totalUnits,
@@ -772,6 +829,19 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       });
     }
 
+    async getEquityExercise(
+      tenantId: string,
+      exerciseId: string,
+    ): Promise<EquityExercise> {
+      const { rows } = await this.tenantQuery(
+        tenantId,
+        "SELECT * FROM equity_exercises WHERE tenant_id=$1 AND id=$2",
+        [tenantId, exerciseId],
+      );
+      if (!rows[0]) notFound("EquityExercise", exerciseId);
+      return this.mapEquityExercise(rows[0]);
+    }
+
     async listEquityExercises(
       tenantId: string,
       grantId?: string,
@@ -834,41 +904,57 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
     async settleEquityExercise(input: {
       tenantId: string;
       exerciseId: string;
+      expectedCurrency: string;
+      expectedLegalEntityRef: string;
     }): Promise<EquityExercise> {
       return this.transactionFor(input.tenantId, async (client) => {
-        const { rows } = await client.query(
+        const { rows: exerciseRows } = await client.query(
           `SELECT * FROM equity_exercises
             WHERE tenant_id=$1 AND id=$2
             FOR UPDATE`,
           [input.tenantId, input.exerciseId],
         );
-        if (!rows[0]) notFound("EquityExercise", input.exerciseId);
-        const exercise = this.mapEquityExercise(rows[0]);
-        if (exercise.status !== "APPROVED") {
-          throw new ConflictError(
-            `equity exercise is ${exercise.status}`,
-          );
-        }
-        const { rows: updated } = await client.query(
-          `UPDATE equity_exercises
-              SET status='SETTLED', settled_at=now(), updated_at=now(),
-                  version=version+1
-            WHERE tenant_id=$1 AND id=$2
-            RETURNING *`,
-          [input.tenantId, input.exerciseId],
-        );
-        const { rows: grants } = await client.query(
+        if (!exerciseRows[0]) notFound("EquityExercise", input.exerciseId);
+        const exercise = this.mapEquityExercise(exerciseRows[0]);
+
+        // Lock the grant before the final currency/entity check. A grant
+        // mutation cannot slip between the GO scope resolution and settlement.
+        const { rows: grantRows } = await client.query(
           `SELECT * FROM equity_grants
             WHERE tenant_id=$1 AND id=$2
             FOR UPDATE`,
           [input.tenantId, exercise.grantId],
         );
-        const grant = this.mapEquityGrant(grants[0]);
-        const { rows: exerciseRows } = await client.query(
+        if (!grantRows[0]) notFound("EquityGrant", exercise.grantId);
+        const grant = this.mapEquityGrant(grantRows[0]);
+        if (
+          exercise.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
+          grant.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
+        ) {
+          throw new ConflictError("EQUITY_EXERCISE_SCOPE_CHANGED");
+        }
+        if (exercise.status !== "APPROVED") {
+          throw new ConflictError(
+            `equity exercise is ${exercise.status}`,
+          );
+        }
+
+        const { rows: updated } = await client.query(
+          `UPDATE equity_exercises
+              SET status='SETTLED', settled_at=now(), updated_at=now(),
+                  version=version+1
+            WHERE tenant_id=$1 AND id=$2 AND status='APPROVED'
+            RETURNING *`,
+          [input.tenantId, input.exerciseId],
+        );
+        if (!updated[0]) {
+          throw new ConflictError("EQUITY_EXERCISE_NOT_APPROVED");
+        }
+        const { rows: settledExerciseRows } = await client.query(
           "SELECT units FROM equity_exercises WHERE tenant_id=$1 AND grant_id=$2 AND status<>'CANCELLED'",
           [input.tenantId, exercise.grantId],
         );
-        const settled = exerciseRows.reduce(
+        const settled = settledExerciseRows.reduce(
           (sum, row) => sum + parseDecimal(row.units),
           0n,
         );
@@ -890,9 +976,14 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       description: string;
       rewardAmount: string;
       currency: string;
+      legalEntityRef: string;
       createdBy: string;
       dueAt?: string;
     }): Promise<Bounty> {
+      const legalEntityRef = input.legalEntityRef?.trim();
+      if (!legalEntityRef || legalEntityRef.length > 128) {
+        throw new ConflictError("BOUNTY_LEGAL_ENTITY_REQUIRED");
+      }
       if (parseDecimal(input.rewardAmount) <= 0n) {
         throw new ConflictError("BOUNTY_REWARD_MUST_BE_POSITIVE");
       }
@@ -900,8 +991,8 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         const { rows } = await this.tenantQuery(input.tenantId,
           `INSERT INTO bounties
             (id, tenant_id, title, description, reward_amount, currency,
-             status, created_by, due_at, version)
-           VALUES ($1,$2,$3,$4,$5,$6,'OPEN',$7,$8,1)
+             legal_entity_ref, status, created_by, due_at, version)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,'OPEN',$8,$9,1)
            RETURNING *`,
           [
             randomUUID(),
@@ -910,6 +1001,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             input.description,
             input.rewardAmount,
             input.currency,
+            legalEntityRef,
             input.createdBy,
             input.dueAt ?? null,
           ],
@@ -1330,6 +1422,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       lines: Array<{
         personId: string;
         amount: string;
+        legalEntityRef: string;
         sourceRecordId?: string;
         sourceLineRef?: string;
         note?: string;
@@ -1367,6 +1460,10 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         const key = `${line.personId}:${line.sourceLineRef ?? ""}`;
         if (seen.has(key)) throw new ConflictError(`duplicate award line ${key}`);
         seen.add(key);
+        const legalEntityRef = line.legalEntityRef?.trim();
+        if (!legalEntityRef || legalEntityRef.length > 128) {
+          throw new ConflictError("AWARD_LINE_LEGAL_ENTITY_REQUIRED");
+        }
         const amount = parseDecimal(line.amount);
         if (amount <= 0n) {
           throw new ConflictError("incentive award line amount must be positive");
@@ -1415,8 +1512,8 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             await client.query(
               `INSERT INTO incentive_award_lines
                 (id, tenant_id, batch_id, person_id, amount, currency,
-                 source_record_id, source_line_ref, note)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+                 legal_entity_ref, source_record_id, source_line_ref, note)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
               [
                 randomUUID(),
                 input.tenantId,
@@ -1424,6 +1521,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
                 line.personId,
                 formatDecimal(parseDecimal(line.amount)),
                 input.currency.toUpperCase(),
+                line.legalEntityRef.trim(),
                 line.sourceRecordId ?? null,
                 line.sourceLineRef ?? null,
                 line.note ?? null,
@@ -2026,7 +2124,18 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           if (paidAt && Number.isNaN(Date.parse(paidAt))) {
             throw new ConflictError(`AWARD_PAYMENT_PAID_AT_INVALID: ${paidAt}`);
           }
-          const dimensions = awardPaymentDimensions(raw, paidAt);
+          const sourceLegalEntity = line.legalEntityRef?.trim();
+          if (!sourceLegalEntity) {
+            throw new ConflictError("AWARD_PAYMENT_SOURCE_LEGAL_ENTITY_REQUIRED");
+          }
+          const assertedLegalEntity = raw.legalEntityId?.trim();
+          if (assertedLegalEntity && assertedLegalEntity !== sourceLegalEntity) {
+            throw new ConflictError("AWARD_PAYMENT_LEGAL_ENTITY_MISMATCH");
+          }
+          const dimensions = awardPaymentDimensions(
+            { ...raw, legalEntityId: sourceLegalEntity },
+            paidAt,
+          );
           const expectedPayload = {
             status: raw.status,
             amount,

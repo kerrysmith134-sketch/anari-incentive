@@ -21,8 +21,9 @@
 | 依赖漏洞审计 | `security.yml` → `dependency-audit` | push / PR / 每周一 03:17 UTC / 手动 | `npm audit --audit-level=high` 非零 |
 | 锁文件完整性 | `security.yml` → `dependency-audit` | 同上 | lock 缺 integrity、workspace 缺失、`npm ci` 改写 lock |
 | 门禁存在性断言 | `security.yml` → `ci-gate-coverage` | 同上 | `ci.yml` 不再运行 `npm run typecheck` / `npm test` |
-| 镜像构建 + 漏洞扫描 | `security.yml` → `container-scan` | 同上 | Trivy 在 HIGH/CRITICAL（有修复版本）上非零 |
-| 发布：SBOM + keyless 签名 | `release.yml` → `release` | push tag `v*.*.*` | 依赖审计失败、构建/签名/SBOM 失败 |
+| Runtime image smoke | `security.yml` → `container-scan`、`release.yml` → `release` | push / PR / tag | 生产镜像无法启动 API、`/health` 不可用、runtime 仍包含 npm/npx 或本地 `tsx` 不可执行 |
+| 镜像构建 + 漏洞扫描 | `security.yml` → `container-scan`、`release.yml` → `release` | 同上 | Trivy 在 HIGH/CRITICAL（有修复版本）上非零 |
+| 发布：main ancestry + 全量测试 + SBOM / keyless 签名 | `release.yml` → `release` | push tag `v*.*.*` | tag commit 不在 origin/main、type/unit/PG/PG upgrade/E2E/最新 schema restore/audit 任一失败 |
 
 两个刻意的设计选择：
 
@@ -31,6 +32,24 @@
    若将来把测试迁到别处，请同步修改该断言（这是唯一的耦合点）。
 2. **HIGH/CRITICAL 才阻断。** 依赖审计按 `--audit-level=high`（moderate 只记录不阻断）；镜像扫描 `severity=HIGH,CRITICAL` + `ignore-unfixed=true`
    —— "有修复版本才 fail"，避免上游尚未发补丁的 CVE 把所有 PR 长期卡红。两者的取舍都在 §8 有复审节奏。
+
+### 1.1 Tag 发布必须来源于 main，并通过完整数据库门禁
+
+Tag workflow 不是 PR CI 的替代品。当前 release.yml 在发布前应执行：
+
+1. checkout 完整历史并验证 tag commit 是 origin/main 的祖先；
+2. npm ci、typecheck、npm test、migration manifest 检查；
+3. PostgreSQL 集成与上一版本升级路径；
+4. Playwright E2E；
+5. 使用仓库最高 migration 执行逻辑备份/恢复演练；
+6. 构建候选 runtime image 后，启动容器并验证 API `/health`、项目本地 `tsx` 和 npm/npx 缺失；
+7. 对同一候选镜像 digest 进行 Trivy HIGH/CRITICAL 扫描；
+8. npm audit HIGH/CRITICAL 门禁；
+9. 所有门禁通过后，才允许 SBOM、cosign keyless 签名和提升同一已扫描 digest。
+
+若候选 commit 仅存在于 feature branch，即使对应分支的 CI 是绿的，也不能打 tag 直接发布。必须先经过 main 的 PR/review/required checks。
+
+备份演练的最新迁移边界和限制见 [2026-12-01 backup / restore runbook](backup-restore-drill-2026-12-01.md)。该逻辑演练不能替代生产 WAL/PITR、异地备份或真实规模 RTO 测试。
 
 ## 2. 分支保护建议（main）
 
@@ -210,42 +229,58 @@ for (const f of [".github/workflows/security.yml", ".github/workflows/release.ym
 | 分支保护 / tag 规则是否仍生效 | 每季度（或组织权限调整后） | 仓库管理员 |
 | SBOM 留存是否满足审计要求 | 每次审计前 | 合规/财务治理 |
 
-## 9. 当前基线（2026-11-27 实测，未修完前本门禁会是红的）
+## 9. 当前基线（2026-12-01 实测）
 
-> 本节是"诚实基线"：`security.yml` 的 `dependency-audit` 与 `container-scan` 在本仓库当前状态下**会失败**。
-> 门禁本身按设计工作；下面是需要 owner 决策的既有问题，不是 workflow 语法问题。
+本节将历史扫描结果与最新实际门禁结果分开记录，避免把旧漏洞清单误报为当前状态。
 
-### 9.1 `npm audit --audit-level=high` → 退出码 1（10 个漏洞：6 moderate / 2 high / 2 critical）
+### 9.1 当前依赖审计
 
-| 漏洞 | 位置 | 修复 | 备注 |
-| --- | --- | --- | --- |
-| `tinypool` critical（GHSA-5gmw-xhrv-c9v3、GHSA-85c8-ppgw-ccpr，原型污染 → RCE） | `vitest@2.x` 传递依赖 | `vitest@5.1.2`（major） | 只影响测试环境，但会阻断 `npm test` 链路 |
-| `zod` < 4.6.6 high（GHSA-mrhx-c7xc-m3w5，超长集合校验内存耗尽） | `apps/api` / `packages/contracts` 直接依赖 `zod@3.25.76` | `zod@4.6.7`（major） | **生产依赖**；升级需同步校验 request contracts 与 `docs/openapi.yaml` |
-| `vite` / `esbuild` / `@vitest/mocker` / `glob` / `minimatch` moderate | vitest、`@fastify/static` 传递依赖 | `npm audit fix`（部分）/ vitest 5 | 非阻断 |
+2026-12-01 的 PR #17 最新候选 HEAD `8a7b84713b28544e353ccb93ba8f0707020dbaa5`：
 
-仅生产依赖口径当前为 4 个（3 moderate + 1 high，即 zod）。修复路径建议：
-`zod` 与 `vitest` 两个 major 各开一个独立 PR（见 §5.2），完成后本门禁自然转绿；期间不要用 `--audit-level=moderate` 之外的方式绕过。
+- `npm audit --audit-level=high`：PASS。
+- lockfile 完整性检查：PASS。
+- `npm ci` 未改写 lockfile：PASS。
 
-### 9.2 Trivy 镜像扫描 → 退出码 1（10 个 HIGH，全部来自基础镜像内的 npm CLI 自带依赖）
+GitHub Actions：Security run [46737927118](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46737927118)。
 
-本地实测（`node:22-alpine` 构建的镜像，`--ignore-unfixed`，Trivy 0.74.0）：
+### 9.2 当前镜像安全扫描
 
-| CVE | 包（npm CLI 自带） | 修复版本 |
-| --- | --- | --- |
-| CVE-2026-102276 | `brace-expansion` | 5.0.10 / 3.0.7 / 2.1.5 / 1.1.19 |
-| CVE-2026-69192 | `ip-address` | 10.3.1 |
-| CVE-2026-9496 | `pacote` | 21.5.1 |
-| CVE-2026-33671 | `picomatch` | 4.0.4 / 3.0.2 / 2.3.2 |
-| CVE-2026-48815 | `sigstore` | 4.1.1 |
+PR #17 的 Trivy 结果属于历史 HEAD。当前 runtime image 另有独立 smoke gate：在容器内验证本地 `tsx` 可执行、npm/npx 不存在，API `/health` 返回成功；随后 Trivy 对同一个 runtime image 扫描 OS 与应用依赖的可修复 HIGH/CRITICAL。没有通过 `skip-dirs` 排除 npm CLI 或应用目录。
 
-- **应用自身依赖与 OS 包当前无 HIGH/CRITICAL**：这 10 条全部落在 `Target: Node.js` 的 npm CLI 自带 `node_modules` 里
-  （镜像 `CMD ["npm", "run", "start"]` 会执行 npm，所以不是纯噪音）。
-- 补救方案 A（推荐，需改 Dockerfile，超出本次 CI 改动范围）：最终阶段加
-  `RUN npm install -g npm@latest` 或升级基础镜像到 `node:24-alpine`，重建后复扫。
-- 补救方案 B（需安全评审同意才可用）：在 `trivy-action` 加 `skip-dirs: usr/local/lib/node_modules/npm`，
-  把基础镜像自带的 CLI 依赖移出评分范围，同时保留应用依赖与 OS 包扫描。
-  **默认不这样做**，因为等于把可达组件移出门禁。
-- 在上述任一方案落地前，`container-scan` 会对所有 PR 报红；请把它作为已知阻塞项排期，而不是关闭该 job。
+本次修复了两个真实问题：
+
+- Alpine 基础层的 `libcrypto3/libssl3 3.5.9-r0` 命中 `CVE-2026-124709`（HIGH，修复版本 `3.5.9-r2`）。Dockerfile 在 build/runtime 两阶段执行 `apk upgrade --no-cache`；CI/release build 使用 `--pull --no-cache`，避免复用带漏洞的旧基础层。
+- Trivy 曾在全局 npm CLI 打包的 `tar@7.5.22` 上发现 `CVE-2026-140252`（HIGH，修复版本 `8.0.0`）。当前 npm 10/11/12 CLI manifest 仍依赖 `tar:^7.5.22`，不应在 CLI 内部强行替换 tar 8 这一 major。现在 npm/npx 仅存在于 builder/migrator 工具链；runtime 镜像在 `npm ci --omit=dev` 后删除 npm CLI/npx，仅通过项目内 `tsx` 启动 API/Worker。Security workflow 的 runtime smoke 已验证 `/health` 成功，然后 Trivy 对该镜像扫描通过。没有降低扫描阈值或排除目录。
+
+GitHub Actions：Security run [46737927118](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46737927118)。
+
+### 9.3 最新迁移备份 / 恢复与升级验收
+
+PR #17 HEAD `8a7b84713b28544e353ccb93ba8f0707020dbaa5` 的 CI run [46737927281](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46737927281)：PASS。
+
+实测证据：
+
+- 最新 schema：133/133 migrations 应用、dump、restore；migration manifest 与恢复库 checksum 一致。
+- PG upgrade：从 89 迁移升级到 133；并发迁移 runner 只产生一条迁移记录，失败 DDL 与 checksum ledger 原子回滚。
+- source/restore：101 个 schema/data fingerprints 完全一致；比较 33 张代表性表。
+- 恢复后 schema：151 tables、147 RLS policies、147 FORCE-RLS tables、42 triggers。
+- 资金/来源验证（PR #17 历史 HEAD）：GL debit/credit 均为 3060.000000；JEV、amount-ledger hash chain、award payment reconciliation、settlement line contract/legal-entity provenance、D-07 事件链及法人来源记录均已恢复。**后续代码审查发现该历史 fixture 实际执行了 FINANCE / MANAGEMENT / LEGAL 三阶段批准，形成合成 APPROVED GO（没有执行付款），与文档的 REQUESTED-only / no-active-GO 边界不一致。当前整合 HEAD `d7d2a951da1cec1f2c279df95204afdfbd877ca4` 已通过 CI run [46757052434](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46757052434)：恢复验证确认仅一条 REQUESTED 事件、完整 event hash/request payload/Pilot 绑定一致、PENDING equity exercise 未批准，且 `activeGO=false`。**
+- RLS 实测（PR #17 历史 HEAD）：已证明 `gl_journals` 本租户可见、外租户不可见，且 `anari_app BYPASSRLS=false`。后续审查发现恢复脚本未逐表验证 settlement/D-07 RLS；当前整合候选已新增 `settlement_lines`、`settlement_go_decisions`、`settlement_go_events`、`pilot_acceptance_runs` 的本租户正向和外租户零行断言，已由当前整合 HEAD `d7d2a951` 的同一恢复演练实际通过。
+- 恢复后的数据库触发器拒绝修改已确认奖金行、结算来源、Pilot 快照、D-07 事件与授权范围，以及 Equity/Bounty/Strategic Pool 法人绑定。
+
+逻辑 dump 到恢复库可查询的样本观测约 1.010s，仅是该合成数据集的实验结果，不是生产 RTO。该演练不包含 WAL 归档，也不能证明 PITR、异地备份、生产数据规模 RPO/RTO。
+
+### 9.4 当前整合候选 HEAD 的证据边界
+
+PR #17 的历史证据来自 HEAD `8a7b847`，不能替代当前整合 HEAD 的实测。当前整合 HEAD `d7d2a951da1cec1f2c279df95204afdfbd877ca4` 已独立完成完整 CI 与 Security：
+- CI [46757052434](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46757052434)：typecheck、unit、migration manifest、compose config、PG integration、PG upgrade（89→133）、full-schema backup/restore、Playwright E2E 全部 PASS。
+- Security [46757049691](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46757049691)：lockfile/npm audit、workflow gate coverage、Docker build 与 Trivy fixable HIGH/CRITICAL 扫描全部 PASS。
+- 最新恢复演练：133/133 migrations；101 个 schema/data fingerprints 一致；33 张代表性表；151 tables、147 RLS policies、147 FORCE-RLS tables、42 triggers；GL debit/credit 均为 3060.000000。
+- D-07 恢复为单条 REQUESTED 事件，完整 hash/scope/Pilot 绑定通过，active GO 为空；RLS 在 `gl_journals`、`settlement_lines`、`settlement_go_decisions`、`settlement_go_events`、`pilot_acceptance_runs` 五张表全部通过本租户可见/外租户零行断言。
+
+恢复库可查询样本观测约 2.286 秒，仅是合成数据集指标，不是生产 RTO。该演练不包含 WAL 归档，不能证明 PITR、异地备份或生产规模 RPO/RTO。
+
+2026-11-27 的旧漏洞清单是历史基线，不再代表 2026-12-01 的实际扫描结果。若后续扫描重新发现同等级问题，仍必须按本节门禁阻断，不得通过降低阈值或跳过目录放行。
 
 ## 10. 已知限制
 
@@ -256,3 +291,13 @@ for (const f of [".github/workflows/security.yml", ".github/workflows/release.ym
   后者需要新增文件（超出本次改动范围）——两者都列入 §8 季度复审。
 - 未做 SLSA provenance 的独立 attestation 存储：`buildx --provenance=mode=max` 的证明随镜像推送到 GHCR，
   未额外签名 provenance（如有需要，再加 `cosign attest --type slsaprovenance`）。
+
+### 9.5 当前 npm-free runtime image 验收（2026-12-02）
+
+生产 runtime 镜像不再携带 npm/npx：builder 阶段仍使用 npm 安装依赖并构建 Web console；runtime 阶段安装生产依赖后移除全局 npm CLI，API 默认 CMD 与 Worker 命令均直接执行项目内 `./node_modules/.bin/tsx`。
+
+- `scripts/smoke-runtime-image.sh` 对镜像执行容器级检查：断言 `/app/node_modules/.bin/tsx` 可执行、`npm` / `npx` 不存在，并启动 API 验证 `GET /health`。
+- `security.yml` 在 Trivy 前对加载到本机的 runtime image 执行 smoke。
+- `release.yml` 在 build/push immutable candidate tag 后，对该 candidate tag 执行 smoke，再扫描该候选 digest；签名和发布 tag 仍指向同一已扫描 digest。
+- 最新 integration HEAD `9a306270fd1124bed8d4589e9fe85673db4b66fc` 的 Security run [46829514093](https://github.com/kerrysmith134-sketch/anari-incentive/actions/runs/46829514093)：runtime image smoke 与 Trivy 均 PASS。日志确认 API 启动并在随机映射端口返回 `/health`，npm/npx 缺失断言通过。
+

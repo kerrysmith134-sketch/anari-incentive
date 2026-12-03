@@ -59,9 +59,18 @@ describe("anonymized shadow E2E on real API routes", () => {
     // Every step and every check must pass; no silent skipped assertion.
     expect(result.steps.map((step) => step.id)).toEqual(EXPECTED_STEP_IDS);
     for (const step of result.steps) {
+      const failedChecks = step.checks.filter((check) => !check.ok).map((check) => ({
+        id: check.id,
+        expected: check.expected,
+        actual: check.actual,
+        source: check.source,
+      }));
       expect(
         step.status,
-        `step ${step.id} failed: ${step.error ?? ""}`,
+        `step ${step.id} failed: ${JSON.stringify({
+          error: step.error,
+          failedChecks,
+        })}`,
       ).toBe("PASS");
     }
     for (const check of result.checks) {

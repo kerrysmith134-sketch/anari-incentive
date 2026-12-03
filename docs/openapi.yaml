@@ -111,7 +111,7 @@ paths:
                 items:
                   type: array
                   minItems: 1
-                  maxItems: 50
+                  maxItems: 60
                   items:
                     type: object
                     required: [id, reviewerPersonId]
@@ -11341,6 +11341,234 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/v1/platform/tenants/{id}/settlement-go:
+    get:
+      tags: [Platform]
+      summary: Read tenant settlement GO decisions and active authorization
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "200":
+          description: Active decision and decision history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [Platform]
+      summary: Request a scoped D-07 settlement GO decision
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pilotAcceptanceRunId, legalEntityRefs, currencies, payoutScopes, effectiveFrom, expiresAt]
+              properties:
+                pilotAcceptanceRunId:
+                  type: string
+                  format: uuid
+                legalEntityRefs:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                currencies:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                    pattern: "^[A-Z]{3}$"
+                payoutScopes:
+                  type: array
+                  minItems: 1
+                  maxItems: 6
+                  items:
+                    type: string
+                    enum: [INCENTIVE_AWARD, SETTLEMENT_BATCH, PAYROLL, STRATEGIC_POOL, BOUNTY, EQUITY_EXERCISE]
+                effectiveFrom:
+                  type: string
+                  format: date-time
+                expiresAt:
+                  type: string
+                  format: date-time
+      responses:
+        "201":
+          description: Requested GO decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/StateConflict"
+
+  /api/v1/platform/tenants/{id}/settlement-go/{decisionId}/approve/{stage}:
+    post:
+      tags: [Platform]
+      summary: Approve one D-07 stage as the authenticated finance, management or legal reviewer
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+        - name: decisionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: stage
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [finance, management, legal]
+      responses:
+        "200":
+          description: Updated GO decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/StateConflict"
+
+  /api/v1/platform/tenants/{id}/settlement-go/{decisionId}/reject/{stage}:
+    post:
+      tags: [Platform]
+      summary: Reject a pending D-07 approval stage with a recorded reason
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+        - name: decisionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: stage
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [finance, management, legal]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 2000
+      responses:
+        "200":
+          description: Rejected GO decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/StateConflict"
+
+  /api/v1/platform/tenants/{id}/settlement-go/{decisionId}/revoke:
+    post:
+      tags: [Platform]
+      summary: Revoke an approved settlement GO decision with a recorded reason
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+        - name: decisionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 2000
+      responses:
+        "200":
+          description: Revoked GO decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/StateConflict"
+
+  /api/v1/platform/tenants/{id}/settlement-go/{decisionId}/events:
+    get:
+      tags: [Platform]
+      summary: Read the append-only hash-chained audit events for a settlement GO decision
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+        - name: decisionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Settlement GO audit events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/platform/users:
     get:
       tags: [Platform]
@@ -12860,14 +13088,13 @@ paths:
     post:
       tags: [Policy]
       summary: 创建制度激励发放批次
-      description: 将政策计算结果转为可审批、锁定、导出的应付批次
+      description: 将政策计算结果转为可审批、锁定、导出的应付批次；每条奖励行必须绑定法人实体
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: true
+              $ref: "#/components/schemas/CreateIncentiveAwardBatch"
       responses:
         "201":
           description: 成功
@@ -12880,7 +13107,7 @@ paths:
     post:
       tags: [Console]
       summary: 批量导入发放批次
-      description: CSV（工号/人员ID、金额、可选来源标识）一次生成整个发放批次；校验失败整单拒绝
+      description: CSV 必须包含工号/人员ID、金额和法人实体（legal_entity_ref）列；来源标识可选；任一行法人缺失或空白时整单拒绝
       requestBody:
         required: true
         content:
@@ -15302,7 +15529,8 @@ components:
                 minLength: 1
                 maxLength: 64
                 description: >-
-                  PAID 回执的记账法人主体；缺省 DEFAULT。持久化并纳入
+                  可选一致性断言；若提供，必须与批次行已持久化的 legalEntityRef 完全一致。
+                  实际记账法人由服务端从来源批次行派生，不能由请求体指定。持久化并纳入
                   payment_ref 幂等载荷。
               accountingPeriod:
                 type: string
@@ -16139,10 +16367,14 @@ components:
     CreateEquityGrant:
       type: object
       required:
-        [personId, grantCode, grantType, totalUnits, strikePrice, currency, grantDate, vestingStart, vestingMonths]
+        [personId, legalEntityRef, grantCode, grantType, totalUnits, strikePrice, currency, grantDate, vestingStart, vestingMonths]
       properties:
         personId:
           $ref: "#/components/schemas/Uuid"
+        legalEntityRef:
+          type: string
+          minLength: 1
+          maxLength: 128
         grantCode:
           type: string
         grantType:
@@ -16188,7 +16420,7 @@ components:
 
     CreateBounty:
       type: object
-      required: [title, description, rewardAmount, currency, createdBy]
+      required: [title, description, rewardAmount, currency, legalEntityRef, createdBy]
       properties:
         title:
           type: string
@@ -16200,6 +16432,10 @@ components:
           type: string
           minLength: 3
           maxLength: 3
+        legalEntityRef:
+          type: string
+          minLength: 1
+          maxLength: 128
         createdBy:
           $ref: "#/components/schemas/Uuid"
         dueAt:
@@ -16294,7 +16530,7 @@ components:
     CreateEmploymentContract:
       type: object
       required:
-        [personId, contractCode, employmentType, startDate, workLocation, currency, fixedMonthlySalary, minimumMonthlyWage, consentSignatureRef]
+        [personId, contractCode, employmentType, startDate, workLocation, legalEntity, currency, fixedMonthlySalary, minimumMonthlyWage, consentSignatureRef]
       properties:
         personId:
           $ref: "#/components/schemas/Uuid"
@@ -16313,6 +16549,8 @@ components:
           type: string
         legalEntity:
           type: string
+          minLength: 1
+          maxLength: 128
         currency:
           type: string
           minLength: 3
@@ -17483,6 +17721,59 @@ components:
       properties:
         csv:
           type: string
+    CreateIncentiveAwardBatch:
+      type: object
+      required: [batchNo, awardType, period, currency, lines]
+      properties:
+        batchNo:
+          type: string
+          minLength: 1
+          maxLength: 64
+        awardType:
+          type: string
+          enum: [BUSINESS_UNIT_COMMISSION, FUNCTIONAL_QUARTERLY_BONUS, ANNUAL_PROFIT_SHARING, MONTHLY_STAR, TECH_CENTER_AWARD, OVERSEAS_SALES_AWARD, BOUNTY_SETTLEMENT, MANUAL]
+        period:
+          type: string
+        cycleId:
+          type: string
+          format: uuid
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        createdBy:
+          type: string
+          format: uuid
+        sourceRecordIds:
+          type: array
+          maxItems: 1000
+          items:
+            type: string
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items:
+            type: object
+            required: [personId, amount, legalEntityRef]
+            properties:
+              personId:
+                type: string
+                format: uuid
+              amount:
+                type: string
+                pattern: "^\\d{1,14}(\\.\\d{1,6})?$"
+              legalEntityRef:
+                type: string
+                minLength: 1
+                maxLength: 128
+              sourceRecordId:
+                type: string
+              sourceLineRef:
+                type: string
+              note:
+                type: string
+                maxLength: 500
     ImportIncentiveAwardBatch:
       type: object
       required: [csv, batchNo, awardType, period, currency]
@@ -17518,7 +17809,7 @@ components:
             format: uuid
     CreateStrategicPoolCase:
       type: object
-      required: [cycleId, poolAmount, capAmount, currency, requestedBy, rationale]
+      required: [cycleId, poolAmount, capAmount, currency, legalEntityRef, requestedBy, rationale]
       properties:
         cycleId:
           type: string
@@ -17528,6 +17819,10 @@ components:
           type: string
         currency:
           type: string
+        legalEntityRef:
+          type: string
+          minLength: 1
+          maxLength: 128
         budgetPoolId:
           type: string
         requestedBy:
@@ -18167,3 +18462,57 @@ components:
                 description: Decimal string; null/absent means missing target.
               delta:
                 $ref: "#/components/schemas/Decimal"
+
+    CreateSettlementGoRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - pilotAcceptanceRunId
+        - legalEntityRefs
+        - currencies
+        - payoutScopes
+        - effectiveFrom
+        - expiresAt
+      properties:
+        pilotAcceptanceRunId:
+          $ref: "#/components/schemas/Uuid"
+        legalEntityRefs:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+        currencies:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+            pattern: "^[A-Z]{3}$"
+        payoutScopes:
+          type: array
+          minItems: 1
+          maxItems: 6
+          uniqueItems: true
+          items:
+            type: string
+            enum: [INCENTIVE_AWARD, SETTLEMENT_BATCH, PAYROLL, STRATEGIC_POOL, BOUNTY, EQUITY_EXERCISE]
+        effectiveFrom:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: Must be later than effectiveFrom and later than the current time.
+
+    SettlementGoReason:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 2000

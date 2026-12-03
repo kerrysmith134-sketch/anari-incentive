@@ -2181,6 +2181,7 @@ export type ClaimDueSyncSchedulesBody = z.infer<
 
 export const createEquityGrantSchema = z.object({
   personId: uuidSchema,
+  legalEntityRef: z.string().trim().min(1).max(128),
   grantCode: z.string().min(1),
   grantType: z.enum(["OPTION", "RSU", "SAR"]),
   totalUnits: decimal,
@@ -2215,6 +2216,7 @@ export const createBountySchema = z.object({
   description: z.string().min(1),
   rewardAmount: decimal,
   currency: z.string().length(3),
+  legalEntityRef: z.string().trim().min(1).max(128),
   createdBy: uuidSchema,
   dueAt: z.string().datetime().optional(),
 });
@@ -2297,7 +2299,7 @@ export const createEmploymentContractSchema = z.object({
   endDate: z.string().datetime().optional(),
   workLocation: z.string().min(1),
   /** Employing legal entity; required for sameLegalEntity field predicates. */
-  legalEntity: z.string().min(1).optional(),
+  legalEntity: z.string().trim().min(1).max(128),
   currency: z.string().length(3),
   fixedMonthlySalary: decimal,
   minimumMonthlyWage: decimal,
@@ -2828,7 +2830,7 @@ export const incentiveAwardPaymentSchema = z.object({
     .regex(/^[A-Za-z]{3}$/, "expected an ISO 4217 code"),
   paidAt: z.string().datetime({ offset: true }).optional(),
   failureCode: z.string().min(1).max(100).optional(),
-  legalEntityId: z.string().min(1).max(64).optional(),
+  legalEntityId: z.string().trim().min(1).max(64).optional(),
   accountingPeriod: z
     .string()
     .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "expected YYYY-MM")
@@ -2891,6 +2893,41 @@ export const acknowledgeSettlementExportSchema = z.object({
 export type AcknowledgeSettlementExportBody = z.infer<
   typeof acknowledgeSettlementExportSchema
 >;
+
+export const createSettlementGoRequestSchema = z.object({
+  pilotAcceptanceRunId: uuidSchema,
+  legalEntityRefs: z.array(z.string().trim().min(1).max(128)).min(1).max(100),
+  currencies: z.array(z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/)).min(1).max(50),
+  payoutScopes: z.array(z.enum([
+    "INCENTIVE_AWARD",
+    "SETTLEMENT_BATCH",
+    "PAYROLL",
+    "STRATEGIC_POOL",
+    "BOUNTY",
+    "EQUITY_EXERCISE",
+  ])).min(1).max(6),
+  effectiveFrom: z.string().datetime({ offset: true }),
+  expiresAt: z.string().datetime({ offset: true }),
+}).strict().superRefine((value, context) => {
+  if (new Set(value.legalEntityRefs).size !== value.legalEntityRefs.length) {
+    context.addIssue({ code: "custom", path: ["legalEntityRefs"], message: "legal entity refs must be unique" });
+  }
+  if (new Set(value.currencies).size !== value.currencies.length) {
+    context.addIssue({ code: "custom", path: ["currencies"], message: "currencies must be unique" });
+  }
+  if (new Set(value.payoutScopes).size !== value.payoutScopes.length) {
+    context.addIssue({ code: "custom", path: ["payoutScopes"], message: "payout scopes must be unique" });
+  }
+  if (Date.parse(value.expiresAt) <= Date.parse(value.effectiveFrom)) {
+    context.addIssue({ code: "custom", path: ["expiresAt"], message: "expiry must be after effectiveFrom" });
+  }
+});
+export type CreateSettlementGoRequestBody = z.infer<typeof createSettlementGoRequestSchema>;
+
+export const settlementGoReasonSchema = z.object({
+  reason: z.string().trim().min(3).max(2000),
+}).strict();
+export type SettlementGoReasonBody = z.infer<typeof settlementGoReasonSchema>;
 
 /**
  * AUD-017 / D-04：租户模块 capability 开关。
@@ -3785,6 +3822,7 @@ export const requestSchemaRegistry = {
   CreateDataSource: createDataSourceSchema,
   CreateDsar: createDsarSchema,
   CreateEmploymentContract: createEmploymentContractSchema,
+  CreateEquityGrant: createEquityGrantSchema,
   CreateEvidence: createEvidenceSchema,
   CreateFinancialFact: createFinancialFactSchema,
   CreateFinancialInvoice: createFinancialInvoiceSchema,
@@ -3808,6 +3846,8 @@ export const requestSchemaRegistry = {
   CreatePayrollRun: createPayrollRunSchema,
   CreateRetentionPolicy: createRetentionPolicySchema,
   CreateSettlementBatch: createSettlementBatchSchema,
+  CreateSettlementGoRequest: createSettlementGoRequestSchema,
+  SettlementGoReason: settlementGoReasonSchema,
   CreateWorkPackage: createWorkPackageSchema,
   PublishPolicy: publishPolicySchema,
   RecordConfirmation: recordConfirmationSchema,

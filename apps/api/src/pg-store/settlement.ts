@@ -19,6 +19,7 @@ import { parseDecimal, sha256 } from "@anari/policy-dsl";
 import { ConflictError, settlementCsv } from "../store.js";
 import { PgStoreCalculation } from "./calculation.js";
 import { iso, notFound, asNumber, normalizeAmount, trimAmount } from "../pg-store-support.js";
+import { resolveSettlementContractBindings } from "../settlement-contracts.js";
 
 export class PgStoreSettlement extends PgStoreCalculation {
   async createSettlementBatch(input: {
@@ -28,6 +29,19 @@ export class PgStoreSettlement extends PgStoreCalculation {
     batchNo?: string;
   }): Promise<SettlementBatch> {
     return this.tx(async (client) => {
+      const { rows: cycleRows } = await client.query(
+        `SELECT starts_at, ends_at
+           FROM evaluation_cycles
+          WHERE tenant_id=$1 AND id=$2
+          FOR SHARE`,
+        [this.tenantId, input.cycleId],
+      );
+      if (!cycleRows[0]) notFound("EvaluationCycle", input.cycleId);
+      const cycle = {
+        startsAt: iso(cycleRows[0].starts_at) ?? "",
+        endsAt: iso(cycleRows[0].ends_at) ?? "",
+      };
+
       const { rows: entries } = await client.query(
         `SELECT al.*
            FROM amount_ledger al
@@ -74,6 +88,51 @@ export class PgStoreSettlement extends PgStoreCalculation {
         );
       }
 
+      const personIds = [...new Set(
+        entries.map((entry) => String(entry.person_id)),
+      )].sort();
+      const { rows: people } = await client.query(
+        `SELECT id
+           FROM people
+          WHERE tenant_id=$1 AND id=ANY($2::uuid[])
+          ORDER BY id
+          FOR UPDATE`,
+        [this.tenantId, personIds],
+      );
+      if (people.length !== personIds.length) {
+        throw new ConflictError("SETTLEMENT_PERSON_SOURCE_MISSING");
+      }
+      // Lock all contract rows, including ENDED rows, to stabilize the unique
+      // match. The person FOR UPDATE lock also blocks concurrent contract INSERTs
+      // through the employment_contracts.person_id foreign key.
+      const { rows: contractRows } = await client.query(
+        `SELECT id, tenant_id, person_id, currency, status,
+                start_date, end_date, legal_entity
+           FROM employment_contracts
+          WHERE tenant_id=$1 AND person_id=ANY($2::uuid[])
+          ORDER BY person_id, id
+          FOR UPDATE`,
+        [this.tenantId, personIds],
+      );
+      const bindings = resolveSettlementContractBindings({
+        tenantId: this.tenantId,
+        cycle,
+        entries: entries.map((entry) => ({
+          personId: String(entry.person_id),
+          currency: String(entry.currency).trim(),
+        })),
+        candidates: contractRows.map((row) => ({
+          id: String(row.id),
+          tenantId: String(row.tenant_id),
+          personId: String(row.person_id),
+          currency: String(row.currency).trim(),
+          status: String(row.status),
+          startDate: iso(row.start_date) ?? "",
+          endDate: iso(row.end_date) ?? undefined,
+          legalEntity: row.legal_entity == null ? undefined : String(row.legal_entity),
+        })),
+      });
+
       const id = randomUUID();
       const batchNo = input.batchNo ?? `SB-${Date.now()}-${id.slice(0, 8)}`;
       const kind = input.kind ?? "STANDARD";
@@ -94,14 +153,17 @@ export class PgStoreSettlement extends PgStoreCalculation {
         for (const entry of entries) {
           await client.query(
             `INSERT INTO settlement_lines
-              (id, tenant_id, batch_id, ledger_id, person_id, amount, currency)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+              (id, tenant_id, batch_id, ledger_id, person_id, contract_id,
+             legal_entity_ref, amount, currency)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
             [
               randomUUID(),
               this.tenantId,
               id,
               entry.id,
               entry.person_id,
+              bindings.get(String(entry.person_id))!.contractId,
+              bindings.get(String(entry.person_id))!.legalEntityRef,
               entry.amount,
               String(entry.currency).trim(),
             ],
@@ -446,6 +508,8 @@ export class PgStoreSettlement extends PgStoreCalculation {
       personId: row.person_id,
       personCode: row.person_code ?? undefined,
       personName: row.person_name ?? undefined,
+      contractId: row.contract_id ?? undefined,
+      legalEntityRef: row.legal_entity_ref ?? undefined,
       amount: trimAmount(normalizeAmount(String(row.amount))),
       currency: String(row.currency).trim(),
       status: row.status,

@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
 
+# Push and pull_request events for the same feature branch share one group.
+# Keep only the newest HEAD to avoid running stale queued validations.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -14,6 +20,27 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Validate workflow YAML and restore-drill shell syntax
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { readFileSync, readdirSync } from "node:fs";
+          import YAML from "yaml";
+          for (const file of readdirSync(".github/workflows").filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))) {
+            const workflow = YAML.parse(readFileSync(".github/workflows/" + file, "utf8"));
+            if (!workflow || typeof workflow !== "object" || !workflow.jobs) {
+              throw new Error("invalid GitHub Actions workflow: " + file);
+            }
+            console.log("parsed " + file);
+          }
+          NODE
+          bash -n scripts/backup-restore-drill.sh
+          bash -n scripts/test-pg-upgrade.sh
+          bash -n scripts/docker-container-ownership.sh
+          bash -n scripts/test-backup-restore-container-ownership.sh
+          bash -n scripts/test-pg.sh
+          bash -n scripts/smoke-runtime-image.sh
+          bash scripts/test-backup-restore-container-ownership.sh
       - run: npm run typecheck
       - run: npm test
       # AUD-018：迁移不可变 + 静态 RLS 策略审计（历史迁移被改写/宽策略即 fail）。
@@ -22,6 +49,9 @@ jobs:
       - run: npm run test:pg
       # NPV2-010 / AUD-018：升级路径（上一版基线 → 增量迁移）实测。
       - run: npm run test:pg-upgrade
+      # 生产恢复门禁：使用仓库最新迁移，逻辑备份→全新库恢复→D-07/法人来源/RLS复核。
+      - name: Full-schema backup and restore drill
+        run: npm run drill:backup-restore
 
 
   e2e:

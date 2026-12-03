@@ -81,6 +81,7 @@ async function createdBounty(): Promise<string> {
     description: "对齐本月提成报表与账本",
     rewardAmount: "800",
     currency: "CNY",
+    legalEntityRef: "ANARI_TEST",
     createdBy: OWNER,
   });
   expect(created.status).toBe(201);
@@ -157,6 +158,7 @@ describe("employee self-service: equity", () => {
       totalUnits: "1200",
       strikePrice: "0",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       grantDate: "2025-01-01T00:00:00Z",
       vestingStart: "2025-01-01T00:00:00Z",
       cliffMonths: 12,

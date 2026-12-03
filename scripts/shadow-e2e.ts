@@ -63,6 +63,10 @@ const TENANT = "tenant-demo";
 const RUBRIC_VERSION_ID = "44444444-4444-4444-8444-444444444444";
 const POLICY_VERSION_ID = "33333333-3333-4333-8333-333333333333";
 
+function sha256Hex(value: unknown): string {
+  return sha256(value).replace(/^sha256:/, "");
+}
+
 export interface Check {
   id: string;
   ok: boolean;
@@ -824,7 +828,6 @@ export async function runShadowE2E(
             name: "ANARI anonymized shadow e2e",
             slug: "anonymized-shadow-e2e",
             modules: ["PAYROLL"],
-            settlementGo: true,
             persons: employees.map((employee) => ({
               id: String(employee.personId),
               employeeCode: String(employee.employeeCode),
@@ -1657,6 +1660,150 @@ export async function runShadowE2E(
           "/api/v1/evaluation-cycles",
         );
         state.cycleId = String(cycle.id);
+        const platformStore = state.platformStore;
+        if (!platformStore) {
+          throw new Error("shadow E2E platform store was not initialized before D-07");
+        }
+
+        // This anonymized scenario is a test-only tenant. It deliberately
+        // persists a clearly marked synthetic PASS snapshot and exercises the
+        // real D-07 approval state machine before the later award payout steps.
+        const d07Finance = await platformStore.createPerson({
+          tenantId,
+          employeeCode: "D07-FINANCE",
+          displayName: "Synthetic D-07 Finance Approver",
+        });
+        const d07Management = await platformStore.createPerson({
+          tenantId,
+          employeeCode: "D07-MANAGEMENT",
+          displayName: "Synthetic D-07 Management Approver",
+        });
+        const d07Legal = await platformStore.createPerson({
+          tenantId,
+          employeeCode: "D07-LEGAL",
+          displayName: "Synthetic D-07 Legal Approver",
+        });
+        const d07Report = {
+          acceptanceContractVersion: "NPV2-009-D07-v1",
+          pass: true,
+          financial: {
+            verdict: "PASS",
+            deltaMicros: "0",
+            byOrder: [
+              { orderId: "ANON-SHADOW-E2E-ORDER", verdict: "PASS", deltaMicros: "0" },
+            ],
+          },
+          evidenceCoverage: { verdict: "PASS" },
+          supplement: { verdict: "PASS" },
+          review: {
+            verdict: "PASS",
+            pendingDrafts: 0,
+            unmeasurableReviews: 0,
+          },
+          dispute: { verdict: "PASS" },
+          fixtureOnly: true,
+          evidenceNote: "Synthetic acceptance record for the isolated anonymized E2E tenant; not production evidence.",
+        };
+        const d07Pilot = await platformStore.recordPilotAcceptanceRun({
+          tenantId,
+          cycleId: state.cycleId,
+          verdict: "PASS",
+          reportHash: sha256Hex(d07Report),
+          sourceSnapshotHash: sha256Hex({
+            scenario: "anonymized-shadow-e2e",
+            cycleId: state.cycleId,
+            fixtures: fixtures.hashes,
+          }),
+          evidenceManifestHash: sha256Hex({
+            scenario: "anonymized-shadow-e2e",
+            fixtures: fixtures.hashes,
+            financialFacts: [],
+            evidenceRefs: [],
+          }),
+          report: d07Report,
+          inputSnapshot: {
+            synthetic: true,
+            cycleId: state.cycleId,
+            fixtureHashes: fixtures.hashes,
+          },
+          recordedBy: String(employeeOf("E001").personId),
+        });
+        const d07Request = await platformStore.createSettlementGoRequest({
+          tenantId,
+          pilotAcceptanceRunId: d07Pilot.id,
+          legalEntityRefs: ["ENTITY-CN-01", "ENTITY-US-01"],
+          currencies: ["CNY", "USD"],
+          payoutScopes: ["INCENTIVE_AWARD"],
+          effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
+          expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+          requestedBy: String(employeeOf("E001").personId),
+        });
+        await platformStore.approveSettlementGo({
+          tenantId,
+          decisionId: d07Request.id,
+          stage: "FINANCE",
+          approvedBy: d07Finance.id,
+        });
+        await platformStore.approveSettlementGo({
+          tenantId,
+          decisionId: d07Request.id,
+          stage: "MANAGEMENT",
+          approvedBy: d07Management.id,
+        });
+        await platformStore.approveSettlementGo({
+          tenantId,
+          decisionId: d07Request.id,
+          stage: "LEGAL",
+          approvedBy: d07Legal.id,
+        });
+        const activeD07 = await platformStore.getActiveSettlementGo(tenantId);
+        const d07Stored = (await platformStore.listSettlementGoDecisions(tenantId))
+          .find((decision) => decision.id === d07Request.id);
+        const d07Events = await platformStore.listSettlementGoEvents(tenantId, d07Request.id);
+        const d07RequestedPayload = d07Events[0]?.payload ?? {};
+        const d07EventHashChecks = d07Events.map((event, index) => {
+          const core = {
+            tenantId: event.tenantId,
+            decisionId: event.decisionId,
+            sequence: event.sequence,
+            eventType: event.eventType,
+            actorPersonId: event.actorPersonId,
+            actorRole: event.actorRole,
+            payload: event.payload,
+            previousHash: event.previousHash,
+            createdAt: event.createdAt,
+          };
+          return {
+            sequence: event.sequence,
+            hashValid: sha256Hex(core) === event.eventHash,
+            previousHashValid: event.previousHash === (index === 0 ? undefined : d07Events[index - 1]?.eventHash),
+          };
+        });
+        rec.equal("policy.d07.eventCount", 4, d07Events.length);
+        rec.equal("policy.d07.eventTypes", ["REQUESTED", "FINANCE_APPROVED", "MANAGEMENT_APPROVED", "LEGAL_APPROVED"], d07Events.map((event) => event.eventType));
+        rec.equal("policy.d07.eventHashes", d07Events.map(() => true), d07EventHashChecks.map((item) => item.hashValid));
+        rec.equal("policy.d07.previousHashes", d07Events.map(() => true), d07EventHashChecks.map((item) => item.previousHashValid));
+        rec.equal("policy.d07.version", 4, d07Stored?.version);
+        rec.equal("policy.d07.status", "APPROVED", d07Stored?.status);
+        rec.equal("policy.d07.requestedPayload.pilotRunId", d07Stored?.pilotAcceptanceRunId, d07RequestedPayload.pilotAcceptanceRunId);
+        rec.equal("policy.d07.requestedPayload.cycleId", d07Stored?.cycleId, d07RequestedPayload.cycleId);
+        rec.equal("policy.d07.requestedPayload.reportHash", d07Stored?.reportHash, d07RequestedPayload.reportHash);
+        rec.equal("policy.d07.requestedPayload.sourceHash", d07Stored?.sourceSnapshotHash, d07RequestedPayload.sourceSnapshotHash);
+        rec.equal("policy.d07.requestedPayload.evidenceHash", d07Stored?.evidenceManifestHash, d07RequestedPayload.evidenceManifestHash);
+        rec.equal("policy.d07.requestedPayload.entities", d07Stored?.legalEntityRefs, d07RequestedPayload.legalEntityRefs);
+        rec.equal("policy.d07.requestedPayload.currencies", d07Stored?.currencies, d07RequestedPayload.currencies);
+        rec.equal("policy.d07.requestedPayload.scopes", d07Stored?.payoutScopes, d07RequestedPayload.payoutScopes);
+        rec.equal("policy.d07.requestedPayload.effectiveFrom", d07Stored?.effectiveFrom, d07RequestedPayload.effectiveFrom);
+        rec.equal("policy.d07.requestedPayload.expiresAt", d07Stored?.expiresAt, d07RequestedPayload.expiresAt);
+        rec.equal("policy.d07.syntheticPilotPersisted", d07Pilot.verdict, "PASS");
+        rec.equal("policy.d07.approvalChainActive", activeD07?.id, d07Request.id);
+        rec.equal("policy.d07.approverCount", new Set([
+          d07Stored?.requestedBy,
+          d07Stored?.financeApprovedBy,
+          d07Stored?.managementApprovedBy,
+          d07Stored?.legalApprovedBy,
+        ]).size, 4);
+
         rec.equal("policy.cycle.type", "MONTHLY", cycle.cycleType);
         rec.equal(
           "policy.cycle.policyVersionId",
@@ -2544,6 +2691,7 @@ export async function runShadowE2E(
             return {
               personId: employee.personId,
               amount: participant.payoutAmount,
+              legalEntityRef: String(employee.legalEntityId),
               sourceRecordId: `${run.id}:${calcLine.lineKey}`,
               sourceLineRef: participant.sourceRecordId,
               note:
@@ -2652,6 +2800,7 @@ export async function runShadowE2E(
               {
                 personId: employeeOf("E001").personId,
                 amount: "1.00",
+                legalEntityRef: String(employeeOf("E001").legalEntityId),
                 sourceRecordId: `${run.id}:duplicate`,
               },
             ],

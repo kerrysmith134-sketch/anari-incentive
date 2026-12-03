@@ -87,6 +87,11 @@ import type {
   PlatformPerson,
   PlatformTenant,
   PlatformUser,
+  PilotAcceptanceRun,
+  SettlementGoApprovalStage,
+  SettlementGoDecision,
+  SettlementGoEvent,
+  SettlementPayoutScope,
   SubscriptionPlan,
   TenantInvoice,
   TenantInvoiceLineItem,
@@ -950,6 +955,7 @@ export interface IncentivePort {
     poolAmount: string;
     capAmount: string;
     currency: string;
+    legalEntityRef: string;
     budgetPoolId?: string;
     rationale: string;
     requestedBy: string;
@@ -959,6 +965,12 @@ export interface IncentivePort {
     tenantId: string;
     caseId: string;
     patch: Partial<Omit<StrategicPoolCase, "id" | "tenantId">>;
+  }): Promise<StrategicPoolCase>;
+  settleStrategicPoolCase(input: {
+    tenantId: string;
+    caseId: string;
+    expectedCurrency: string;
+    expectedLegalEntityRef: string;
   }): Promise<StrategicPoolCase>;
   createClawbackCase(input: {
     tenantId: string;
@@ -1002,6 +1014,7 @@ export interface IncentivePort {
   createEquityGrant(input: {
     tenantId: string;
     personId: string;
+    legalEntityRef: string;
     grantCode: string;
     grantType: EquityGrant["grantType"];
     totalUnits: string;
@@ -1046,6 +1059,10 @@ export interface IncentivePort {
     units: string;
     requestedBy: string;
   }): Promise<EquityExercise>;
+  getEquityExercise(
+    tenantId: string,
+    exerciseId: string,
+  ): Promise<EquityExercise>;
   listEquityExercises(
     tenantId: string,
     grantId?: string,
@@ -1058,6 +1075,8 @@ export interface IncentivePort {
   settleEquityExercise(input: {
     tenantId: string;
     exerciseId: string;
+    expectedCurrency: string;
+    expectedLegalEntityRef: string;
   }): Promise<EquityExercise>;
   createBounty(input: {
     tenantId: string;
@@ -1065,6 +1084,7 @@ export interface IncentivePort {
     description: string;
     rewardAmount: string;
     currency: string;
+    legalEntityRef: string;
     createdBy: string;
     dueAt?: string;
   }): Promise<Bounty>;
@@ -1106,6 +1126,7 @@ export interface IncentivePort {
     lines: Array<{
       personId: string;
       amount: string;
+      legalEntityRef: string;
       sourceRecordId?: string;
       sourceLineRef?: string;
       note?: string;
@@ -2017,7 +2038,7 @@ export interface SettlementPort {
     startDate: string;
     endDate?: string;
     workLocation: string;
-    legalEntity?: string;
+    legalEntity: string;
     currency: string;
     fixedMonthlySalary: string;
     minimumMonthlyWage: string;
@@ -2089,6 +2110,7 @@ export interface SettlementPort {
   getPayrollRun(
     tenantId: string,
     runId: string,
+    options?: { lockForUpdate?: boolean },
   ): Promise<PayrollRun>;
   savePayrollCalculation(input: {
     tenantId: string;
@@ -2136,6 +2158,67 @@ export interface TenantPort {
     tenantId: string;
     settings: Record<string, unknown>;
   }): Promise<PlatformTenant>;
+  recordPilotAcceptanceRun(input: {
+    tenantId: string;
+    cycleId: string;
+    verdict: "PASS" | "FAIL";
+    reportHash: string;
+    sourceSnapshotHash: string;
+    evidenceManifestHash: string;
+    report: Record<string, unknown>;
+    inputSnapshot: Record<string, unknown>;
+    recordedBy: string;
+  }): Promise<PilotAcceptanceRun>;
+  getPilotAcceptanceRun(tenantId: string, runId: string): Promise<PilotAcceptanceRun>;
+  createSettlementGoRequest(input: {
+    tenantId: string;
+    pilotAcceptanceRunId: string;
+    legalEntityRefs: string[];
+    currencies: string[];
+    payoutScopes: SettlementPayoutScope[];
+    effectiveFrom: string;
+    expiresAt: string;
+    requestedBy: string;
+  }): Promise<SettlementGoDecision>;
+  approveSettlementGo(input: {
+    tenantId: string;
+    decisionId: string;
+    stage: SettlementGoApprovalStage;
+    approvedBy: string;
+  }): Promise<SettlementGoDecision>;
+  rejectSettlementGo(input: {
+    tenantId: string;
+    decisionId: string;
+    stage: SettlementGoApprovalStage;
+    rejectedBy: string;
+    reason: string;
+  }): Promise<SettlementGoDecision>;
+  revokeSettlementGo(input: {
+    tenantId: string;
+    decisionId: string;
+    revokedBy: string;
+    reason: string;
+  }): Promise<SettlementGoDecision>;
+  getActiveSettlementGo(tenantId: string): Promise<SettlementGoDecision | null>;
+  /**
+   * Canonical D-07 execution contract. Hold a shared lock on the approved
+   * decision and pilot cycle through the complete financially operative action.
+   * resolveScope is required and runs only after the lock is held so currency
+   * and legal-entity ownership are read from the current source object.
+   */
+  withSettlementGoAuthorization<T>(
+    input: {
+      tenantId: string;
+      payoutScope: SettlementPayoutScope;
+      resolveScope: () => Promise<{
+        currency: string;
+        legalEntityRefs: string[];
+      }>;
+    },
+    operation: () => Promise<T>,
+  ): Promise<{ authorized: false } | { authorized: true; value: T }>;
+  listSettlementGoDecisions(tenantId: string): Promise<SettlementGoDecision[]>;
+  listSettlementGoEvents(tenantId: string, decisionId: string): Promise<SettlementGoEvent[]>;
   createSubscriptionPlan(input: {
     code: string;
     name: string;

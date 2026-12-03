@@ -8,6 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "../app.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
+import { seedSettlementContracts } from "./settlement-go-fixture.js";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
 const MATE = "00000000-0000-4000-8000-000000000002";
@@ -133,6 +134,7 @@ describe("clawback waiver settlement hygiene", () => {
 
     // The recovery (-500) and its waiver reversal (+500) must both be kept out
     // of the next sweep; otherwise the employee is paid the waived amount.
+    await seedSettlementContracts(platformStore, { tenantId: TENANT, personIds: [OWNER] });
     const batch = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });
@@ -166,6 +168,7 @@ describe("clawback waiver settlement hygiene", () => {
 
     // A standard sweep must skip the recovery: settling it there would bypass
     // the per-person confirmation gate that RECOVERY batches enforce.
+    await seedSettlementContracts(platformStore, { tenantId: TENANT, personIds: [OWNER] });
     const standard = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });

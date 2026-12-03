@@ -1,16 +1,68 @@
 -- Demo seed for the first PostgreSQL-backed vertical slice.
 -- Fixed UUIDs match apps/api/src/policy-registry.ts and the test fixtures.
 
+
+-- Application role for RLS tests / local API. The role deliberately has
+-- NOBYPASSRLS so tenant policies actually apply.
+DO $role_guard$
+DECLARE
+  app_role record;
+BEGIN
+  SELECT oid, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole,
+         rolreplication, rolbypassrls
+    INTO app_role
+    FROM pg_roles
+   WHERE rolname = 'anari_app';
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION
+      'anari_app role is missing; provision it with a DBA before running seed';
+  END IF;
+
+  IF app_role.rolsuper OR NOT app_role.rolcanlogin
+     OR NOT app_role.rolinherit OR app_role.rolcreatedb
+     OR app_role.rolcreaterole OR app_role.rolreplication
+     OR app_role.rolbypassrls THEN
+    RAISE EXCEPTION
+      'anari_app must be LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; provision it with a DBA before running seed';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_auth_members WHERE member = app_role.oid
+  ) THEN
+    RAISE EXCEPTION
+      'anari_app must not inherit memberships from other PostgreSQL roles';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM pg_db_role_setting setting_row
+      CROSS JOIN LATERAL unnest(setting_row.setconfig) AS config(setting)
+     WHERE setting_row.setrole IN (0, app_role.oid)
+       AND setting_row.setdatabase IN (
+         0,
+         (SELECT db.oid FROM pg_database db WHERE db.datname = current_database())
+       )
+       AND (
+         config.setting LIKE 'app.platform_admin=%'
+         OR config.setting LIKE 'app.tenant_id=%'
+       )
+  )
+  OR NULLIF(current_setting('app.platform_admin', true), '') IS NOT NULL
+  OR NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL THEN
+    RAISE EXCEPTION
+      'anari_app must not inherit persistent app.platform_admin/app.tenant_id defaults from role, database or server settings';
+  END IF;
+END
+$role_guard$;
+
 BEGIN;
 
 INSERT INTO tenants (id, name, slug, default_currency)
 VALUES ('00000000-0000-4000-8000-000000000001', 'Anari Energy Demo', 'anari-energy-demo', 'CNY')
 ON CONFLICT (id) DO NOTHING;
 
--- AUD-017/D-04：演示/试点租户显式开启扩展域（操作者动作；新租户默认 P0-only）。
-UPDATE tenants
-   SET settings = COALESCE(settings, '{}'::jsonb) || '{"modules": ["PAYROLL", "EQUITY", "STRATEGIC_POOL"], "settlementGo": true}'::jsonb
- WHERE id = '00000000-0000-4000-8000-000000000001';
+
 
 INSERT INTO people (id, tenant_id, employee_code, display_name)
 VALUES
@@ -102,15 +154,6 @@ ON CONFLICT (tenant_id, policy_code, version) DO NOTHING;
 
 COMMIT;
 
--- Application role for RLS tests / local API. The role deliberately has
--- NOBYPASSRLS so tenant policies actually apply.
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anari_app') THEN
-    CREATE ROLE anari_app LOGIN PASSWORD 'anari_app' NOBYPASSRLS;
-  END IF;
-END
-$$;
 
 GRANT USAGE ON SCHEMA public TO anari_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anari_app;

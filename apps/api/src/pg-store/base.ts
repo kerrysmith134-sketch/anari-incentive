@@ -15,6 +15,12 @@
 import { randomUUID } from "node:crypto";
 import { type Pool, type PoolClient, type QueryResultRow } from "pg";
 import {
+  assertTenantTransactionHealthy,
+  getTenantTransactionContext,
+  markTenantTransactionFailed,
+  runWithTenantTransactionContext,
+} from "../tenant-transaction-context.js";
+import {
   type CommitmentSnapshot,
   type ContributionClaim,
   type EmployeeConfirmation,
@@ -39,20 +45,52 @@ export class PgStoreBase {
   }
 
   protected async tx<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+    const activeTenantContext = getTenantTransactionContext();
+    if (activeTenantContext) {
+      if (activeTenantContext.tenantId !== this.tenantId) {
+        const error = new Error("TENANT_TRANSACTION_CONTEXT_MISMATCH");
+        markTenantTransactionFailed(error);
+        throw error;
+      }
+      try {
+        assertTenantTransactionHealthy(activeTenantContext);
+        const result = await fn(activeTenantContext.client);
+        assertTenantTransactionHealthy(activeTenantContext);
+        return result;
+      } catch (error) {
+        markTenantTransactionFailed(error);
+        throw error;
+      }
+    }
     const client = await this.pool.connect();
+    let releaseError: Error | undefined;
     try {
-      await client.query("BEGIN");
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+      return await runWithTenantTransactionContext(
         this.tenantId,
-      ]);
-      const result = await fn(client);
-      await client.query("COMMIT");
-      return result;
+        client,
+        async (context) => {
+          await client.query("BEGIN");
+          await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+            this.tenantId,
+          ]);
+          const value = await fn(client);
+          assertTenantTransactionHealthy(context);
+          await client.query("COMMIT");
+          return value;
+        },
+      );
     } catch (error) {
-      await client.query("ROLLBACK");
+      markTenantTransactionFailed(error);
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        releaseError = rollbackError instanceof Error
+          ? rollbackError
+          : new Error("tenant transaction rollback failed");
+      }
       throw error;
     } finally {
-      client.release();
+      client.release(releaseError);
     }
   }
 

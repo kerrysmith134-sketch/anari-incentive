@@ -15,6 +15,8 @@ import {
   createPlatformUserSchema,
   createSubscriptionPlanSchema,
   createTenantInvoiceSchema,
+  createSettlementGoRequestSchema,
+  settlementGoReasonSchema,
   feishuSyncSchema,
   linkPersonUserSchema,
   setPersonManagerSchema,
@@ -24,7 +26,8 @@ import {
 } from "@anari/contracts";
 import { syncFeishuDirectory } from "../../feishu-sync.js";
 import { sha256 } from "@anari/policy-dsl";
-import { requireTenantMember } from "../../http-helpers.js";
+import { ForbiddenError } from "@anari/auth";
+import type { SettlementGoApprovalStage } from "@anari/domain";
 import {
   data,
   errorBody,
@@ -33,8 +36,11 @@ import {
   idOf,
   paramOf,
   isPlatformAdmin,
+  ownPersonId,
   requirePlatformAdmin,
+  requireRoles,
   requireTenantAdmin,
+  requireTenantMember,
 } from "../../http-helpers.js";
 
 export function registerPlatformAdminRoutes(deps: {
@@ -79,6 +85,18 @@ export function registerPlatformAdminRoutes(deps: {
     const tenantId = idOf(request);
     requireTenantAdmin(request, tenantId);
     const body = parse(updateTenantSettingsSchema, request.body);
+    // These capability switches have dedicated, auditable control paths.
+    // Generic tenant settings are intentionally not allowed to self-grant
+    // payroll/strategic-pool modules or formal settlement GO.
+    const protectedSettings = ["settlementGo", "modules"] as const;
+    const attemptedProtectedSettings = protectedSettings.filter((key) =>
+      Object.prototype.hasOwnProperty.call(body, key),
+    );
+    if (attemptedProtectedSettings.length > 0) {
+      throw new ForbiddenError(
+        `protected tenant settings must use dedicated control routes: ${attemptedProtectedSettings.join(", ")}`,
+      );
+    }
     const tenant = await platformStore.getTenant(tenantId);
     const before = (
       tenant.settings as { fieldAccessPolicies?: unknown }
@@ -107,6 +125,108 @@ export function registerPlatformAdminRoutes(deps: {
       });
     }
     return data(updated, request);
+  });
+
+  app.get("/api/v1/platform/tenants/:id/settlement-go", async (request) => {
+    const tenantId = idOf(request);
+    requireTenantMember(request, tenantId);
+    requireRoles(request, "finance", "manager", "legal");
+    const decisions = await platformStore.listSettlementGoDecisions(tenantId);
+    const active = await platformStore.getActiveSettlementGo(tenantId);
+    return data({ active, decisions }, request);
+  });
+
+  app.post("/api/v1/platform/tenants/:id/settlement-go", async (request, reply) => {
+    const tenantId = idOf(request);
+    requireTenantAdmin(request, tenantId);
+    const requester = ownPersonId(request);
+    if (!requester) throw new ForbiddenError("settlement GO requester must have a person identity");
+    const body = parse(createSettlementGoRequestSchema, request.body);
+    const decision = await platformStore.createSettlementGoRequest({
+      tenantId,
+      ...body,
+      requestedBy: requester,
+    });
+    countEvent("settlement_go_requested");
+    return reply.status(201).send(data(decision, request));
+  });
+
+  const resolveGoStage = (request: FastifyRequest): SettlementGoApprovalStage => {
+    const stage = paramOf(request, "stage").toUpperCase();
+    if (stage !== "FINANCE" && stage !== "MANAGEMENT" && stage !== "LEGAL") {
+      throw new ForbiddenError("settlement GO stage must be FINANCE, MANAGEMENT or LEGAL");
+    }
+    const requiredRole = {
+      FINANCE: "finance",
+      MANAGEMENT: "manager",
+      LEGAL: "legal",
+    }[stage];
+    // Do not let the generic admin override satisfy a formal approval stage.
+    if (!(request.authContext?.roles ?? []).includes(requiredRole)) {
+      throw new ForbiddenError(`settlement GO ${stage} stage requires explicit ${requiredRole} role`);
+    }
+    return stage;
+  };
+
+  app.post("/api/v1/platform/tenants/:id/settlement-go/:decisionId/approve/:stage", async (request) => {
+    const tenantId = idOf(request);
+    requireTenantMember(request, tenantId);
+    const stage = resolveGoStage(request);
+    const approvedBy = ownPersonId(request);
+    if (!approvedBy) throw new ForbiddenError("settlement GO approver must have a person identity");
+    const decision = await platformStore.approveSettlementGo({
+      tenantId,
+      decisionId: paramOf(request, "decisionId"),
+      stage,
+      approvedBy,
+    });
+    countEvent(`settlement_go_${stage.toLowerCase()}_approved`);
+    return data(decision, request);
+  });
+
+  app.post("/api/v1/platform/tenants/:id/settlement-go/:decisionId/reject/:stage", async (request) => {
+    const tenantId = idOf(request);
+    requireTenantMember(request, tenantId);
+    const stage = resolveGoStage(request);
+    const rejectedBy = ownPersonId(request);
+    if (!rejectedBy) throw new ForbiddenError("settlement GO reviewer must have a person identity");
+    const body = parse(settlementGoReasonSchema, request.body);
+    const decision = await platformStore.rejectSettlementGo({
+      tenantId,
+      decisionId: paramOf(request, "decisionId"),
+      stage,
+      rejectedBy,
+      reason: body.reason,
+    });
+    countEvent(`settlement_go_${stage.toLowerCase()}_rejected`);
+    return data(decision, request);
+  });
+
+  app.post("/api/v1/platform/tenants/:id/settlement-go/:decisionId/revoke", async (request) => {
+    const tenantId = idOf(request);
+    requireTenantMember(request, tenantId);
+    requireRoles(request, "finance", "manager", "legal");
+    const revokedBy = ownPersonId(request);
+    if (!revokedBy) throw new ForbiddenError("settlement GO revoker must have a person identity");
+    const body = parse(settlementGoReasonSchema, request.body);
+    const decision = await platformStore.revokeSettlementGo({
+      tenantId,
+      decisionId: paramOf(request, "decisionId"),
+      revokedBy,
+      reason: body.reason,
+    });
+    countEvent("settlement_go_revoked");
+    return data(decision, request);
+  });
+
+  app.get("/api/v1/platform/tenants/:id/settlement-go/:decisionId/events", async (request) => {
+    const tenantId = idOf(request);
+    requireTenantMember(request, tenantId);
+    requireRoles(request, "finance", "manager", "legal");
+    return data(
+      await platformStore.listSettlementGoEvents(tenantId, paramOf(request, "decisionId")),
+      request,
+    );
   });
 
   app.post("/api/v1/platform/users", async (request, reply) => {

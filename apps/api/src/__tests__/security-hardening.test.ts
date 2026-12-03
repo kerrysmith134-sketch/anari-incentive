@@ -141,6 +141,39 @@ describe("tenant admin is not a platform operator", () => {
     expect(allUsers.status).toBe(403);
   });
 
+  it("cannot use generic tenant settings to self-grant settlement GO or bypass module controls", async () => {
+    await platformStore.updateTenantSettings({
+      tenantId: TENANT,
+      settings: { settlementGo: false, modules: [] },
+    });
+    const tenantAdmin = buildApp(
+      new Store(TENANT),
+      undefined,
+      authFor(["admin"], OWNER),
+      platformStore,
+    );
+
+    const goEscalation = await call(
+      tenantAdmin,
+      "POST",
+      `/api/v1/platform/tenants/${TENANT}/settings`,
+      { settlementGo: true },
+    );
+    expect(goEscalation.status).toBe(403);
+
+    const moduleEscalation = await call(
+      tenantAdmin,
+      "POST",
+      `/api/v1/platform/tenants/${TENANT}/settings`,
+      { modules: ["PAYROLL", "STRATEGIC_POOL"] },
+    );
+    expect(moduleEscalation.status).toBe(403);
+
+    const unchanged = await platformStore.getTenant(TENANT);
+    expect(unchanged.settings?.settlementGo).toBe(false);
+    expect(unchanged.settings?.modules).toEqual([]);
+  });
+
   it("cannot reset a password for a user outside its tenant", async () => {
     const victim = await platformStore.createTenant({
       name: "Victim Co",
@@ -194,7 +227,7 @@ describe("employee data is not tenant-wide", () => {
       awardType: "MONTHLY_STAR",
       period: "2026-11",
       currency: "CNY",
-      lines: [{ personId: OWNER, amount: "5000" }],
+      lines: [{ personId: OWNER, amount: "5000", legalEntityRef: "ANARI_TEST" }],
     });
     expect(created.status).toBe(201);
     const employee = buildApp(
@@ -447,6 +480,7 @@ describe("decision APIs bind the session actor (NPV2-003 sweep)", () => {
       description: "actor binding",
       rewardAmount: "100",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       createdBy: OWNER,
     });
     // 先把悬赏推进到 SUBMITTED，避免状态守卫（409）抢在身份校验之前。

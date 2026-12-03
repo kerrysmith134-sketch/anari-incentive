@@ -109,6 +109,7 @@ import { adverseActionTransitions, assertTransition } from "@anari/domain";
 import { ConflictError, NotFoundError } from "../../store.js";
 import type { PlatformStore } from "../../platform-store.js";
 import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyReport, iso, isoDate, decimalText, addUtcMonths, computeEquityVesting, money } from "../shared.js";
+import type { SettlementContractCandidate } from "../../settlement-contracts.js";
 import type { SettlementPort } from "../../store-ports.js";
 import type { MemoryPlatformStoreBase, MemoryPlatformStoreBaseShape } from "./base.memory.js";
 
@@ -309,7 +310,7 @@ export function MemorySettlementMixin(Base: abstract new (...args: ConstructorPa
       startDate: string;
       endDate?: string;
       workLocation: string;
-      legalEntity?: string;
+      legalEntity: string;
       currency: string;
       fixedMonthlySalary: string;
       minimumMonthlyWage: string;
@@ -328,6 +329,12 @@ export function MemorySettlementMixin(Base: abstract new (...args: ConstructorPa
       consentSignatureRef: string;
       consentSignedAt?: string;
     }): Promise<EmploymentContract> {
+      const legalEntity = typeof input.legalEntity === "string"
+        ? input.legalEntity.trim()
+        : "";
+      if (!legalEntity) {
+        throw new ConflictError("CONTRACT_LEGAL_ENTITY_REQUIRED");
+      }
       if (!this.tenants.has(input.tenantId)) {
         notFound("Tenant", input.tenantId);
       }
@@ -410,7 +417,7 @@ export function MemorySettlementMixin(Base: abstract new (...args: ConstructorPa
         startDate: input.startDate,
         endDate: input.endDate,
         workLocation: input.workLocation,
-        legalEntity: input.legalEntity,
+        legalEntity,
         currency: input.currency,
         fixedMonthlySalary: formatDecimal(
           parseDecimal(input.fixedMonthlySalary),
@@ -555,6 +562,28 @@ export function MemorySettlementMixin(Base: abstract new (...args: ConstructorPa
         notFound("EmploymentContract", contractId);
       }
       return contract;
+    }
+
+    /** Synchronous in-process snapshot consumed by the Memory IncentiveStore. */
+    listSettlementContractCandidates(
+      tenantId: string,
+      personIds: string[],
+    ): SettlementContractCandidate[] {
+      const selected = new Set(personIds);
+      return [...this.employmentContracts.values()]
+        .filter((contract) =>
+          contract.tenantId === tenantId && selected.has(contract.personId),
+        )
+        .map((contract) => ({
+          id: contract.id,
+          tenantId: contract.tenantId,
+          personId: contract.personId,
+          currency: contract.currency,
+          status: contract.status,
+          startDate: contract.startDate,
+          endDate: contract.endDate,
+          legalEntity: contract.legalEntity,
+        }));
     }
     
     async createPayrollRun(input: {

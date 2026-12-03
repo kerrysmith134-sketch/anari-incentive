@@ -3,6 +3,7 @@ import { DEFAULT_TENANT_ID } from "../store-support.js";
 import { withAppeals } from "./appeals.js";
 import { withAudit } from "./audit.js";
 import { StoreBase } from "./base.js";
+import type { SettlementContractCandidate } from "../settlement-contracts.js";
 import { withCalculation } from "./calculation.js";
 import { withContribution } from "./contribution.js";
 import { withEvaluation } from "./evaluation.js";
@@ -47,7 +48,16 @@ const StoreChain = withAppeals(
 ) as unknown as new (tenantId?: string) => StoreInstance;
 
 export class Store extends StoreChain implements IncentiveStore {
-  constructor(tenantId: string = DEFAULT_TENANT_ID) {
+  constructor(
+    tenantId: string = DEFAULT_TENANT_ID,
+    settlementContractCandidateResolver?: (
+      tenantId: string,
+      personIds: string[],
+    ) => SettlementContractCandidate[],
+  ) {
     super(tenantId);
+    if (settlementContractCandidateResolver) {
+      this.setSettlementContractCandidateResolver(settlementContractCandidateResolver);
+    }
   }
 }

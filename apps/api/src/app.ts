@@ -677,8 +677,6 @@ export function buildApp(
       // AUD-017/D-04：演示租户显式开启扩展域（与 db/seed/001_demo.sql 一致）；
       // 新租户默认 P0-only，由平台管理员按租户开启。
       modules: ["PAYROLL", "EQUITY", "STRATEGIC_POOL"],
-      // D-07：演示租户已获结算 GO（与 db/seed 一致）。
-      settlementGo: true,
       persons: [
         {
           id: "00000000-0000-4000-8000-000000000001",
@@ -700,6 +698,14 @@ export function buildApp(
   }),
   options: BuildAppOptions = {},
 ): FastifyInstance {
+  // Keep direct in-memory application/test construction consistent with the
+  // server factory: contract candidates are resolved from this tenant's
+  // platform store, never from caller-supplied legal entity values.
+  if (storeOrResolver instanceof Store && platformStore instanceof MemoryPlatformStore) {
+    storeOrResolver.setSettlementContractCandidateResolver((tenantId, personIds) =>
+      platformStore.listSettlementContractCandidates(tenantId, personIds),
+    );
+  }
   const app = Fastify({
     logger: process.env.LOG_LEVEL
       ? { level: process.env.LOG_LEVEL }

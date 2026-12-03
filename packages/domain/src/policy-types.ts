@@ -848,6 +848,8 @@ export interface IncentiveAwardLine {
   personId: UUID;
   amount: DecimalString;
   currency: string;
+  /** 法定实体归属；历史未绑定行保持 undefined 并在正式支付/导出时拒绝。 */
+  legalEntityRef?: string;
   sourceRecordId?: UUID;
   sourceLineRef?: string;
   note?: string;

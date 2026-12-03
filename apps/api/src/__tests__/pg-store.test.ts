@@ -13,8 +13,11 @@ import {
   PgOutboxSource,
 } from "@anari/agent-persistence";
 import { createAgentContext } from "../agent-context.js";
-import { createPlatformPool } from "../platform-pool.js";
+import type { AgentSkill, AgentTool } from "@anari/agent-runtime";
+import { createPlatformPool, createSettlementExecutionPool } from "../platform-pool.js";
 import { PgPlatformStore } from "../platform-store.js";
+import { PgPlatformStoreBase } from "../adapters/postgres/base.postgres.js";
+import { PgStoreBase } from "../pg-store/base.js";
 import { calculatePayroll } from "../payroll.js";
 import { PgStore, DEMO_TENANT_ID } from "../pg-store.js";
 import { REFERENCE_POLICY_ID } from "../policy-registry.js";
@@ -37,9 +40,35 @@ const TEST_APPLICABILITY = {
 const databaseUrl = process.env.DATABASE_URL;
 const describePg = databaseUrl ? describe : describe.skip;
 
+class PgPlatformTransactionProbe extends PgPlatformStoreBase {
+  runTenant<T>(
+    tenantId: string,
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    return this.transactionFor(tenantId, operation);
+  }
+}
+
+class PgStoreTransactionProbe extends PgStoreBase {
+  run<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
+    return this.tx(operation);
+  }
+
+  createPerson(personId: string, employeeCode: string): Promise<void> {
+    return this.tx(async (client) => {
+      await client.query(
+        `INSERT INTO people (id, tenant_id, employee_code, display_name)
+         VALUES ($1,$2,$3,'Transaction context probe')`,
+        [personId, this.tenantId, employeeCode],
+      );
+    });
+  }
+}
+
 describePg("PgStore vertical slice", () => {
   const pool = new Pool({ connectionString: databaseUrl });
   const platformPool = createPlatformPool(databaseUrl);
+  const settlementExecutionPool = createSettlementExecutionPool(databaseUrl);
   const store = new PgStore(pool);
   /** anari_app 角色（NOBYPASSRLS）：用于 RLS/触发器/权限的负向验证。 */
   const appPool = new Pool({
@@ -71,8 +100,138 @@ describePg("PgStore vertical slice", () => {
   afterAll(async () => {
     await pool.end();
     await platformPool.end();
+    await settlementExecutionPool.end();
     await appPool.end();
   });
+
+  it("shares the settlement execution client with PgStore tenant transactions", async () => {
+    const authorizationStore = new PgPlatformTransactionProbe(
+      settlementExecutionPool,
+      settlementExecutionPool,
+    );
+    const incentiveStore = new PgStoreTransactionProbe(
+      pool,
+      DEMO_TENANT_ID,
+    );
+    const temporaryTable = `tenant_tx_probe_${randomUUID().replace(/-/g, "")}`;
+
+    await authorizationStore.runTenant(DEMO_TENANT_ID, async (authorizationClient) => {
+      const { rows: pidRows } = await authorizationClient.query(
+        "SELECT pg_backend_pid() AS pid",
+      );
+      const authorizationPid = Number(pidRows[0]?.pid);
+      await authorizationClient.query(
+        `CREATE TEMP TABLE ${temporaryTable} (value text NOT NULL) ON COMMIT DROP`,
+      );
+
+      await incentiveStore.run(async (businessClient) => {
+        expect(businessClient).toBe(authorizationClient);
+        const { rows } = await businessClient.query(
+          "SELECT pg_backend_pid() AS pid",
+        );
+        expect(Number(rows[0]?.pid)).toBe(authorizationPid);
+        await businessClient.query(
+          `INSERT INTO ${temporaryTable} (value) VALUES ('same-transaction')`,
+        );
+      });
+
+      const { rows } = await authorizationClient.query(
+        `SELECT value FROM ${temporaryTable}`,
+      );
+      expect(rows).toEqual([{ value: "same-transaction" }]);
+    });
+  });
+
+  it("does not commit an incentive write after the GO lock connection is terminated", async () => {
+    const authorizationStore = new PgPlatformTransactionProbe(
+      settlementExecutionPool,
+      settlementExecutionPool,
+    );
+    const incentiveStore = new PgStoreTransactionProbe(
+      pool,
+      DEMO_TENANT_ID,
+    );
+    const personId = randomUUID();
+    const employeeCode = `TX-${randomUUID().slice(0, 12)}`;
+
+    await expect(
+      authorizationStore.runTenant(DEMO_TENANT_ID, async (authorizationClient) => {
+        const { rows } = await authorizationClient.query(
+          "SELECT pg_backend_pid() AS pid",
+        );
+        const authorizationPid = Number(rows[0]?.pid);
+        const terminated = await pool.query(
+          "SELECT pg_terminate_backend($1) AS terminated",
+          [authorizationPid],
+        );
+        expect(terminated.rows[0]?.terminated).toBe(true);
+
+        // If PgStore opens its own connection here, this insert would commit
+        // after PostgreSQL has released the terminated authorization backend's row locks.
+        await incentiveStore.createPerson(personId, employeeCode);
+      }),
+    ).rejects.toThrow();
+
+    const persisted = await pool.query(
+      "SELECT id FROM people WHERE tenant_id=$1 AND id=$2",
+      [DEMO_TENANT_ID, personId],
+    );
+    expect(persisted.rowCount).toBe(0);
+  });
+
+  async function ensureSettlementContractSources(): Promise<void> {
+    const platform = new PgPlatformStore(platformPool);
+    const cycle = await withTenantContext(DEMO_TENANT_ID, async (client) => {
+      const result = await client.query<{ starts_at: string | Date; ends_at: string | Date }>(
+        `SELECT starts_at, ends_at
+           FROM evaluation_cycles
+          WHERE tenant_id=$1 AND id=$2`,
+        [DEMO_TENANT_ID, CYCLE],
+      );
+      return result.rows[0];
+    });
+    if (!cycle) throw new Error("PG settlement test cycle is missing from the tenant-visible context");
+    const utcDay = (value: string | Date) => new Date(value).toISOString().slice(0, 10);
+    const cycleStartDay = utcDay(cycle.starts_at);
+    const cycleEndDay = utcDay(cycle.ends_at);
+    const existing = await platform.listEmploymentContracts(DEMO_TENANT_ID);
+    for (const personId of [OWNER, MEMBER]) {
+      const matches = existing.filter((contract) => {
+        const startDay = utcDay(contract.startDate);
+        const endDay = contract.endDate ? utcDay(contract.endDate) : "9999-12-31";
+        return contract.tenantId === DEMO_TENANT_ID &&
+          contract.personId === personId &&
+          contract.status === "ACTIVE" &&
+          contract.currency.toUpperCase() === "CNY" &&
+          startDay <= cycleStartDay &&
+          endDay >= cycleEndDay;
+      });
+      if (matches.length > 1) {
+        throw new Error(`PG test fixture has ambiguous employment contracts for ${personId}`);
+      }
+      if (matches.length === 1) continue;
+      await platform.createEmploymentContract({
+        tenantId: DEMO_TENANT_ID,
+        personId,
+        contractCode: `PG-SETTLEMENT-${personId.slice(-4)}-${randomUUID().slice(0, 8)}`,
+        employmentType: "FULL_TIME",
+        startDate: "2000-01-01",
+        workLocation: "Shanghai",
+        legalEntity: "N-Perform Test Entity",
+        currency: "CNY",
+        fixedMonthlySalary: "10000",
+        minimumMonthlyWage: "2360",
+        taxRate: "0",
+        socialInsuranceRate: "0",
+        deductionCapRate: "0.5",
+        variableShareCapRate: "0.5",
+        deductionOrder: ["RECOVERY", "REVERSAL", "ADJUSTMENT", "OTHER"],
+        deductionTypeCaps: {},
+        smoothingThresholdRate: "0.5",
+        consentSignatureRef: `PG-SETTLEMENT-CONSENT-${randomUUID()}`,
+      });
+    }
+  }
 
   async function acceptedWorkPackage() {
     const wp = await store.createWorkPackage({
@@ -205,6 +364,7 @@ describePg("PgStore vertical slice", () => {
       ),
     ).toBe(true);
 
+    await ensureSettlementContractSources();
     const settlement = await store.createSettlementBatch({ cycleId: CYCLE });
     expect(settlement.totalAmount).toBe("2000");
     expect(settlement.lineCount).toBe(3);
@@ -346,10 +506,16 @@ describePg("PgStore vertical slice", () => {
     expect(ledger.every((entry) => entry.status === "LOCKED")).toBe(true);
     expect(await store.verifyLedger()).toBe(true);
 
+    await ensureSettlementContractSources();
     const batch = await store.createSettlementBatch({ cycleId: CYCLE });
     expect(batch.status).toBe("DRAFT");
     expect(batch.lineCount).toBe(2);
     expect(batch.totalAmount).toBe("5000");
+    const batchLines = batch.lines ?? [];
+    expect(batchLines).toHaveLength(2);
+    expect(batchLines.every((line) =>
+      Boolean(line.contractId) && line.legalEntityRef === "N-Perform Test Entity",
+    )).toBe(true);
 
     expect(
       (
@@ -380,6 +546,26 @@ describePg("PgStore vertical slice", () => {
         })
       ).batch.status,
     ).toBe("LOCKED");
+    const immutableSourceLine = batchLines[0]!;
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, async (client) => {
+        await client.query(
+          `UPDATE settlement_lines
+              SET legal_entity_ref='TAMPERED_ENTITY'
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, immutableSourceLine.id],
+        );
+      }),
+    ).rejects.toThrow("SETTLEMENT_LINE_SOURCE_IMMUTABLE");
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, async (client) => {
+        await client.query(
+          `DELETE FROM settlement_lines
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, immutableSourceLine.id],
+        );
+      }),
+    ).rejects.toThrow("SETTLEMENT_LINE_SOURCE_IMMUTABLE");
     const exported = await store.commandSettlementBatch(batch.id, {
       command: "EXPORT",
     });
@@ -610,6 +796,7 @@ describePg("PgStore vertical slice", () => {
     });
     await store.approveRun(run.id);
     await store.lockRun(run.id, "LOCK_CALCULATION");
+    await ensureSettlementContractSources();
     const standard = await store.createSettlementBatch({ cycleId: CYCLE });
     expect(standard.kind).toBe("STANDARD");
     const ownerEntry = (await store.listLedger()).find(
@@ -745,9 +932,12 @@ describePg("PgStore vertical slice", () => {
         independentRationale: "先独立判断：证据覆盖充分",
         evidenceOpened: 1,
         rationale: "Reviewed",
+        reviewStartedAt: "2026-10-10T09:10:00.000Z",
         // D-03：0 分为 ASSESSED 结论（本用例验证乘数下限）。
         dimensionStates: { QUALITY: "ASSESSED" },
       });
+      const persisted = await store.getEvaluationDecision(result.decision!.id);
+      expect(persisted.reviewStartedAt).toBe("2026-10-10T09:10:00.000Z");
       return result.decision!.id;
     }
     const ownerDecision = await decision(OWNER, 5);
@@ -1362,43 +1552,197 @@ evidenceOpened: 1,rationale: "Self",
     expect(reclaimed?.leaseOwner).toBe(other);
   });
 
-  it("recovers expired leases and re-queues interrupted RUNNING tasks (NPV2-018)", async () => {
+  it("allows only one concurrent T3 approval to execute a write", async () => {
+    let toolExecutions = 0;
+    const writeTool: AgentTool = {
+      name: "concurrent_approval_write",
+      riskTier: "T3",
+      access: "WRITE",
+      description: "test write protected by human approval CAS",
+      contract: { scope: "concurrency-test", sideEffect: true },
+      async execute() {
+        toolExecutions += 1;
+        return { committed: true };
+      },
+    };
+    const skill: AgentSkill = {
+      name: "CONCURRENT_APPROVAL",
+      async observe() {
+        return [{
+          code: "APPROVAL_REQUIRED",
+          severity: "WARNING",
+          subjectType: "TEST",
+          subjectId: "approval-cas",
+          message: "manual approval required",
+        }];
+      },
+      plan() {
+        return [{
+          id: randomUUID(),
+          tool: writeTool.name,
+          riskTier: "T3",
+          targetType: "TEST",
+          targetId: "approval-cas",
+          description: "execute the protected write",
+          payload: {},
+          requiresApproval: true,
+        }];
+      },
+    };
+    const repository = new PgAgentTaskRepository(pool, DEMO_TENANT_ID);
+    const seedRuntime = new AgentRuntime(
+      createAgentContext(store),
+      [writeTool],
+      { CONCURRENT_APPROVAL: skill },
+      { actor: "api", requireApprovalAtOrAbove: "T3", repository, stepRepository: repository },
+    );
+    const task = await seedRuntime.enqueue({
+      tenantId: DEMO_TENANT_ID,
+      agentType: "CONCURRENT_APPROVAL",
+      triggerType: "MANUAL",
+      idempotencyKey: `pg-concurrent-approval-${Date.now()}`,
+      actorRole: "ACTOR",
+    });
+    const waiting = await seedRuntime.run(task.id);
+    expect(waiting.status).toBe("WAITING_APPROVAL");
+    const action = waiting.actions[0]!;
+    expect(waiting.results.find((result) => result.actionId === action.id)?.status)
+      .toBe("PENDING_APPROVAL");
+
+    // Load the same version in two independent API runtimes before racing.
+    const runtimeA = new AgentRuntime(
+      createAgentContext(store),
+      [writeTool],
+      { CONCURRENT_APPROVAL: skill },
+      { actor: "api-a", requireApprovalAtOrAbove: "T3", repository: new PgAgentTaskRepository(pool, DEMO_TENANT_ID), stepRepository: new PgAgentTaskRepository(pool, DEMO_TENANT_ID) },
+    );
+    const runtimeB = new AgentRuntime(
+      createAgentContext(store),
+      [writeTool],
+      { CONCURRENT_APPROVAL: skill },
+      { actor: "api-b", requireApprovalAtOrAbove: "T3", repository: new PgAgentTaskRepository(pool, DEMO_TENANT_ID), stepRepository: new PgAgentTaskRepository(pool, DEMO_TENANT_ID) },
+    );
+    await Promise.all([runtimeA.list(), runtimeB.list()]);
+
+    const results = await Promise.allSettled([
+      runtimeA.approve(task.id, action.id, OWNER),
+      runtimeB.approve(task.id, action.id, ADJUDICATOR),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect(toolExecutions).toBe(1);
+
+    const finalTask = (await repository.load()).tasks.find((candidate) => candidate.id === task.id)!;
+    expect(finalTask.status).toBe("SUCCEEDED");
+    expect(finalTask.results.find((result) => result.actionId === action.id)?.status)
+      .toBe("EXECUTED");
+  });
+
+  it("requeues safe expired tasks but blocks uncertain tool outcomes (NPV2-018)", async () => {
     const repository = new PgAgentTaskRepository(pool, DEMO_TENANT_ID);
     const runtime = new AgentRuntime(
       createAgentContext(store),
       createDefaultTools(),
       createDefaultSkills(),
-      { actor: "test", repository },
+      { actor: "test", repository, stepRepository: repository },
     );
-    const task = await runtime.enqueue({
+    const stamp = Date.now();
+    const safeTask = await runtime.enqueue({
       tenantId: DEMO_TENANT_ID,
       agentType: "EVIDENCE_GAP",
       triggerType: "MANUAL",
-      idempotencyKey: `pg-agent-lease-${Date.now()}`,
+      idempotencyKey: `pg-agent-lease-safe-${stamp}`,
       actorRole: "READER",
     });
-    const claimed = await repository.claimNextReadyTask({
-      workerId: "dead-worker",
-      leaseMs: 50,
+    const uncertainTask = await runtime.enqueue({
+      tenantId: DEMO_TENANT_ID,
+      agentType: "EVIDENCE_GAP",
+      triggerType: "MANUAL",
+      idempotencyKey: `pg-agent-lease-uncertain-${stamp}`,
+      actorRole: "ACTOR",
     });
-    expect(claimed?.id).toBe(task.id);
+    const approvalTask = await runtime.enqueue({
+      tenantId: DEMO_TENANT_ID,
+      agentType: "EVIDENCE_GAP",
+      triggerType: "MANUAL",
+      idempotencyKey: `pg-agent-lease-approval-${stamp}`,
+      actorRole: "ACTOR",
+    });
+    const now = new Date().toISOString();
+    await repository.appendStep({
+      id: randomUUID(), tenantId: DEMO_TENANT_ID, taskId: safeTask.id,
+      stepIndex: 0, kind: "EXECUTE", status: "RUNNING", attempts: 1,
+      startedAt: now, createdAt: now, updatedAt: now,
+    });
+    await repository.appendStep({
+      id: randomUUID(), tenantId: DEMO_TENANT_ID, taskId: uncertainTask.id,
+      stepIndex: 0, kind: "EXECUTE", status: "RUNNING", attempts: 1,
+      startedAt: now, createdAt: now, updatedAt: now,
+    });
 
-    // 模拟 worker 领取后开始执行但崩溃在 RUNNING。
-    await pool.query(
-      `UPDATE agent_tasks SET status = 'RUNNING'
-        WHERE tenant_id = $1 AND id = $2`,
-      [DEMO_TENANT_ID, task.id],
+    await withTenantContext(DEMO_TENANT_ID, (client) =>
+      client.query(
+        `UPDATE agent_tasks
+            SET status = 'RUNNING', lease_owner = 'dead-worker',
+                lease_until = now() - interval '1 second'
+          WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+        [DEMO_TENANT_ID, [safeTask.id, uncertainTask.id]],
+      ),
     );
-    // 等租约过期。
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await withTenantContext(DEMO_TENANT_ID, (client) =>
+      client.query(
+        `UPDATE agent_tasks
+            SET status = 'WAITING_APPROVAL', updated_at = now() - interval '30 minutes'
+          WHERE tenant_id = $1 AND id = $2`,
+        [DEMO_TENANT_ID, approvalTask.id],
+      ),
+    );
+    await repository.recordToolInvocation({
+      id: randomUUID(),
+      tenantId: DEMO_TENANT_ID,
+      taskId: approvalTask.id,
+      actionId: randomUUID(),
+      tool: "create_todo",
+      riskTier: "T1",
+      status: "EXECUTED",
+      inputHash: `sha256:${"b".repeat(64)}`,
+      retries: 0,
+      executedBy: "api",
+      createdAt: new Date().toISOString(),
+    });
+    await repository.recordToolInvocation({
+      id: randomUUID(),
+      tenantId: DEMO_TENANT_ID,
+      taskId: uncertainTask.id,
+      actionId: randomUUID(),
+      tool: "notify_owner",
+      riskTier: "T1",
+      status: "PENDING",
+      inputHash: `sha256:${"a".repeat(64)}`,
+      retries: 0,
+      executedBy: "dead-worker",
+      createdAt: new Date().toISOString(),
+    });
 
     const recovered = await repository.recoverExpiredLeases();
-    expect(recovered).toBeGreaterThanOrEqual(1);
+    expect(recovered).toBeGreaterThanOrEqual(2);
     const reloaded = await repository.load();
-    const restored = reloaded.tasks.find((t) => t.id === task.id)!;
-    expect(restored.status).toBe("QUEUED");
-    expect(restored.leaseOwner).toBeUndefined();
-    expect(restored.leaseUntil).toBeUndefined();
+    const safe = reloaded.tasks.find((t) => t.id === safeTask.id)!;
+    const blocked = reloaded.tasks.find((t) => t.id === uncertainTask.id)!;
+    expect(safe.status).toBe("QUEUED");
+    expect(safe.leaseOwner).toBeUndefined();
+    expect(safe.leaseUntil).toBeUndefined();
+    expect(blocked.status).toBe("BLOCKED");
+    expect(blocked.output?.recoveryState).toBe("ACTION_OUTCOME_UNKNOWN");
+    expect(blocked.output?.requiresHumanReconciliation).toBe(true);
+    expect(blocked.output?.unresolvedToolInvocationCount).toBe(1);
+    const safeSteps = await repository.listSteps(safeTask.id);
+    const blockedSteps = await repository.listSteps(uncertainTask.id);
+    expect(safeSteps[0]?.status).toBe("PENDING");
+    expect(blockedSteps[0]?.status).toBe("FAILED");
+    expect(blockedSteps[0]?.error).toBe("AGENT_ACTION_OUTCOME_UNKNOWN");
+    const approval = reloaded.tasks.find((t) => t.id === approvalTask.id)!;
+    expect(approval.status).toBe("WAITING_APPROVAL");
   });
 
   it("rejects stale writes via version CAS (NPV2-018)", async () => {
@@ -3241,9 +3585,26 @@ evidenceOpened: 1,rationale: "Self",
 
   it("tracks equity vesting and exercises", async () => {
     const platform = new PgPlatformStore(platformPool);
+    await expect(
+      platform.createEquityGrant({
+        tenantId: DEMO_TENANT_ID,
+        personId: OWNER,
+        grantCode: `PG-EQ-MISSING-ENTITY-${Date.now()}`,
+        grantType: "OPTION",
+        totalUnits: "1000",
+        strikePrice: "1",
+        currency: "CNY",
+        grantDate: "2025-01-01T00:00:00Z",
+        vestingStart: "2025-01-01T00:00:00Z",
+        cliffMonths: 0,
+        vestingMonths: 12,
+      } as never),
+    ).rejects.toThrow("EQUITY_GRANT_LEGAL_ENTITY_REQUIRED");
+
     const grant = await platform.createEquityGrant({
       tenantId: DEMO_TENANT_ID,
       personId: OWNER,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
       grantCode: `PG-EQ-${Date.now()}`,
       grantType: "OPTION",
       totalUnits: "10000",
@@ -3281,9 +3642,23 @@ evidenceOpened: 1,rationale: "Self",
       approvedBy: ADJUDICATOR,
     });
     expect(approved.status).toBe("APPROVED");
+    await expect(
+      platform.settleEquityExercise({
+        tenantId: DEMO_TENANT_ID,
+        exerciseId: exercise.id,
+        expectedCurrency: "EUR",
+        expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+      }),
+    ).rejects.toThrow("EQUITY_EXERCISE_SCOPE_CHANGED");
+    expect(
+      (await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id)).status,
+    ).toBe("APPROVED");
+
     const settled = await platform.settleEquityExercise({
       tenantId: DEMO_TENANT_ID,
       exerciseId: exercise.id,
+      expectedCurrency: "CNY",
+      expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
     });
     expect(settled.status).toBe("SETTLED");
     expect(
@@ -3293,17 +3668,136 @@ evidenceOpened: 1,rationale: "Self",
     ).toEqual([exercise.id]);
   });
 
+  it("persists and enforces immutable legal-entity ownership on award lines", async () => {
+    const platform = new PgPlatformStore(platformPool);
+    const batchNo = `PG-AWARD-ENTITY-${Date.now()}`;
+
+    await expect(platform.createIncentiveAwardBatch({
+      tenantId: DEMO_TENANT_ID,
+      batchNo: `${batchNo}-BLANK`,
+      awardType: "MONTHLY_STAR",
+      period: "2026-11",
+      currency: "CNY",
+      createdBy: ADJUDICATOR,
+      lines: [{
+        personId: MEMBER,
+        amount: "100",
+        legalEntityRef: "   ",
+      }],
+    })).rejects.toThrow("AWARD_LINE_LEGAL_ENTITY_REQUIRED");
+
+    const batch = await platform.createIncentiveAwardBatch({
+      tenantId: DEMO_TENANT_ID,
+      batchNo,
+      awardType: "MONTHLY_STAR",
+      period: "2026-11",
+      currency: "CNY",
+      createdBy: ADJUDICATOR,
+      lines: [{
+        personId: MEMBER,
+        amount: "100",
+        legalEntityRef: "ANARI_PG_AWARD_ENTITY",
+      }],
+    });
+    const line = batch.lines[0]!;
+    expect(line.legalEntityRef).toBe("ANARI_PG_AWARD_ENTITY");
+
+    // Database guard rejects new unbound lines even when SQL bypasses the API adapter.
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `INSERT INTO incentive_award_lines
+             (id, tenant_id, batch_id, person_id, amount, currency, legal_entity_ref)
+           VALUES
+             ('00000000-0000-4000-8000-0000000000d9', $1, $2, $3, '1', 'CNY', NULL)`,
+          [DEMO_TENANT_ID, batch.id, MEMBER],
+        ),
+      ),
+    ).rejects.toThrow(/AWARD_LINE_LEGAL_ENTITY_REQUIRED/);
+
+    // A valid source binding is immutable under direct SQL as well.
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE incentive_award_lines
+              SET legal_entity_ref = 'ANARI_OTHER_ENTITY'
+            WHERE tenant_id = $1 AND batch_id = $2 AND id = $3`,
+          [DEMO_TENANT_ID, batch.id, line.id],
+        ),
+      ),
+    ).rejects.toThrow(/AWARD_LINE_LEGAL_ENTITY_IMMUTABLE/);
+
+    await platform.commandIncentiveAwardBatch({
+      tenantId: DEMO_TENANT_ID,
+      batchId: batch.id,
+      command: "SUBMIT",
+      actorPersonId: ADJUDICATOR,
+    });
+
+    // After submission, direct SQL cannot change amounts or membership.
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE incentive_award_lines
+              SET amount = 200
+            WHERE tenant_id = $1 AND batch_id = $2 AND id = $3`,
+          [DEMO_TENANT_ID, batch.id, line.id],
+        ),
+      ),
+    ).rejects.toThrow(/AWARD_LINE_BATCH_IMMUTABLE/);
+
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `INSERT INTO incentive_award_lines
+             (id, tenant_id, batch_id, person_id, amount, currency, legal_entity_ref)
+           VALUES
+             ('00000000-0000-4000-8000-0000000000da', $1, $2, $3, '1', 'CNY', 'ANARI_PG_AWARD_ENTITY')`,
+          [DEMO_TENANT_ID, batch.id, MEMBER],
+        ),
+      ),
+    ).rejects.toThrow(/AWARD_LINE_BATCH_IMMUTABLE/);
+
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          "DELETE FROM incentive_award_lines WHERE tenant_id=$1 AND batch_id=$2 AND id=$3",
+          [DEMO_TENANT_ID, batch.id, line.id],
+        ),
+      ),
+    ).rejects.toThrow(/AWARD_LINE_BATCH_IMMUTABLE/);
+  });
+
   it("runs the bounty lifecycle", async () => {
     const platform = new PgPlatformStore(platformPool);
+    await expect(platform.createBounty({
+      tenantId: DEMO_TENANT_ID,
+      title: "PG blank entity bounty",
+      description: "Adapter rejects missing source ownership",
+      rewardAmount: "5000",
+      currency: "CNY",
+      legalEntityRef: "   ",
+      createdBy: ADJUDICATOR,
+    })).rejects.toThrow("BOUNTY_LEGAL_ENTITY_REQUIRED");
     const bounty = await platform.createBounty({
       tenantId: DEMO_TENANT_ID,
       title: "PG evidence cleanup",
       description: "Close missing evidence",
       rewardAmount: "5000",
       currency: "CNY",
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
       createdBy: ADJUDICATOR,
     });
     expect(bounty.status).toBe("OPEN");
+    expect(bounty.legalEntityRef).toBe("ANARI_PG_TEST_ENTITY");
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          "UPDATE bounties SET legal_entity_ref=$3 WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, bounty.id, "ANARI_OTHER_ENTITY"],
+        ),
+      ),
+    ).rejects.toThrow(/BOUNTY_LEGAL_ENTITY_IMMUTABLE/);
     const claimed = await platform.claimBounty({
       tenantId: DEMO_TENANT_ID,
       bountyId: bounty.id,
@@ -3344,6 +3838,7 @@ evidenceOpened: 1,rationale: "Self",
       tenantId: DEMO_TENANT_ID,
       personId: OWNER,
       contractCode: `PG-CT-${Date.now()}`,
+      legalEntity: "ANARI_PG_TEST_ENTITY",
       employmentType: "FULL_TIME",
       startDate: "2025-01-01T00:00:00Z",
       workLocation: "Shanghai",
@@ -3390,6 +3885,55 @@ evidenceOpened: 1,rationale: "Self",
       totalNet: calculation.totalNet,
       blockedCount: calculation.blockedCount,
     });
+
+    // A payroll recalculation must not replace the contract/source membership
+    // after the GO resolver has locked the payroll run and captured its scope.
+    const payrollScopeLock = new PgPlatformTransactionProbe(
+      settlementExecutionPool,
+      settlementExecutionPool,
+    );
+    let signalLocked!: () => void;
+    let releaseLock!: () => void;
+    const locked = new Promise<void>((resolve) => { signalLocked = resolve; });
+    const hold = new Promise<void>((resolve) => { releaseLock = resolve; });
+    const scopeTransaction = payrollScopeLock.runTenant(DEMO_TENANT_ID, async () => {
+      const snapshot = await platform.getPayrollRun(
+        DEMO_TENANT_ID,
+        run.id,
+        { lockForUpdate: true },
+      );
+      expect(snapshot.lines?.map((line) => line.contractId)).toEqual(
+        calculated.lines?.map((line) => line.contractId),
+      );
+      signalLocked();
+      await hold;
+    });
+    await locked;
+    let recalculationFinishedBeforeGoCommit = false;
+    let recalculationError: unknown;
+    const concurrentRecalculation = platform.savePayrollCalculation({
+      tenantId: DEMO_TENANT_ID,
+      runId: run.id,
+      lines: calculation.lines,
+      totalGross: calculation.totalGross,
+      totalDeductions: calculation.totalDeductions,
+      totalTax: calculation.totalTax,
+      totalSocialInsurance: calculation.totalSocialInsurance,
+      totalNet: calculation.totalNet,
+      blockedCount: calculation.blockedCount,
+    }).then(() => {
+      recalculationFinishedBeforeGoCommit = true;
+    }).catch((error: unknown) => {
+      recalculationError = error;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const wasBlockedByGoScopeLock = !recalculationFinishedBeforeGoCommit;
+    releaseLock();
+    await scopeTransaction;
+    await concurrentRecalculation;
+    if (recalculationError) throw recalculationError;
+    expect(wasBlockedByGoScopeLock).toBe(true);
+
     expect(calculated.status).toBe("CALCULATED");
     expect(calculated.lines?.length).toBe(calculation.lines.length);
     expect(calculated.lines?.[0]?.variableShareCapRate).toBe("1");
@@ -3467,6 +4011,100 @@ evidenceOpened: 1,rationale: "Self",
     );
     expect(history).toHaveLength(1);
     expect(history[0]?.consentSignatureRef).toBe("PG-ESIGN-2");
+  });
+
+  it("freezes payroll and equity payout source legal entities at the database layer", async () => {
+    const platform = new PgPlatformStore(platformPool);
+
+    await expect(
+      platform.createEmploymentContract({
+        tenantId: DEMO_TENANT_ID,
+        personId: OWNER,
+        contractCode: `PG-ENTITY-BLANK-${Date.now()}`,
+        employmentType: "FULL_TIME",
+        startDate: "2025-01-01T00:00:00Z",
+        workLocation: "Shanghai",
+        legalEntity: "   ",
+        currency: "CNY",
+        fixedMonthlySalary: "8000",
+        minimumMonthlyWage: "2690",
+        taxRate: "0.1",
+        socialInsuranceRate: "0.05",
+        deductionCapRate: "0.2",
+        variableShareCapRate: "1",
+        deductionOrder: ["RECOVERY", "REVERSAL", "ADJUSTMENT", "OTHER"],
+        deductionTypeCaps: {},
+        smoothingThresholdRate: "1",
+        consentSignatureRef: "PG-ENTITY-BLANK-ESIGN",
+      }),
+    ).rejects.toThrow("CONTRACT_LEGAL_ENTITY_REQUIRED");
+
+    const contract = await platform.createEmploymentContract({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      contractCode: `PG-ENTITY-LOCK-${Date.now()}`,
+      employmentType: "FULL_TIME",
+      startDate: "2025-01-01T00:00:00Z",
+      workLocation: "Shanghai",
+      legalEntity: "ANARI_PG_ENTITY_LOCK",
+      currency: "CNY",
+      fixedMonthlySalary: "8000",
+      minimumMonthlyWage: "2690",
+      taxRate: "0.1",
+      socialInsuranceRate: "0.05",
+      deductionCapRate: "0.2",
+      variableShareCapRate: "1",
+      deductionOrder: ["RECOVERY", "REVERSAL", "ADJUSTMENT", "OTHER"],
+      deductionTypeCaps: {},
+      smoothingThresholdRate: "1",
+      consentSignatureRef: "PG-ENTITY-LOCK-ESIGN",
+    });
+
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, async (client) => {
+        await client.query(
+          `UPDATE employment_contracts
+              SET legal_entity='ANARI_PG_ENTITY_CHANGED'
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, contract.id],
+        );
+      }),
+    ).rejects.toMatchObject({ code: "23514" });
+
+    const grant = await platform.createEquityGrant({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      grantCode: `PG-ENTITY-LOCK-EQ-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "1000",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 12,
+      vestingMonths: 48,
+      legalEntityRef: "ANARI_PG_ENTITY_LOCK",
+    });
+
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, async (client) => {
+        await client.query(
+          `UPDATE equity_grants
+              SET legal_entity_ref='ANARI_PG_ENTITY_CHANGED'
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, grant.id],
+        );
+      }),
+    ).rejects.toMatchObject({ code: "23514" });
+
+    expect(
+      (await platform.getEmploymentContract(DEMO_TENANT_ID, contract.id))
+        .legalEntity,
+    ).toBe("ANARI_PG_ENTITY_LOCK");
+    expect(
+      (await platform.getEquityGrant(DEMO_TENANT_ID, grant.id))
+        .legalEntityRef,
+    ).toBe("ANARI_PG_ENTITY_LOCK");
   });
 
   it("persists a human adverse-action lifecycle", async () => {
@@ -4029,6 +4667,7 @@ evidenceOpened: 1,rationale: "Self",
       tenantId: DEMO_TENANT_ID,
       personId: OWNER,
       contractCode: `PG-FUTURE-${Date.now()}`,
+      legalEntity: "ANARI_PG_TEST_ENTITY",
       employmentType: "FULL_TIME",
       startDate: "2025-01-01T00:00:00Z",
       workLocation: "Shanghai",
@@ -4260,6 +4899,7 @@ evidenceOpened: 1,rationale: "Self",
       tenantId: DEMO_TENANT_ID,
       personId: OWNER,
       contractCode: `PG-ESIGN-${Date.now()}`,
+      legalEntity: "ANARI_PG_TEST_ENTITY",
       employmentType: "FULL_TIME",
       startDate: "2025-01-01T00:00:00Z",
       workLocation: "Shanghai",
@@ -5229,4 +5869,470 @@ evidenceOpened: 1,rationale: "Self",
       }
     });
   });
+});
+
+describePg("PgPlatformStore D-07 settlement GO", () => {
+  const goPool = createPlatformPool(databaseUrl);
+  const platformStore = new PgPlatformStore(goPool);
+
+  async function withGoTenantContext<T>(
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await goPool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+        DEMO_TENANT_ID,
+      ]);
+      const result = await operation(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  afterAll(async () => {
+    await goPool.end();
+  });
+
+  it("persists, verifies, revokes and protects the complete GO event chain", async () => {
+    const suffix = randomUUID();
+    const makePerson = (code: string) =>
+      platformStore.createPerson({
+        tenantId: DEMO_TENANT_ID,
+        employeeCode: `D07-${code}-${suffix.slice(0, 8)}`,
+        displayName: `D-07 ${code}`,
+      });
+
+    const requester = await makePerson("REQUESTER");
+    const finance = await makePerson("FINANCE");
+    const management = await makePerson("MANAGEMENT");
+    const legal = await makePerson("LEGAL");
+    const revoker = await makePerson("REVOKER");
+    const report = {
+      acceptanceContractVersion: "NPV2-009-D07-v1",
+      pass: true,
+      financial: {
+        verdict: "PASS",
+        deltaMicros: "0",
+        byOrder: [
+          { orderId: "PG-D07-SO-001", verdict: "PASS", deltaMicros: "0" },
+        ],
+      },
+      evidenceCoverage: { verdict: "PASS" },
+      supplement: { verdict: "PASS" },
+      review: {
+        verdict: "PASS",
+        pendingDrafts: 0,
+        unmeasurableReviews: 0,
+      },
+      dispute: { verdict: "PASS" },
+    };
+    const pilotRun = await platformStore.recordPilotAcceptanceRun({
+      tenantId: DEMO_TENANT_ID,
+      cycleId: CYCLE,
+      verdict: "PASS",
+      reportHash: sha256({ report, suffix }).replace(/^sha256:/, ""),
+      sourceSnapshotHash: sha256({ facts: ["pg-source"], suffix }).replace(/^sha256:/, ""),
+      evidenceManifestHash: sha256({ evidence: ["pg-evidence"], suffix }).replace(/^sha256:/, ""),
+      report,
+      inputSnapshot: {
+        cycleId: CYCLE,
+        sourceRecords: [{ id: `source-${suffix}`, orderId: "PG-D07-SO-001" }],
+      },
+      recordedBy: requester.id,
+    });
+
+    const requested = await platformStore.createSettlementGoRequest({
+      tenantId: DEMO_TENANT_ID,
+      pilotAcceptanceRunId: pilotRun.id,
+      legalEntityRefs: ["ANARI_PG_TEST_ENTITY"],
+      currencies: ["CNY"],
+      payoutScopes: ["PAYROLL", "INCENTIVE_AWARD"],
+      effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+      requestedBy: requester.id,
+    });
+    expect(requested.status).toBe("REQUESTED");
+    expect(await platformStore.getActiveSettlementGo(DEMO_TENANT_ID)).toBeNull();
+
+    await expect(
+      platformStore.approveSettlementGo({
+        tenantId: DEMO_TENANT_ID,
+        decisionId: requested.id,
+        stage: "MANAGEMENT",
+        approvedBy: management.id,
+      }),
+    ).rejects.toThrow(/SETTLEMENT_GO_APPROVAL_OUT_OF_ORDER/);
+
+    const financeResult = await platformStore.approveSettlementGo({
+      tenantId: DEMO_TENANT_ID,
+      decisionId: requested.id,
+      stage: "FINANCE",
+      approvedBy: finance.id,
+    });
+    expect(financeResult.status).toBe("FINANCE_APPROVED");
+
+    await expect(
+      platformStore.approveSettlementGo({
+        tenantId: DEMO_TENANT_ID,
+        decisionId: requested.id,
+        stage: "MANAGEMENT",
+        approvedBy: finance.id,
+      }),
+    ).rejects.toThrow(/SETTLEMENT_GO_SEPARATION_OF_DUTIES/);
+
+    const managementResult = await platformStore.approveSettlementGo({
+      tenantId: DEMO_TENANT_ID,
+      decisionId: requested.id,
+      stage: "MANAGEMENT",
+      approvedBy: management.id,
+    });
+    expect(managementResult.status).toBe("MANAGEMENT_APPROVED");
+
+    const legalResult = await platformStore.approveSettlementGo({
+      tenantId: DEMO_TENANT_ID,
+      decisionId: requested.id,
+      stage: "LEGAL",
+      approvedBy: legal.id,
+    });
+    expect(legalResult.status).toBe("APPROVED");
+
+    const active = await platformStore.getActiveSettlementGo(DEMO_TENANT_ID);
+    expect(active?.id).toBe(requested.id);
+    expect(active?.payoutScopes).toEqual(["PAYROLL", "INCENTIVE_AWARD"]);
+
+    let protectedOperationRan = false;
+    const wrongCurrency = await platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: DEMO_TENANT_ID,
+        payoutScope: "PAYROLL",
+        resolveScope: async () => ({ currency: "USD", legalEntityRefs: ["ANARI_PG_TEST_ENTITY"] }),
+      },
+      async () => {
+        protectedOperationRan = true;
+        return "must-not-run";
+      },
+    );
+    expect(wrongCurrency).toEqual({ authorized: false });
+    expect(protectedOperationRan).toBe(false);
+    const blankCurrency = await platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: DEMO_TENANT_ID,
+        payoutScope: "PAYROLL",
+        resolveScope: async () => ({ currency: "  ", legalEntityRefs: ["ANARI_PG_TEST_ENTITY"] }),
+      },
+      async () => {
+        protectedOperationRan = true;
+        return "must-not-run";
+      },
+    );
+    expect(blankCurrency).toEqual({ authorized: false });
+    expect(protectedOperationRan).toBe(false);
+
+    const missingEntity = await platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: DEMO_TENANT_ID,
+        payoutScope: "PAYROLL",
+        resolveScope: async () => ({
+          currency: "CNY",
+          legalEntityRefs: [],
+        }),
+      },
+      async () => {
+        protectedOperationRan = true;
+        return "must-not-run";
+      },
+    );
+    expect(missingEntity).toEqual({ authorized: false });
+    expect(protectedOperationRan).toBe(false);
+
+    const events = await platformStore.listSettlementGoEvents(
+      DEMO_TENANT_ID,
+      requested.id,
+    );
+    expect(events.map((event) => event.eventType)).toEqual([
+      "REQUESTED",
+      "FINANCE_APPROVED",
+      "MANAGEMENT_APPROVED",
+      "LEGAL_APPROVED",
+    ]);
+    expect(new Set(events.map((event) => event.actorPersonId)).size).toBe(4);
+    expect(events[0]?.previousHash).toBeUndefined();
+    expect(events[1]?.previousHash).toBe(events[0]?.eventHash);
+    expect(events[2]?.previousHash).toBe(events[1]?.eventHash);
+    expect(events[3]?.previousHash).toBe(events[2]?.eventHash);
+    expect(events.map((event) => event.actorRole)).toEqual([
+      "TENANT_ADMIN",
+      "FINANCE",
+      "MANAGEMENT",
+      "LEGAL",
+    ]);
+    expect(events.slice(1).map((event) => ({
+      stage: event.payload.stage,
+      status: event.payload.status,
+      version: event.payload.version,
+    }))).toEqual([
+      { stage: "FINANCE", status: "FINANCE_APPROVED", version: 2 },
+      { stage: "MANAGEMENT", status: "MANAGEMENT_APPROVED", version: 3 },
+      { stage: "LEGAL", status: "APPROVED", version: 4 },
+    ]);
+    expect(events[0]?.payload.requestedAt).toBe(requested.requestedAt);
+    expect(events[0]?.payload.createdAt).toBe(requested.createdAt);
+
+    const visiblePilotRows = await withGoTenantContext((client) =>
+      client.query(
+        "SELECT id FROM pilot_acceptance_runs WHERE tenant_id=$1 AND id=$2",
+        [DEMO_TENANT_ID, pilotRun.id],
+      ),
+    );
+    expect(visiblePilotRows.rows).toHaveLength(1);
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          "UPDATE pilot_acceptance_runs SET verdict='FAIL' WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, pilotRun.id],
+        ),
+      ),
+    ).rejects.toThrow(/append-only/);
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          "UPDATE settlement_go_events SET actor_role='TAMPERED' WHERE tenant_id=$1 AND decision_id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
+      ),
+    ).rejects.toThrow(/append-only/);
+
+    // The signed REQUESTED payload is the authorization: no later database
+    // update may widen or move its legal-entity, currency, payout or time scope.
+    const immutableScopeUpdates = [
+      "UPDATE settlement_go_decisions SET id=gen_random_uuid() WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET tenant_id=gen_random_uuid() WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET pilot_acceptance_run_id=gen_random_uuid() WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET cycle_id=gen_random_uuid() WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET report_hash=repeat('0',64) WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET source_snapshot_hash=repeat('0',64) WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET evidence_manifest_hash=repeat('0',64) WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET requested_by=gen_random_uuid() WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET requested_at=requested_at - interval '1 day' WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET created_at=created_at - interval '1 day' WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET legal_entity_refs=ARRAY['TAMPERED_ENTITY']::text[] WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET currencies=ARRAY['USD']::text[] WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET payout_scopes=ARRAY['BOUNTY']::text[] WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET effective_from=effective_from - interval '1 day' WHERE tenant_id=$1 AND id=$2",
+      "UPDATE settlement_go_decisions SET expires_at=expires_at + interval '1 day' WHERE tenant_id=$1 AND id=$2",
+    ];
+    for (const statement of immutableScopeUpdates) {
+      await expect(
+        withGoTenantContext((client) =>
+          client.query(statement, [DEMO_TENANT_ID, requested.id]),
+        ),
+      ).rejects.toThrow(/authorization (binding|scope) is immutable/);
+    }
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          "UPDATE settlement_go_decisions SET status='REQUESTED', version=version+1 WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
+      ),
+    ).rejects.toThrow(/invalid settlement GO decision transition/);
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          "DELETE FROM settlement_go_decisions WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
+      ),
+    ).rejects.toThrow(/cannot be deleted/);
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          "INSERT INTO settlement_go_decisions SELECT * FROM settlement_go_decisions WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, requested.id],
+        ),
+      ),
+    ).rejects.toThrow(/must be inserted as an unapproved REQUESTED decision/);
+
+    let executionEntered!: () => void;
+    let releaseExecution!: () => void;
+    const entered = new Promise<void>((resolve) => { executionEntered = resolve; });
+    const executionGate = new Promise<void>((resolve) => { releaseExecution = resolve; });
+    let scopeResolved = false;
+    const execution = platformStore.withSettlementGoAuthorization(
+      {
+        tenantId: DEMO_TENANT_ID,
+        payoutScope: "INCENTIVE_AWARD",
+        resolveScope: async () => {
+          scopeResolved = true;
+          return {
+            currency: "CNY",
+            legalEntityRefs: ["ANARI_PG_TEST_ENTITY"],
+          };
+        },
+      },
+      async () => {
+        expect(scopeResolved).toBe(true);
+        executionEntered();
+        await executionGate;
+        return "payment-committed";
+      },
+    );
+    await entered;
+    let pilotWriteFinished = false;
+    const pilotWrite = platformStore.recordPilotAcceptanceRun({
+      tenantId: DEMO_TENANT_ID,
+      cycleId: CYCLE,
+      verdict: "PASS",
+      reportHash: sha256({ report, suffix, race: "execution-lock" }).replace(/^sha256:/, ""),
+      sourceSnapshotHash: sha256({ facts: ["pg-source-race"], suffix }).replace(/^sha256:/, ""),
+      evidenceManifestHash: sha256({ evidence: ["pg-evidence-race"], suffix }).replace(/^sha256:/, ""),
+      report,
+      inputSnapshot: { sourceRecords: [{ id: `source-race-${suffix}` }] },
+      recordedBy: requester.id,
+    }).then((run) => {
+      pilotWriteFinished = true;
+      return run;
+    });
+    let revokeFinished = false;
+    const revocation = platformStore.revokeSettlementGo({
+      tenantId: DEMO_TENANT_ID,
+      decisionId: requested.id,
+      revokedBy: revoker.id,
+      reason: "PG integration test revocation",
+    }).then((decision) => {
+      revokeFinished = true;
+      return decision;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(pilotWriteFinished).toBe(false);
+    expect(revokeFinished).toBe(false);
+    releaseExecution();
+    await expect(execution).resolves.toEqual({ authorized: true, value: "payment-committed" });
+    await expect(pilotWrite).resolves.toMatchObject({ cycleId: CYCLE });
+    const revoked = await revocation;
+    expect(revoked.status).toBe("REVOKED");
+    expect(await platformStore.getActiveSettlementGo(DEMO_TENANT_ID)).toBeNull();
+    expect(
+      (await platformStore.listSettlementGoEvents(DEMO_TENANT_ID, requested.id)).at(-1)
+        ?.eventType,
+    ).toBe("REVOKED");
+  });
+
+  it("persists strategic-pool legal entity and rejects database-level reassignment", async () => {
+    const pool = new Pool({ connectionString: databaseUrl });
+    const platformPool = createPlatformPool(databaseUrl);
+    const platform = new PgPlatformStore(platformPool);
+    let caseId: string | undefined;
+    try {
+      const created = await platform.createStrategicPoolCase({
+        tenantId: DEMO_TENANT_ID,
+        cycleId: CYCLE,
+        poolAmount: "100",
+        capAmount: "100",
+        currency: "CNY",
+        legalEntityRef: "ANARI_CN",
+        requestedBy: OWNER,
+        rationale: "PostgreSQL source-entity binding integration test",
+      });
+      caseId = created.id;
+      expect(created.legalEntityRef).toBe("ANARI_CN");
+
+      const persisted = (await platform.listStrategicPoolCases(DEMO_TENANT_ID))
+        .find((record) => record.id === created.id);
+      expect(persisted?.legalEntityRef).toBe("ANARI_CN");
+
+      await expect(
+        platform.createStrategicPoolCase({
+          tenantId: DEMO_TENANT_ID,
+          cycleId: CYCLE,
+          poolAmount: "100",
+          capAmount: "100",
+          currency: "CNY",
+          legalEntityRef: "   ",
+          requestedBy: OWNER,
+          rationale: "Blank entity must fail at the adapter boundary",
+        }),
+      ).rejects.toThrow("STRATEGIC_POOL_LEGAL_ENTITY_REQUIRED");
+
+      await expect(
+        platform.updateStrategicPoolCase({
+          tenantId: DEMO_TENANT_ID,
+          caseId: created.id,
+          patch: { legalEntityRef: "ANARI_US" },
+        }),
+      ).rejects.toThrow("STRATEGIC_POOL_LEGAL_ENTITY_IMMUTABLE");
+
+      await platform.updateStrategicPoolCase({
+        tenantId: DEMO_TENANT_ID,
+        caseId: created.id,
+        patch: { status: "ACTIVE" },
+      });
+      await expect(
+        platform.settleStrategicPoolCase({
+          tenantId: DEMO_TENANT_ID,
+          caseId: created.id,
+          expectedCurrency: "EUR",
+          expectedLegalEntityRef: "ANARI_CN",
+        }),
+      ).rejects.toThrow("STRATEGIC_POOL_SCOPE_CHANGED");
+
+      const concurrentSettlements = await Promise.allSettled([
+        platform.settleStrategicPoolCase({
+          tenantId: DEMO_TENANT_ID,
+          caseId: created.id,
+          expectedCurrency: "CNY",
+          expectedLegalEntityRef: "ANARI_CN",
+        }),
+        platform.settleStrategicPoolCase({
+          tenantId: DEMO_TENANT_ID,
+          caseId: created.id,
+          expectedCurrency: "CNY",
+          expectedLegalEntityRef: "ANARI_CN",
+        }),
+      ]);
+      expect(
+        concurrentSettlements.filter((result) => result.status === "fulfilled"),
+      ).toHaveLength(1);
+      const rejectedSettlement = concurrentSettlements.find(
+        (result) => result.status === "rejected",
+      );
+      expect(rejectedSettlement?.status).toBe("rejected");
+      if (rejectedSettlement?.status === "rejected") {
+        expect(String(rejectedSettlement.reason)).toContain(
+          "STRATEGIC_POOL_NOT_ACTIVE",
+        );
+      }
+      const settled = (await platform.listStrategicPoolCases(DEMO_TENANT_ID))
+        .find((record) => record.id === created.id);
+      expect(settled?.status).toBe("SETTLED");
+    } finally {
+      if (caseId) {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+            DEMO_TENANT_ID,
+          ]);
+          await client.query(
+            "DELETE FROM strategic_pool_cases WHERE tenant_id=$1 AND id=$2",
+            [DEMO_TENANT_ID, caseId],
+          );
+          await client.query("COMMIT");
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        } finally {
+          client.release();
+        }
+      }
+      await Promise.all([pool.end(), platformPool.end()]);
+    }
+  });
+
 });

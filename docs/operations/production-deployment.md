@@ -7,7 +7,7 @@
 
 ## 1. 前置条件
 
-- PostgreSQL 16(或兼容版本),已创建数据库与 `anari_app` 角色(见 `db/seed/`);
+- PostgreSQL 16(或兼容版本),已创建数据库；**必须在运行 seed 前**通过 DBA/secret manager 预建 `anari_app`，使用高熵独立密码，并设置 `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，且不得加入其他 PostgreSQL 角色。SQL seed 不创建应用角色；本地开发如需默认口令，必须显式设置 `ALLOW_DEV_APP_ROLE_BOOTSTRAP=true` 且 `NODE_ENV` 不能是 production。生产 seed 只验证 DBA 预置角色，缺失或不安全立即失败；还必须确保 role/database/server 级没有 `app.platform_admin` 或 `app.tenant_id` 持久默认值，且迁移连接的有效 `current_setting()` 为空。
 - OIDC 提供方(IdP):签发包含 `tenant_id` claim 的 JWT,暴露 JWKS 端点;
 - 容器运行时(推荐)或 Node.js 22+;
 - 网关/负载均衡:TLS 终止、共享限流、静态 console 资源缓存。
@@ -18,18 +18,35 @@
 |---|---|---|
 | `NODE_ENV=production` | ✅ | 触发启动安全校验(见 §3) |
 | `STORE=postgres` | ✅ | 生产禁用内存 store |
-| `DATABASE_URL` | ✅ | 应用连接串(使用 `anari_app`,非 superuser) |
+| `DATABASE_URL` | ✅ | API/Worker 运行时连接串(使用 secret manager 中的 `anari_app` 强密码,非 superuser) |
+| `MIGRATOR_DATABASE_URL` | 迁移/seed 任务必填 | 一次性迁移任务使用的独立 DDL/migration 角色连接串；不得注入 API/Worker 运行时容器 |
 | `AUTH_MODE=oidc` | ✅ | 生产禁用 dev 头认证 |
-| `OIDC_ISSUER` / `OIDC_JWKS_URL` | ✅(oidc) | JWT 校验 |
-| `OIDC_AUDIENCE` | 建议 | JWT audience 校验 |
+| `OIDC_ISSUER` / `OIDC_AUDIENCE` / `OIDC_JWKS_URL` | ✅(oidc) | JWT 校验；audience 必须与 IdP 签发的 API access token `aud` 一致，缺失时 API 拒绝启动 |
 | `LOG_LEVEL=info` | 建议 | 请求日志 |
 | `RATE_LIMIT_PER_MINUTE` | 建议 | 单副本限流;多副本在网关层做共享限流 |
 | `REQUIRE_APPROVAL_FOR` | 按治理 | 强制审批的动作清单 |
 | `ENFORCE_BUDGET_POOLS` | 按治理 | FORMAL 计算强制预算池 |
+| `SETTLEMENT_EXECUTION_POOL_MAX` | 可选 | 结算执行专用连接池上限，1–32，默认 4；纳入 API 副本总连接预算 |
 | `WEBHOOK_SECRET_<SOURCE>` / `WEBHOOK_SCHEME_<SOURCE>` | 按集成 | webhook 验签 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | 可选 | OTLP 追踪导出 |
 | worker:`WORKER_TOKEN` 或 `OIDC_TOKEN_URL`+`OIDC_CLIENT_ID`+`OIDC_CLIENT_SECRET` | ✅ | worker 调 API 的凭证;token 的 tenant claim 必须匹配 `TENANT_ID` |
 | api:`SERVICE_PRINCIPAL_CLIENT_IDS` | 推荐 | 逗号分隔的 OAuth client id（azp）白名单：这些机器身份可在审计中以"代办"记录 body actor。**未列出的无 person 令牌无法代办任何 actor 写入（fail-closed）**；worker 的 client id 必须列在此处 |
+
+### PostgreSQL connection budget
+
+当前代码使用三个 API pool：业务 `PgStore` pool（node-postgres 默认 max=10）、platform pool（默认 max=10）和 D-07 execution pool（`SETTLEMENT_EXECUTION_POOL_MAX`，默认 4）。因此每个 API 副本的连接上限基线约为 **24**。每个 Worker 使用一个 node-postgres pool，默认 max=10。迁移、备份/恢复、监控、人工运维及连接池代理的连接必须另行预留。
+
+生产规划至少按下式核算 PostgreSQL `max_connections`：
+
+```text
+API replicas × 24
++ Worker replicas × 10
++ migration / backup / monitoring / operator reserve
++ failover and rolling-deploy overlap headroom
+```
+
+滚动发布期间应按新旧副本可能短时并存计算峰值，而不是只按稳态副本数。若数据库连接预算不足，当前业务/platform/worker pool 的默认 max 尚无独立环境变量可调；应先限缩副本数或使用经验证的 PgBouncer/连接代理，并把其 transaction/session pooling 语义纳入 RLS 与 D-07 同连接事务测试。不得通过缩小 D-07 execution pool 到低于业务并发需求来掩盖预算不足。
+
 
 ## 3. 启动安全校验(fail-fast)
 
@@ -37,22 +54,45 @@
 
 - `NODE_ENV=production` + `AUTH_MODE=dev`(除非 `ALLOW_UNSAFE_DEV_AUTH=true`);
 - `NODE_ENV=production` + 内存 store(除非 `ALLOW_MEMORY_STORE=true`);
-- `AUTH_MODE=oidc` 缺 `OIDC_ISSUER`/`OIDC_JWKS_URL`;
+- `AUTH_MODE=oidc` 缺 `OIDC_ISSUER`/`OIDC_AUDIENCE`/`OIDC_JWKS_URL`;
 - `STORE=postgres` 缺 `DATABASE_URL`。
 
 worker 在生产环境缺 `WORKER_TOKEN`/OAuth client credentials 同样拒绝启动。
 覆盖标志只用于显式接受风险的非生产演示,不得用于真实数据。
 
+### DBA 角色预置（在 seed 之前）
+
+应用运行角色不得由迁移任务临时提升。由 DBA/受控数据库管理流程执行以下操作，并从 secret manager 注入高熵密码：
+
+```sql
+CREATE ROLE anari_app
+  LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
+  NOREPLICATION NOBYPASSRLS
+  PASSWORD '<secret-manager-generated-password>';
+```
+
+若角色已存在，DBA 必须核验/修正上述属性，移除其所有角色成员关系，并清除 role-level、database-level 以及 server-level 的 `app.platform_admin` / `app.tenant_id` 默认值（必要时检查 `pg_db_role_setting`、`ALTER DATABASE ... RESET`、`ALTER SYSTEM RESET` 与 `pg_reload_conf()`）。seed runner 和直接执行的 SQL seed 都会检查这些持久设置及有效 `current_setting()`；发现任何上下文默认值即 fail-closed。普通 migrator 不需要、也不应获得修改 SUPERUSER/BYPASSRLS 的权限。
+
 ## 4. 部署步骤(容器)
 
-镜像为多阶段构建:builder 阶段安装依赖并构建 console;运行阶段仅安装
-生产依赖、以非 root `node` 用户运行,内置 `/health` HEALTHCHECK,
-默认 `NODE_ENV=production`、`npm run start`。
+镜像为多阶段构建:builder 阶段使用 npm 安装依赖并构建 console;运行阶段仅安装
+生产依赖、以非 root `node` 用户运行,内置 `/health` HEALTHCHECK。
+为减小攻击面并避免把 npm CLI 的打包依赖带入生产,**runtime image 不包含 npm/npx**；
+API 默认直接执行 `./node_modules/.bin/tsx apps/api/src/server.ts`，
+Worker 直接执行 `./node_modules/.bin/tsx apps/worker/src/index.ts`。
+迁移/seed 由独立、一次性 Node 22 runner 执行,不得在 runtime 容器内运行 npm。
 
 ```bash
-# 1) 迁移 + 种子(checksum 跟踪,幂等;已应用文件被修改会失败)
-DATABASE_URL=postgres://anari:anari@db-host:5432/anari_incentive \
-  npm run db:migrate && npm run db:seed
+# 1) 从受控部署工作站或一次性 Node 22 migrator runner 执行迁移 + 种子
+# 该 runner 使用构建工具链；命令不要在不包含 npm 的 API/Worker runtime image 中执行。
+# checksum 跟踪幂等;已应用文件被修改会失败。
+# 前置:由 DBA/secret manager 预建 anari_app 强密码角色；seed 仅验证 least-privilege
+# 属性、无角色成员关系且无 role/database/server-level app.platform_admin/app.tenant_id 默认值；有效 current_setting() 必须为空。
+# 发现角色缺失或不安全配置时 seed fail-closed；开发默认口令开关不得用于生产。
+NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
+  npm run db:migrate && \
+NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
+  npm run db:seed
 
 # 2) (可选)导入策略包
 APPROVED_BY=<person-uuid> npm run seed:packs
@@ -68,7 +108,7 @@ docker run -d --name anari-worker \
   -e NODE_ENV=production -e DATABASE_URL=... \
   -e API_BASE_URL=http://anari-api:3000 \
   -e TENANT_ID=<tenant-uuid> -e WORKER_TOKEN=<secret> \
-  -p 3100:3100 <image> npm run start:worker
+  -p 3100:3100 <image> ./node_modules/.bin/tsx apps/worker/src/index.ts
 ```
 
 `docker-compose.yml` 是开发/演示栈(`NODE_ENV=development`),不要直接用于
@@ -98,12 +138,40 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 
 ## 6. 升级与回滚
 
-1. 新版本镜像先跑迁移任务(向前兼容的迁移;迁移 runner 拒绝已被修改的
-   已应用文件,保证可追溯);
-2. 滚动替换 API 副本,观察 `/ready` 与错误率;
-3. 替换 worker;
-4. 回滚:回滚镜像即可——**不要**回滚数据库迁移;新增列/表保持向后兼容,
-   破坏性变更必须拆分为两个发布周期(先停写,后删除)。
+### 6.1 发布顺序与兼容性检查
+
+1. 从 release manifest 固定镜像 digest，核对候选版本对应的迁移最高版本与
+   manifest checksum；先完成备份与可恢复性检查。
+2. 识别所有数据库写入者：API、Worker、定时任务、集成回调及人工运维脚本。
+   涉及迁移 127–132 时，安排维护窗口，暂停新的资金/结算写入，停止并 drain
+   Worker/outbox/队列消费者，确认旧版本写事务已经退出。
+3. 以单一迁移任务执行 `npm run db:migrate`。迁移 runner 使用 PostgreSQL
+   session advisory lock 串行化新版本迁移任务，并将迁移 DDL 与 checksum
+   ledger row 放在同一事务中；不得绕过 runner 手工执行部分 DDL。
+4. 部署与新 schema 匹配的 API 和 Worker，逐项检查 `/ready`、数据库错误、
+   RLS、来源法人/合同校验和队列积压。确认所有旧写入者均退出后，才恢复写入。
+5. 发布后执行一次真实但隔离的 payout/export rehearsal；生产 GO 保持关闭，
+   直至财务与管理审批完成独立 sign-off。
+
+### 6.2 迁移 127–133 的回滚边界
+
+**不能把“回滚镜像即可”视为普遍安全策略。** 这些迁移不仅增加可选列：
+
+- 127 对新 employment contract/equity grant 设置必需且不可漂移的来源法人；
+- 128/129/131 对 bounty、award line、strategic-pool 来源法人设置必需和不可变守卫；
+- 130 在奖励批次离开 DRAFT 后冻结行内容与批次成员；
+- 132 要求结算明细绑定唯一、完整周期有效的 ACTIVE 合同，并冻结来源字段；
+- 133 将数据库合同覆盖计算固定为 UTC 日历语义。
+
+迁移完成后，旧二进制若未写入这些来源字段、或试图修改已冻结行，会被数据库触发器拒绝。因而：
+
+- 只允许回滚到**已在当前 schema 上经过写路径验证**的兼容镜像；不能默认回滚到迁移前版本。
+- 若没有兼容旧 schema 的镜像，保持资金/结算写入暂停，优先 forward-fix 新版本；不要禁用触发器或手工放宽约束来恢复流量。
+- 不执行“反向删除列/触发器”来回滚不可变财务事实、来源证明或 D-07 审计记录。
+- 只有在业务批准数据丢失窗口、外部银行付款已对账且完成隔离验证时，才考虑把数据库恢复到发布前快照。恢复旧快照会丢失快照后的写入；银行侧已发生的付款不会随数据库恢复而撤销，必须逐笔 reconciliation。
+- 若新版本已经写入财务数据，恢复快照前必须导出并保全期间的账本、回执、银行流水及审计证据，建立差异清单和重放/补录方案。
+
+每次涉及 127–133 的发布都必须留存：迁移前备份 ID、schema migration head、镜像 digest、旧写入者 drain 证据、迁移日志、迁移后 smoke test、回滚兼容性结论和资金路径 sign-off。
 
 ## 7. 密钥管理
 
@@ -116,6 +184,8 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 
 - [ ] `NODE_ENV=production` 且无覆盖标志;
 - [ ] OIDC issuer/audience/JWKS 与 IdP 一致,token 含 `tenant_id`;
+- [ ] `anari_app` 已由 DBA 以 secret manager 强密码预建，`NOSUPERUSER NOBYPASSRLS`、无角色成员关系、无 role/database/server-level 持久 RLS GUC，且有效 `current_setting()` 为空；生产 seed 的 `NODE_ENV=production` 已设置且 `ALLOW_DEV_APP_ROLE_BOOTSTRAP` 未开启;
+- [ ] API/Worker 使用 app-role `DATABASE_URL`; migrator-only `MIGRATOR_DATABASE_URL` 未注入运行时容器;
 - [ ] 迁移已应用,`schema_migrations` 无失败记录;
 - [ ] 审计耐久性配置就绪(`GET /audit-events/durability`,WORM/镜像/TSA);
 - [ ] 备份计划与恢复演练完成(见 backup-restore.md);

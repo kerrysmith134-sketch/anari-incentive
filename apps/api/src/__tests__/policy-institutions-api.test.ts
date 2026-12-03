@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 /*
  * API surface for the 2026 institutional policy set (016/017/018/011/008/003 +
  * task-based AI-native organisation). Each endpoint is exercised through the
@@ -93,7 +94,7 @@ const monthlyMetrics = [
   },
 ];
 
-beforeEach(() => {
+beforeEach(async () => {
   platformStore = new MemoryPlatformStore({
     demoTenant: {
       id: "tenant-demo",
@@ -106,6 +107,7 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
   app = buildApp(new Store(), undefined, undefined, platformStore);
 });
 
@@ -789,6 +791,7 @@ describe("incentive award batches", () => {
         {
           personId: MEMBER,
           amount: "500",
+          legalEntityRef: "ANARI_TEST",
           sourceRecordId,
           sourceLineRef: "line-1",
           note: "月明星",
@@ -803,7 +806,7 @@ describe("incentive award batches", () => {
       "/api/v1/incentive-award-batches",
       payload("AWARD-001"),
     );
-    expect(created.status).toBe(201);
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
     expect(created.body.data.status).toBe("DRAFT");
     expect(created.body.data.totalAmount).toBe("500");
     const id = created.body.data.id;
@@ -852,6 +855,7 @@ describe("incentive award batches", () => {
             status: "PAID",
             amount: line.amount,
             currency: line.currency,
+            legalEntityId: line.legalEntityRef,
           },
         ],
       },

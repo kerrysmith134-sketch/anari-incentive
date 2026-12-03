@@ -154,7 +154,7 @@ function awardPaymentAccountingPeriod(
   return period;
 }
 
-/** 迁移 119：幂等载荷的记账维度（显式值或服务端缺省）。 */
+/** 迁移 119：法人必须由调用方明确提供；会计期间/贷方科目才允许受控缺省。 */
 interface AwardPaymentLedgerDimensions {
   legalEntityId: string;
   accountingPeriod?: string;
@@ -178,9 +178,13 @@ function awardPaymentDimensions(
       `AWARD_PAYMENT_ACCOUNTING_PERIOD_INVALID: ${explicitPeriod}`,
     );
   }
+  const legalEntityId = input.legalEntityId?.trim();
+  if (!legalEntityId) {
+    throw new ConflictError("AWARD_PAYMENT_LEGAL_ENTITY_REQUIRED");
+  }
   const paidAt = fallbackPaidAt?.trim() || now();
   return {
-    legalEntityId: input.legalEntityId?.trim() || "DEFAULT",
+    legalEntityId,
     accountingPeriod:
       explicitPeriod ||
       (fallbackPaidAt ? awardPaymentAccountingPeriod(undefined, paidAt) : undefined),
@@ -259,10 +263,15 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       poolAmount: string;
       capAmount: string;
       currency: string;
+      legalEntityRef: string;
       budgetPoolId?: string;
       rationale: string;
       requestedBy: string;
     }): Promise<StrategicPoolCase> {
+      const legalEntityRef = input.legalEntityRef?.trim();
+      if (!legalEntityRef || legalEntityRef.length > 128) {
+        throw new ConflictError("STRATEGIC_POOL_LEGAL_ENTITY_REQUIRED");
+      }
       const record: StrategicPoolCase = {
         id: randomUUID(),
         tenantId: input.tenantId,
@@ -270,6 +279,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         poolAmount: input.poolAmount,
         capAmount: input.capAmount,
         currency: input.currency,
+        legalEntityRef,
         budgetPoolId: input.budgetPoolId,
         rationale: input.rationale,
         requestedBy: input.requestedBy,
@@ -299,10 +309,54 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       if (!record || record.tenantId !== input.tenantId) {
         notFound("StrategicPoolCase", input.caseId);
       }
+      if (Object.prototype.hasOwnProperty.call(input.patch, "legalEntityRef")) {
+        const nextEntity = input.patch.legalEntityRef?.trim();
+        if (!nextEntity || nextEntity.length > 128) {
+          throw new ConflictError("STRATEGIC_POOL_LEGAL_ENTITY_REQUIRED");
+        }
+        if (record.legalEntityRef?.trim() && nextEntity !== record.legalEntityRef) {
+          throw new ConflictError("STRATEGIC_POOL_LEGAL_ENTITY_IMMUTABLE");
+        }
+      }
       const updated: StrategicPoolCase = {
         ...record,
         ...input.patch,
+        ...(input.patch.legalEntityRef !== undefined
+          ? { legalEntityRef: input.patch.legalEntityRef.trim() }
+          : {}),
         updatedAt: now(),
+      };
+      this.strategicPoolCases.set(record.id, updated);
+      return updated;
+    }
+
+    async settleStrategicPoolCase(input: {
+      tenantId: string;
+      caseId: string;
+      expectedCurrency: string;
+      expectedLegalEntityRef: string;
+    }): Promise<StrategicPoolCase> {
+      const record = this.strategicPoolCases.get(input.caseId);
+      if (!record || record.tenantId !== input.tenantId) {
+        notFound("StrategicPoolCase", input.caseId);
+      }
+      if (
+        record.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
+        record.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
+      ) {
+        throw new ConflictError("STRATEGIC_POOL_SCOPE_CHANGED");
+      }
+      if (record.status !== "ACTIVE") {
+        throw new ConflictError(
+          `STRATEGIC_POOL_NOT_ACTIVE: case is ${record.status}`,
+        );
+      }
+      const timestamp = now();
+      const updated: StrategicPoolCase = {
+        ...record,
+        status: "SETTLED",
+        settledAt: timestamp,
+        updatedAt: timestamp,
       };
       this.strategicPoolCases.set(record.id, updated);
       return updated;
@@ -466,6 +520,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
     async createEquityGrant(input: {
       tenantId: string;
       personId: string;
+      legalEntityRef: string;
       grantCode: string;
       grantType: EquityGrant["grantType"];
       totalUnits: string;
@@ -476,6 +531,10 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       cliffMonths: number;
       vestingMonths: number;
     }): Promise<EquityGrant> {
+      const legalEntityRef = input.legalEntityRef?.trim();
+      if (!legalEntityRef) {
+        throw new ConflictError("EQUITY_GRANT_LEGAL_ENTITY_REQUIRED");
+      }
       if (!this.tenants.has(input.tenantId)) {
         notFound("Tenant", input.tenantId);
       }
@@ -508,6 +567,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         id: randomUUID(),
         tenantId: input.tenantId,
         personId: input.personId,
+        legalEntityRef,
         grantCode: input.grantCode,
         grantType: input.grantType,
         totalUnits: formatDecimal(parseDecimal(input.totalUnits)),
@@ -690,6 +750,17 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       return exercise;
     }
 
+    async getEquityExercise(
+      tenantId: string,
+      exerciseId: string,
+    ): Promise<EquityExercise> {
+      const exercise = this.equityExercises.get(exerciseId);
+      if (!exercise || exercise.tenantId !== tenantId) {
+        notFound("EquityExercise", exerciseId);
+      }
+      return exercise;
+    }
+
     async listEquityExercises(
       tenantId: string,
       grantId?: string,
@@ -738,10 +809,22 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
     async settleEquityExercise(input: {
       tenantId: string;
       exerciseId: string;
+      expectedCurrency: string;
+      expectedLegalEntityRef: string;
     }): Promise<EquityExercise> {
       const exercise = this.equityExercises.get(input.exerciseId);
       if (!exercise || exercise.tenantId !== input.tenantId) {
         notFound("EquityExercise", input.exerciseId);
+      }
+      const grant = await this.getEquityGrant(
+        input.tenantId,
+        exercise.grantId,
+      );
+      if (
+        exercise.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
+        grant.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
+      ) {
+        throw new ConflictError("EQUITY_EXERCISE_SCOPE_CHANGED");
       }
       if (exercise.status !== "APPROVED") {
         throw new ConflictError(
@@ -752,10 +835,6 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       exercise.settledAt = now();
       exercise.updatedAt = exercise.settledAt;
       exercise.version += 1;
-      const grant = await this.getEquityGrant(
-        input.tenantId,
-        exercise.grantId,
-      );
       const settled = [...this.equityExercises.values()]
         .filter(
           (candidate) =>
@@ -778,9 +857,14 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       description: string;
       rewardAmount: string;
       currency: string;
+      legalEntityRef: string;
       createdBy: string;
       dueAt?: string;
     }): Promise<Bounty> {
+      const legalEntityRef = input.legalEntityRef?.trim();
+      if (!legalEntityRef || legalEntityRef.length > 128) {
+        throw new ConflictError("BOUNTY_LEGAL_ENTITY_REQUIRED");
+      }
       if (!this.tenants.has(input.tenantId)) {
         notFound("Tenant", input.tenantId);
       }
@@ -799,6 +883,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         description: input.description,
         rewardAmount: formatDecimal(parseDecimal(input.rewardAmount)),
         currency: input.currency,
+        legalEntityRef,
         status: "OPEN",
         createdBy: input.createdBy,
         dueAt: input.dueAt,
@@ -929,6 +1014,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       lines: Array<{
         personId: string;
         amount: string;
+        legalEntityRef: string;
         sourceRecordId?: string;
         sourceLineRef?: string;
         note?: string;
@@ -975,6 +1061,10 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
           throw new ConflictError(`duplicate award line ${key}`);
         }
         seenLines.add(key);
+        const legalEntityRef = line.legalEntityRef?.trim();
+        if (!legalEntityRef || legalEntityRef.length > 128) {
+          throw new ConflictError("AWARD_LINE_LEGAL_ENTITY_REQUIRED");
+        }
         const amount = parseDecimal(line.amount);
         if (amount <= 0n) {
           throw new ConflictError("incentive award line amount must be positive");
@@ -986,6 +1076,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
           personId: line.personId,
           amount: formatDecimal(amount),
           currency: input.currency.toUpperCase(),
+          legalEntityRef,
           sourceRecordId: line.sourceRecordId,
           sourceLineRef: line.sourceLineRef,
           note: line.note,
@@ -1308,7 +1399,18 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         if (paidAt && Number.isNaN(Date.parse(paidAt))) {
           throw new ConflictError(`AWARD_PAYMENT_PAID_AT_INVALID: ${paidAt}`);
         }
-        const dimensions = awardPaymentDimensions(raw, paidAt);
+        const sourceLegalEntity = line.legalEntityRef?.trim();
+        if (!sourceLegalEntity) {
+          throw new ConflictError("AWARD_PAYMENT_SOURCE_LEGAL_ENTITY_REQUIRED");
+        }
+        const assertedLegalEntity = raw.legalEntityId?.trim();
+        if (assertedLegalEntity && assertedLegalEntity !== sourceLegalEntity) {
+          throw new ConflictError("AWARD_PAYMENT_LEGAL_ENTITY_MISMATCH");
+        }
+        const dimensions = awardPaymentDimensions(
+          { ...raw, legalEntityId: sourceLegalEntity },
+          paidAt,
+        );
         const idempotencyKey = `${line.id}:${paymentRef}`;
         const existing =
           seenInRequest.get(idempotencyKey) ??

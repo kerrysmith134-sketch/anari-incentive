@@ -150,7 +150,19 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
   }
 
   it("runs all 14 steps on PgStore + PgPlatformStore with no failing check", () => {
-    expect(result.verdict).toBe("PASS");
+    const failedSteps = result.steps
+      .filter((step) => step.status !== "PASS")
+      .map((step) => ({
+        id: step.id,
+        error: step.error,
+        failedChecks: step.checks.filter((check) => !check.ok).map((check) => ({
+          id: check.id,
+          expected: check.expected,
+          actual: check.actual,
+          source: check.source,
+        })),
+      }));
+    expect(result.verdict, JSON.stringify(failedSteps)).toBe("PASS");
     expect(result.tenantId).toBe(tenant.tenantId);
     expect(tenant.slug).toMatch(/^shadow-e2e-[0-9a-f]{8}$/);
 
@@ -485,6 +497,7 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
         {
           personId: person("E003"),
           amount: "100.00",
+          legalEntityRef: "ENTITY-US-01",
           sourceRecordId: `PG-ROLLBACK:${suffix}:1`,
           sourceLineRef: `PG-ROLLBACK:${suffix}`,
         },
@@ -717,7 +730,7 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
         tenant.tenantId,
       ]);
       const shadowPeople = await shadowClient.query<{ n: number }>(
-        "SELECT count(*)::int AS n FROM people",
+        "SELECT count(*)::int AS n FROM people WHERE employee_code IN ('E001', 'E002', 'E003')",
       );
       expect(shadowPeople.rows[0]?.n).toBe(3);
       const crossPeers = await shadowClient.query<{ n: number }>(
@@ -786,6 +799,9 @@ describePg("anonymized shadow E2E on real PostgreSQL", () => {
           ],
         },
       } as never);
+      // The batch has a persisted source legal-entity binding and is already
+      // ACKNOWLEDGED. The payment state machine must reject the new receipt
+      // without relying on a stale D-07 "unbound source" assumption.
       expect(response.statusCode).toBe(409);
       expect(response.body).toContain("AWARD_BATCH_ALREADY_ACKNOWLEDGED");
     } finally {

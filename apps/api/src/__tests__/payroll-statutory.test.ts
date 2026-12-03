@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../app.js";
@@ -28,7 +29,7 @@ async function call(
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   appStore = new Store();
   platformStore = new MemoryPlatformStore({
     demoTenant: {
@@ -40,6 +41,7 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
   app = buildApp(appStore, undefined, undefined, platformStore);
 });
 
@@ -58,6 +60,7 @@ async function createContract(
     employmentType: "FULL_TIME",
     startDate: "2026-01-01T00:00:00Z",
     workLocation: "Shanghai",
+    legalEntity: "ANARI_CN",
     currency: options.currency ?? "CNY",
     fixedMonthlySalary: fixed,
     minimumMonthlyWage: options.minimumMonthlyWage ?? "2690",

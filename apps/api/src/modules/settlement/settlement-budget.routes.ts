@@ -15,6 +15,7 @@ import {
   createBudgetPoolSchema,
 } from "@anari/contracts";
 import { ConflictError, NotFoundError } from "../../store.js";
+import { settlementBatchLegalEntityScope } from "../../settlement-source-scope.js";
 import {
   data,
   idOf,
@@ -24,7 +25,7 @@ import {
   tenantOf,
   requireActor,
   requireActorRequired,
-  requireSettlementGo,
+  withSettlementGoExecution,
 } from "../../http-helpers.js";
 
 export interface SettlementDeps {
@@ -93,8 +94,6 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
   } = deps;
   return async (app: FastifyInstance) => {
     app.post("/api/v1/settlement-batches", async (request, reply) => {
-      // D-07：正式结算需租户 GO 审批（P0 默认只跑影子结算）。
-      await requireSettlementGo(request, platformStore);
       requireRoles(request, "finance");
       const body = parse(createSettlementBatchSchema, request.body);
       const store = storeFor(request);
@@ -173,40 +172,58 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
         throw new NotFoundError(`SettlementBatch ${idOf(request)} not found`);
       }
       const body = parse(settlementCommandSchema, request.body);
-      if (body.command === "EXPORT") {
-        await requireSettlementGo(request, platformStore);
-        assertExportAllowed(request);
-      }
       const store = storeFor(request);
-      if (body.command === "APPROVE" || body.command === "LOCK") {
-        const actionType =
-          body.command === "APPROVE"
-            ? "SETTLEMENT_APPROVE"
-            : "SETTLEMENT_LOCK";
-        await ensureApproval(request, actionType, body.approvalRequestId);
-        if (body.approvalRequestId) {
-          await consumeApprovalForAction(request, {
-            approvalRequestId: body.approvalRequestId,
-            actionType,
-            targetType: "SETTLEMENT_BATCH",
-            targetId: idOf(request),
-          });
+      const executeCommand = async () => {
+        if (body.command === "APPROVE" || body.command === "LOCK") {
+          const actionType =
+            body.command === "APPROVE"
+              ? "SETTLEMENT_APPROVE"
+              : "SETTLEMENT_LOCK";
+          await ensureApproval(request, actionType, body.approvalRequestId);
+          if (body.approvalRequestId) {
+            await consumeApprovalForAction(request, {
+              approvalRequestId: body.approvalRequestId,
+              actionType,
+              targetType: "SETTLEMENT_BATCH",
+              targetId: idOf(request),
+            });
+          }
+        } else if (body.approvalRequestId) {
+          throw new ConflictError(
+            "APPROVAL_NOT_APPLICABLE: only APPROVE and LOCK consume approvals",
+          );
         }
-      } else if (body.approvalRequestId) {
-        throw new ConflictError(
-          "APPROVAL_NOT_APPLICABLE: only APPROVE and LOCK consume approvals",
-        );
-      }
-      const result = await store.commandSettlementBatch(idOf(request), body);
-      if (body.command === "EXPORT" && result.csv) {
-        await assertExportDlp(
+        const result = await store.commandSettlementBatch(idOf(request), body);
+        if (body.command === "EXPORT" && result.csv) {
+          await assertExportDlp(
+            request,
+            result.csv,
+            "SETTLEMENT_BATCH",
+            idOf(request),
+            body.approvalRequestId,
+          );
+        }
+        return result;
+      };
+      let result: Awaited<ReturnType<typeof store.commandSettlementBatch>>;
+      if (body.command === "EXPORT" || body.command === "ACKNOWLEDGE") {
+        if (body.command === "EXPORT") assertExportAllowed(request);
+        result = await withSettlementGoExecution(
           request,
-          result.csv,
+          platformStore,
           "SETTLEMENT_BATCH",
-          idOf(request),
-          body.approvalRequestId,
+          executeCommand,
+          async () => {
+            const batch = await store.getSettlementBatch(idOf(request));
+            return settlementBatchLegalEntityScope(batch);
+          },
         );
+      } else {
+        result = await executeCommand();
       }
+
+      // Non-transactional effects must happen only after a guarded command's
+      // outer GO transaction has committed successfully.
       countEvent(`settlement_${body.command.toLowerCase()}`);
       if (body.command === "REQUIRE_ADJUSTMENT") {
         await notifyBestEffort(store, {
@@ -219,10 +236,6 @@ export function registerSettlementRoutes(deps: SettlementDeps): FastifyPluginAsy
       }
       return data(result, request);
     });
-
-
-
-
 
     app.post("/api/v1/budget-pools", async (request, reply) => {
       requireRoles(request, "finance");

@@ -190,8 +190,10 @@ export interface SettlementLinePersisted {
   batchId: UUID;
   createdAt: string;
   currency: string;
+  contractId?: UUID;
   id: UUID;
   ledgerId: UUID;
+  legalEntityRef?: string;
   personId: UUID;
   status: string;
   tenantId: UUID;

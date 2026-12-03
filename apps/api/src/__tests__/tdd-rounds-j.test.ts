@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture, seedSettlementContracts } from "./settlement-go-fixture.js";
 /*
  * TDD rounds 113–136: fourth wave — localization integrity, account-login
  * session security, contract amendments, e-sign callbacks, prompt gates,
@@ -38,7 +39,7 @@ async function call(
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   appStore = new Store();
   platformStore = new MemoryPlatformStore({
     demoTenant: {
@@ -52,6 +53,7 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
   app = buildApp(appStore, undefined, undefined, platformStore, {
     sessionSecret: SECRET,
   });
@@ -196,6 +198,7 @@ async function createContract(): Promise<string> {
     employmentType: "FULL_TIME",
     startDate: "2026-01-01T00:00:00Z",
     workLocation: "Shanghai",
+    legalEntity: "ANARI_TEST",
     currency: "CNY",
     fixedMonthlySalary: "8000",
     minimumMonthlyWage: "2690",
@@ -480,6 +483,7 @@ const ADJUDICATOR_NAME = ADMIN;
 describe("round 128: settlement batch reconciles and exports CSV", () => {
   it("walks RECONCILE → APPROVE → EXPORT with headers", async () => {
     await moneyPathLocked();
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
     const batch = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });
@@ -512,6 +516,7 @@ describe("round 128: settlement batch reconciles and exports CSV", () => {
 describe("round 129: double LOCK on a settlement batch is refused", () => {
   it("returns 409", async () => {
     await moneyPathLocked();
+    await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
     const batch = await call("POST", "/api/v1/settlement-batches", {
       cycleId: CYCLE,
     });

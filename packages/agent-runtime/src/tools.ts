@@ -48,6 +48,8 @@ async function notify(
         : `Agent follow-up: ${finding}`,
     sourceType: targetType,
     sourceId: targetId,
+    idempotencyKey:
+      typeof input.idempotencyKey === "string" ? input.idempotencyKey : undefined,
   });
 }
 
@@ -109,6 +111,7 @@ export function createDefaultTools(): AgentTool[] {
         scope: "agent_todos",
         sideEffect: true,
         timeoutMs: 5_000,
+        idempotent: true,
         retries: 1,
         // NPV2-021：后置条件——待办必须真实存在且 OPEN，否则动作判失败。
         verifier: async (input, output, context) => {

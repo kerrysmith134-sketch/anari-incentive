@@ -20,6 +20,12 @@ import type {
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
 import {
+  assertTenantTransactionHealthy,
+  getTenantTransactionContext,
+  markTenantTransactionFailed,
+  runWithTenantTransactionContext,
+} from "../../tenant-transaction-context.js";
+import {
   divRound,
   formatDecimal,
   parseDecimal,
@@ -137,7 +143,10 @@ import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyRepor
 export class PgPlatformStoreBase {
 
 
-    constructor(protected readonly pool: Pool) {}
+    constructor(
+      protected readonly pool: Pool,
+      protected readonly settlementExecutionPool: Pool = pool,
+    ) {}
   
   protected async decideRuleChangeOrder(
     this: PgPlatformStoreBaseShape,
@@ -460,7 +469,16 @@ export class PgPlatformStoreBase {
   protected async transaction<T>(
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
+    const activeTenantContext = getTenantTransactionContext();
+    if (activeTenantContext) {
+      const error = new Error(
+        "PLATFORM_ELEVATION_NOT_ALLOWED_IN_TENANT_TRANSACTION",
+      );
+      markTenantTransactionFailed(error);
+      throw error;
+    }
     const client = await this.pool.connect();
+    let releaseError: Error | undefined;
     try {
       await client.query("BEGIN");
       await client.query(
@@ -470,10 +488,18 @@ export class PgPlatformStoreBase {
       await client.query("COMMIT");
       return result;
     } catch (error) {
-      await client.query("ROLLBACK");
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        releaseError = rollbackError instanceof Error
+          ? rollbackError
+          : new Error("platform transaction rollback failed");
+      }
       throw error;
     } finally {
-      client.release();
+      // Passing an error tells node-postgres to discard a broken client rather
+      // than returning it to the pool. Preserve the original transaction error.
+      client.release(releaseError);
     }
   }
 
@@ -485,20 +511,52 @@ export class PgPlatformStoreBase {
     tenantId: string,
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
+    const activeTenantContext = getTenantTransactionContext();
+    if (activeTenantContext) {
+      if (activeTenantContext.tenantId !== tenantId) {
+        const error = new Error("TENANT_TRANSACTION_CONTEXT_MISMATCH");
+        markTenantTransactionFailed(error);
+        throw error;
+      }
+      try {
+        assertTenantTransactionHealthy(activeTenantContext);
+        const result = await fn(activeTenantContext.client);
+        assertTenantTransactionHealthy(activeTenantContext);
+        return result;
+      } catch (error) {
+        markTenantTransactionFailed(error);
+        throw error;
+      }
+    }
     const client = await this.pool.connect();
+    let releaseError: Error | undefined;
     try {
-      await client.query("BEGIN");
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+      return await runWithTenantTransactionContext(
         tenantId,
-      ]);
-      const result = await fn(client);
-      await client.query("COMMIT");
-      return result;
+        client,
+        async (context) => {
+          await client.query("BEGIN");
+          await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+            tenantId,
+          ]);
+          const value = await fn(client);
+          assertTenantTransactionHealthy(context);
+          await client.query("COMMIT");
+          return value;
+        },
+      );
     } catch (error) {
-      await client.query("ROLLBACK");
+      markTenantTransactionFailed(error);
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        releaseError = rollbackError instanceof Error
+          ? rollbackError
+          : new Error("tenant transaction rollback failed");
+      }
       throw error;
     } finally {
-      client.release();
+      client.release(releaseError);
     }
   }
 
@@ -614,6 +672,7 @@ export class PgPlatformStoreBase {
       poolAmount: String(row.pool_amount),
       capAmount: String(row.cap_amount),
       currency: row.currency,
+      legalEntityRef: row.legal_entity_ref ?? undefined,
       budgetPoolId: row.budget_pool_id ?? undefined,
       rationale: row.rationale,
       requestedBy: row.requested_by,
@@ -1694,6 +1753,7 @@ export class PgPlatformStoreBase {
       id: row.id,
       tenantId: row.tenant_id,
       personId: row.person_id,
+      legalEntityRef: row.legal_entity_ref ?? undefined,
       grantCode: row.grant_code,
       grantType: row.grant_type,
       totalUnits: decimalText(String(row.total_units)) ?? "0",
@@ -1739,6 +1799,7 @@ export class PgPlatformStoreBase {
       description: row.description,
       rewardAmount: decimalText(String(row.reward_amount)) ?? "0",
       currency: String(row.currency).trim(),
+      legalEntityRef: row.legal_entity_ref ?? undefined,
       status: row.status,
       createdBy: row.created_by,
       dueAt: iso(row.due_at),
@@ -2164,6 +2225,7 @@ export class PgPlatformStoreBase {
         personId: line.person_id,
         amount: decimalText(String(line.amount)) ?? "0",
         currency: line.currency,
+        legalEntityRef: line.legal_entity_ref ?? undefined,
         sourceRecordId: line.source_record_id ?? undefined,
         sourceLineRef: line.source_line_ref ?? undefined,
         note: line.note ?? undefined,

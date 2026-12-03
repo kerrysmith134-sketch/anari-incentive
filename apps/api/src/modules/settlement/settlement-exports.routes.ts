@@ -13,6 +13,7 @@ import {
   acknowledgeSettlementExportSchema,
   recordSettlementExportSchema,
 } from "@anari/contracts";
+import { settlementBatchLegalEntityScope } from "../../settlement-source-scope.js";
 import {
   data,
   parse,
@@ -20,7 +21,7 @@ import {
   tenantOf,
   idOf,
   requireActorRequired,
-  requireSettlementGo,
+  withSettlementGoExecution,
 } from "../../http-helpers.js";
 
 export function registerSettlementExportRoutes(deps: {
@@ -51,37 +52,44 @@ export function registerSettlementExportRoutes(deps: {
   return async (app: FastifyInstance) => {
   app.post("/api/v1/settlement-batches/:id/exports", async (request, reply) => {
     requireRoles(request, "finance");
-    // D-07：结算导出属正式结算动作，需租户 GO。
-    await requireSettlementGo(request, platformStore);
+    // D-07：结算导出必须匹配该结算批次的批准币种范围。
     const body = parse(recordSettlementExportSchema, request.body);
-    const batch = await storeFor(request).getSettlementBatch(idOf(request));
-    if (
-      !["EXPORTED", "ACKNOWLEDGED", "ADJUSTMENT_REQUIRED"].includes(
-        batch.status,
-      )
-    ) {
-      throw new ConflictError(
-        `SETTLEMENT_BATCH_NOT_EXPORTED: ${batch.status}`,
-      );
-    }
-    const csv = settlementCsv(batch, batch.lines ?? []);
-    const exportedBy = requireActorRequired(
+    let guardedBatch: Awaited<ReturnType<IncentiveStore["getSettlementBatch"]>> | undefined;
+    const exportRecord = await withSettlementGoExecution(
       request,
-      body.exportedBy,
-      "exporting a settlement batch",
-    );
-    return reply.status(201).send(
-      data(
-        await platformStore.createSettlementExport({
+      platformStore,
+      "SETTLEMENT_BATCH",
+      async () => {
+        const batch = guardedBatch ?? await storeFor(request).getSettlementBatch(idOf(request));
+        if (
+          !["EXPORTED", "ACKNOWLEDGED", "ADJUSTMENT_REQUIRED"].includes(
+            batch.status,
+          )
+        ) {
+          throw new ConflictError(
+            `SETTLEMENT_BATCH_NOT_EXPORTED: ${batch.status}`,
+          );
+        }
+        const csv = settlementCsv(batch, batch.lines ?? []);
+        const exportedBy = requireActorRequired(
+          request,
+          body.exportedBy,
+          "exporting a settlement batch",
+        );
+        return platformStore.createSettlementExport({
           tenantId: tenantOf(request),
           batchId: batch.id,
           exportRef: body.exportRef ?? `EXPORT-${batch.batchNo}-${Date.now()}`,
           exportHash: sha256(csv),
           exportedBy,
-        }),
-        request,
-      ),
+        });
+      },
+      async () => {
+        guardedBatch = await storeFor(request).getSettlementBatch(idOf(request));
+        return settlementBatchLegalEntityScope(guardedBatch);
+      },
     );
+    return reply.status(201).send(data(exportRecord, request));
   });
 
   app.get("/api/v1/settlement-exports", async (request) => {
@@ -110,14 +118,28 @@ export function registerSettlementExportRoutes(deps: {
   app.post("/api/v1/settlement-exports/:id/acknowledge", async (request) => {
     requireRoles(request, "finance");
     const body = parse(acknowledgeSettlementExportSchema, request.body);
-    return data(
-      await platformStore.acknowledgeSettlementExport({
-        tenantId: tenantOf(request),
-        exportId: idOf(request),
-        externalReference: body.externalReference,
-        acknowledgedAt: body.acknowledgedAt,
-      }),
+    return withSettlementGoExecution(
       request,
+      platformStore,
+      "SETTLEMENT_BATCH",
+      async () =>
+        data(
+          await platformStore.acknowledgeSettlementExport({
+            tenantId: tenantOf(request),
+            exportId: idOf(request),
+            externalReference: body.externalReference,
+            acknowledgedAt: body.acknowledgedAt,
+          }),
+          request,
+        ),
+      async () => {
+        const exportRecord = await platformStore.getSettlementExport(
+          tenantOf(request),
+          idOf(request),
+        );
+        const batch = await storeFor(request).getSettlementBatch(exportRecord.batchId);
+        return settlementBatchLegalEntityScope(batch);
+      },
     );
   });
   };

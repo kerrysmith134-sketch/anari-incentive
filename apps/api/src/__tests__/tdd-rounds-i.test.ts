@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 /*
  * TDD rounds 101–112: notice acknowledgement gates, employee objections,
  * export rate limiting, contract amendment scheduling, data map, team
@@ -35,7 +36,7 @@ async function call(
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   appStore = new Store();
   platformStore = new MemoryPlatformStore({
     demoTenant: {
@@ -49,6 +50,7 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
   app = buildApp(appStore, undefined, undefined, platformStore);
 });
 
@@ -217,6 +219,7 @@ describe("round 105: contract amendments require consent evidence", () => {
       employmentType: "FULL_TIME",
       startDate: "2026-01-01T00:00:00Z",
       workLocation: "Shanghai",
+      legalEntity: "ANARI_TEST",
       currency: "CNY",
       fixedMonthlySalary: "8000",
       minimumMonthlyWage: "2690",

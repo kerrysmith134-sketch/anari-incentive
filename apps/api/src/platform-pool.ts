@@ -13,3 +13,21 @@ export function createPlatformPool(connectionString?: string): Pool {
     ...(connectionString ? { connectionString } : {}),
   });
 }
+
+/**
+ * Dedicated outer transaction pool for guarded settlement execution.
+ * The authorization locks and every nested PgStore/PgPlatformStore read/write
+ * enlist on the same PoolClient through tenant-transaction-context.
+ */
+export function createSettlementExecutionPool(connectionString?: string): Pool {
+  const max = Number(process.env.SETTLEMENT_EXECUTION_POOL_MAX ?? 4);
+  if (!Number.isInteger(max) || max < 1 || max > 32) {
+    throw new Error("SETTLEMENT_EXECUTION_POOL_MAX must be an integer from 1 to 32");
+  }
+  return new Pool({
+    ...(connectionString ? { connectionString } : {}),
+    max,
+    connectionTimeoutMillis: 5_000,
+    idleTimeoutMillis: 30_000,
+  });
+}

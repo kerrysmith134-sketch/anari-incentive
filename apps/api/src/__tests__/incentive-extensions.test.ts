@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture, seedSettlementContracts } from "./settlement-go-fixture.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../app.js";
@@ -28,7 +29,7 @@ async function call(
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   appStore = new Store();
   platformStore = new MemoryPlatformStore({
     demoTenant: {
@@ -50,6 +51,8 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
+  await seedSettlementContracts(platformStore, { tenantId: "tenant-demo", personIds: [OWNER] });
   app = buildApp(appStore, undefined, undefined, platformStore);
 });
 
@@ -60,6 +63,7 @@ describe("strategic pool lifecycle (INC-09)", () => {
       poolAmount: "500000",
       capAmount: "600000",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       requestedBy: OWNER,
       rationale: "A-class contribution profit pool for DC charging sales",
     });
@@ -71,6 +75,7 @@ describe("strategic pool lifecycle (INC-09)", () => {
       poolAmount: "700000",
       capAmount: "600000",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       requestedBy: OWNER,
       rationale: "too big",
     });

@@ -52,7 +52,7 @@ describe("incentive award batch CSV import", () => {
   it("imports rows by employee code and creates one batch", async () => {
     const response = await call("POST", "/api/v1/incentive-award-batches:import", {
       ...header,
-      csv: "工号,金额,备注\nE001,5000,季度提成\nE002,3200",
+      csv: "工号,金额,法人实体,备注\nE001,5000,ANARI_TEST,季度提成\nE002,3200,ANARI_TEST",
     });
     expect(response.status).toBe(201);
     expect(response.body.data.imported).toBe(2);
@@ -67,7 +67,7 @@ describe("incentive award batch CSV import", () => {
   it("rejects the whole file when any row is invalid", async () => {
     const response = await call("POST", "/api/v1/incentive-award-batches:import", {
       ...header,
-      csv: "工号,金额\nE001,5000\nE999,100\nE002,-5",
+      csv: "工号,金额,法人实体\nE001,5000,ANARI_TEST\nE999,100,ANARI_TEST\nE002,-5,ANARI_TEST",
     });
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe("CSV_ROWS_INVALID");
@@ -79,7 +79,7 @@ describe("incentive award batch CSV import", () => {
   it("accepts a person_id column and source references", async () => {
     const response = await call("POST", "/api/v1/incentive-award-batches:import", {
       ...header,
-      csv: "person_id,金额,来源标识,来源行\n" + `${OWNER},800,calc-1,line-1`,
+      csv: "person_id,金额,法人实体,来源标识,来源行\n" + `${OWNER},800,ANARI_TEST,calc-1,line-1`,
     });
     expect(response.status).toBe(201);
     expect(response.body.data.batch.lines[0].sourceRecordId).toBe("calc-1");
@@ -90,9 +90,9 @@ describe("employment contract CSV import", () => {
   it("creates contracts for every valid row", async () => {
     const response = await call("POST", "/api/v1/employment-contracts:import", {
       csv:
-        "工号,合同编号,开始日期,固定月薪,币种\n" +
-        "E001,HT-2026-001,2026-12-01,12000,CNY\n" +
-        "E002,HT-2026-002,2026-12-01,9000,CNY",
+        "工号,合同编号,开始日期,固定月薪,币种,法人主体\n" +
+        "E001,HT-2026-001,2026-12-01,12000,CNY,ANARI_TEST\n" +
+        "E002,HT-2026-002,2026-12-01,9000,CNY,ANARI_TEST",
     });
     expect(response.status).toBe(200);
     expect(response.body.data.created).toBe(2);
@@ -102,11 +102,11 @@ describe("employment contract CSV import", () => {
   it("reports per-row failures without blocking the rest", async () => {
     const response = await call("POST", "/api/v1/employment-contracts:import", {
       csv:
-        "工号,合同编号,开始日期,固定月薪\n" +
-        "E001,HT-2026-010,2026-12-01,12000\n" +
-        "E001,HT-2026-011,2026-12-15,12000\n" +
-        "E999,HT-2026-012,2026-12-01,8000\n" +
-        "E002,HT-2026-013,2026/12/01,8000",
+        "工号,合同编号,开始日期,固定月薪,法人主体\n" +
+        "E001,HT-2026-010,2026-12-01,12000,ANARI_TEST\n" +
+        "E001,HT-2026-011,2026-12-15,12000,ANARI_TEST\n" +
+        "E999,HT-2026-012,2026-12-01,8000,ANARI_TEST\n" +
+        "E002,HT-2026-013,2026/12/01,8000,ANARI_TEST",
     });
     expect(response.status).toBe(200);
     expect(response.body.data.created).toBe(1);
@@ -129,6 +129,7 @@ describe("equity grant manual adjustment", () => {
       totalUnits: "10000",
       strikePrice: "1",
       currency: "CNY",
+      legalEntityRef: "ANARI_TEST",
       grantDate: "2025-01-01T00:00:00.000Z",
       vestingStart: "2025-01-01T00:00:00.000Z",
       cliffMonths: 0,

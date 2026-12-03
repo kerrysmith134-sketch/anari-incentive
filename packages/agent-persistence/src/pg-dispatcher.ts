@@ -88,26 +88,32 @@ export class MultiTenantAgentDispatcher {
       ...tenants.slice(0, this.cursor % tenants.length),
     ];
     for (const tenantId of ordered) {
-      const runtime = this.runtimeFor(tenantId);
       let claimed = 0;
-      for (let k = 0; k < this.perTenantBatch; k += 1) {
-        const task = await runtime.claimNextReadyTask({
-          workerId: this.workerId,
-          leaseMs: this.leaseMs,
+      try {
+        const runtime = this.runtimeFor(tenantId);
+        for (let k = 0; k < this.perTenantBatch; k += 1) {
+          try {
+            const task = await runtime.runClaimed(this.workerId, this.leaseMs);
+            if (!task) break;
+            claimed += 1;
+            total += 1;
+          } catch (error) {
+            // Runtime owns lease renewal, loss fencing and release. A failed
+            // task is isolated so it cannot starve this tenant or later tenants.
+            console.error("[multi-tenant-dispatcher] claimed execution failed", {
+              tenantId,
+              error: String(error),
+            });
+          }
+        }
+      } catch (error) {
+        console.error("[multi-tenant-dispatcher] tenant round failed", {
+          tenantId,
+          error: String(error),
         });
-        if (!task) break;
-        await runtime.run(task.id);
-        await runtime.releaseTaskLease({
-          taskId: task.id,
-          workerId: this.workerId,
-        });
-        claimed += 1;
-        total += 1;
       }
       if (claimed > 0) perTenant[tenantId] = claimed;
     }
-    // Advance the starting tenant by one each round. Adding tenants.length
-    // kept the same cursor modulo N and silently disabled round-robin rotation.
     this.cursor = (this.cursor + 1) % tenants.length;
     return { perTenant, total };
   }

@@ -1,3 +1,4 @@
+import { seedApprovedSettlementGoFixture } from "./settlement-go-fixture.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { AmountLedgerEntry, EmploymentContract } from "@anari/domain";
@@ -30,7 +31,7 @@ async function call(
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   appStore = new Store();
   platformStore = new MemoryPlatformStore({
     demoTenant: {
@@ -44,6 +45,7 @@ beforeEach(() => {
       ],
     },
   });
+  await seedApprovedSettlementGoFixture(platformStore, { tenantId: "tenant-demo" });
   app = buildApp(appStore, undefined, undefined, platformStore);
 });
 
@@ -59,6 +61,7 @@ async function award(batchNo: string, source: string, note?: string) {
       {
         personId: MEMBER,
         amount: "500",
+        legalEntityRef: "ANARI_TEST",
         sourceRecordId: source,
         sourceLineRef: "l1",
         note,
@@ -95,7 +98,7 @@ async function payAll(id: string, refPrefix: string) {
     {
       payments: batch.body.data.lines.map(
         (
-          line: { id: string; amount: string; currency: string },
+          line: { id: string; amount: string; currency: string; legalEntityRef: string },
           index: number,
         ) => ({
           lineId: line.id,
@@ -103,6 +106,7 @@ async function payAll(id: string, refPrefix: string) {
           status: "PAID",
           amount: line.amount,
           currency: line.currency,
+          legalEntityId: line.legalEntityRef,
         }),
       ),
     },
@@ -208,7 +212,7 @@ describe("final confirmation rounds 45-64", () => {
         awardType: "MONTHLY_STAR",
         period: "2026-11",
         currency: "CNY",
-        lines: [{ personId: MEMBER, amount: "500", sourceRecordId: "locked-source" }],
+        lines: [{ personId: MEMBER, amount: "500", legalEntityRef: "ANARI_TEST", sourceRecordId: "locked-source" }],
       },
     );
     expect(duplicate.status).toBe(409);
@@ -438,8 +442,8 @@ describe("final confirmation rounds 45-64", () => {
       period: "2026-Q4",
       currency: "CNY",
       lines: [
-        { personId: OWNER, amount: "500" },
-        { personId: MEMBER, amount: "250.50" },
+        { personId: OWNER, amount: "500", legalEntityRef: "ANARI_TEST" },
+        { personId: MEMBER, amount: "250.50", legalEntityRef: "ANARI_TEST" },
       ],
     });
     expect(response.status).toBe(201);

@@ -107,6 +107,58 @@ export class AgentRuntime {
   private readonly audit: AgentAuditEntry[] = [];
   private loaded = false;
   private loading?: Promise<void>;
+  /** Serialize CAS writes and lease mutations per task within this process. */
+  private readonly taskMutationTails = new Map<string, Promise<void>>();
+  private readonly leasedTaskOwners = new Map<string, string>();
+  private readonly leasedTaskDurations = new Map<string, number>();
+  private readonly lostLeaseTasks = new Set<string>();
+  private readonly activeToolControllers = new Map<string, AbortController>();
+
+  private markLeaseLost(taskId: string, detail: string): void {
+    this.lostLeaseTasks.add(taskId);
+    const controller = this.activeToolControllers.get(taskId);
+    controller?.abort(
+      new AgentRuntimeError("AGENT_TASK_LEASE_LOST", detail),
+    );
+  }
+
+  private async assertLeaseForTool(taskId: string): Promise<void> {
+    const workerId = this.leasedTaskOwners.get(taskId);
+    if (!workerId) return; // Direct, CAS-protected API action.
+    if (this.lostLeaseTasks.has(taskId)) {
+      throw new AgentRuntimeError(
+        "AGENT_TASK_LEASE_LOST",
+        "worker lease was already lost",
+      );
+    }
+    const leaseMs = this.leasedTaskDurations.get(taskId) ?? 300_000;
+    try {
+      const renewed = await this.renewTaskLease({ taskId, workerId, leaseMs });
+      if (renewed) return;
+      this.markLeaseLost(taskId, "lease ownership could not be renewed");
+    } catch (error) {
+      this.markLeaseLost(taskId, `lease renewal failed: ${String(error)}`);
+    }
+    throw new AgentRuntimeError(
+      "AGENT_TASK_LEASE_LOST",
+      "worker no longer owns the task lease; tool execution was stopped",
+    );
+  }
+
+  private async withTaskMutation<T>(taskId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.taskMutationTails.get(taskId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const queued = previous.then(() => gate, () => gate);
+    this.taskMutationTails.set(taskId, queued);
+    await previous.catch(() => undefined);
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.taskMutationTails.get(taskId) === queued) this.taskMutationTails.delete(taskId);
+    }
+  }
 
   constructor(
     private readonly context: AgentContext,
@@ -138,7 +190,7 @@ export class AgentRuntime {
 
   private async persist(task: AgentTask): Promise<void> {
     if (this.options.repository) {
-      await this.options.repository.saveTask(task);
+      await this.withTaskMutation(task.id, () => this.options.repository!.saveTask(task));
     }
   }
 
@@ -355,6 +407,7 @@ export class AgentRuntime {
     task.status = "RUNNING";
     task.attempts += 1;
     task.updatedAt = now();
+    await this.persist(task);
 
     const skill = this.skills[task.agentType];
     if (!skill) {
@@ -395,28 +448,62 @@ export class AgentRuntime {
           continue;
         }
         task.results.push(await this.execute(task, action));
+        if (this.lostLeaseTasks.has(task.id)) break;
       }
 
       // NP-013：被拒绝（REJECTED）的工具动作不能算成功——任务应失败，
       // 让重试/运维队列看到真实结果。
-      task.status = task.results.some(
-        (result) => result.status === "PENDING_APPROVAL",
-      )
-        ? "WAITING_APPROVAL"
-        : task.results.some(
-              (result) =>
-                result.status === "FAILED" || result.status === "REJECTED",
-            )
-          ? "FAILED"
-          : "SUCCEEDED";
-      task.output = {
-        findings: findings.length,
-        actions: actions.length,
-        executed: task.results.filter((r) => r.status === "EXECUTED").length,
-      };
+      if (this.lostLeaseTasks.has(task.id)) {
+        const invocations = await this.getToolInvocations(task.id);
+        const uncertain = invocations.some((invocation) => invocation.status !== "REJECTED");
+        if (uncertain) {
+          task.status = "BLOCKED";
+          task.output = {
+            recoveryState: "LEASE_LOST_ACTION_OUTCOME_REQUIRES_RECONCILIATION",
+            recoveryErrorCode: "AGENT_TASK_LEASE_LOST",
+            requiresHumanReconciliation: true,
+          };
+        } else if (task.results.some((result) => result.status === "PENDING_APPROVAL")) {
+          task.status = "WAITING_APPROVAL";
+          task.output = { findings: findings.length, actions: actions.length };
+        } else {
+          task.status = "FAILED";
+          task.output = { error: "AGENT_TASK_LEASE_LOST_BEFORE_TOOL_EXECUTION" };
+        }
+      } else {
+        task.status = task.results.some(
+          (result) => result.status === "PENDING_APPROVAL",
+        )
+          ? "WAITING_APPROVAL"
+          : task.results.some(
+                (result) =>
+                  result.status === "FAILED" || result.status === "REJECTED",
+              )
+            ? "FAILED"
+            : "SUCCEEDED";
+        task.output = {
+          findings: findings.length,
+          actions: actions.length,
+          executed: task.results.filter((r) => r.status === "EXECUTED").length,
+        };
+      }
     } catch (error) {
-      task.status = "FAILED";
-      task.output = { error: String(error) };
+      if (this.lostLeaseTasks.has(task.id)) {
+        const invocations = await this.getToolInvocations(task.id);
+        const uncertain = invocations.some((invocation) => invocation.status !== "REJECTED");
+        task.status = uncertain ? "BLOCKED" : "FAILED";
+        task.output = uncertain
+          ? {
+              error: String(error),
+              recoveryState: "LEASE_LOST_ACTION_OUTCOME_REQUIRES_RECONCILIATION",
+              recoveryErrorCode: "AGENT_TASK_LEASE_LOST",
+              requiresHumanReconciliation: true,
+            }
+          : { error: "AGENT_TASK_LEASE_LOST_BEFORE_TOOL_EXECUTION" };
+      } else {
+        task.status = "FAILED";
+        task.output = { error: String(error) };
+      }
       await this.recordAudit({
         taskId: task.id,
         actor: this.options.actor ?? "system",
@@ -439,7 +526,13 @@ export class AgentRuntime {
     input: { workerId: string; leaseMs: number },
   ): Promise<AgentTask | undefined> {
     if (this.options.repository) {
-      return this.options.repository.claimNextReadyTask(input);
+      await this.ensureLoaded();
+      const claimed = await this.options.repository.claimNextReadyTask(input);
+      if (!claimed) return undefined;
+      const local = this.tasks.get(claimed.id);
+      if (local) Object.assign(local, claimed);
+      else this.tasks.set(claimed.id, claimed);
+      return local ?? claimed;
     }
     await this.ensureLoaded();
     const nowMs = Date.now();
@@ -465,7 +558,18 @@ export class AgentRuntime {
     leaseMs: number;
   }): Promise<boolean> {
     if (this.options.repository) {
-      return this.options.repository.renewTaskLease(input);
+      return this.withTaskMutation(input.taskId, async () => {
+        const renewed = await this.options.repository!.renewTaskLease(input);
+        if (renewed) {
+          const task = this.tasks.get(input.taskId);
+          if (task) {
+            task.version += 1;
+            task.leaseUntil = new Date(Date.now() + input.leaseMs).toISOString();
+            task.updatedAt = now();
+          }
+        }
+        return renewed;
+      });
     }
     await this.ensureLoaded();
     const task = this.tasks.get(input.taskId);
@@ -482,7 +586,19 @@ export class AgentRuntime {
     workerId: string;
   }): Promise<boolean> {
     if (this.options.repository) {
-      return this.options.repository.releaseTaskLease(input);
+      return this.withTaskMutation(input.taskId, async () => {
+        const released = await this.options.repository!.releaseTaskLease(input);
+        if (released) {
+          const task = this.tasks.get(input.taskId);
+          if (task) {
+            task.version += 1;
+            task.leaseOwner = undefined;
+            task.leaseUntil = undefined;
+            task.updatedAt = now();
+          }
+        }
+        return released;
+      });
     }
     await this.ensureLoaded();
     const task = this.tasks.get(input.taskId);
@@ -497,16 +613,47 @@ export class AgentRuntime {
 
   async recoverExpiredLeases(): Promise<number> {
     if (this.options.repository) {
-      return this.options.repository.recoverExpiredLeases();
+      await this.ensureLoaded();
+      const recovered = await this.options.repository.recoverExpiredLeases();
+      if (recovered > 0) {
+        // Repository recovery mutates the durable rows outside this runtime's
+        // task objects. Reload the authoritative snapshot so callers never
+        // observe stale lease owners/status after recovery.
+        const snapshot = await this.options.repository.load();
+        this.tasks.clear();
+        for (const task of snapshot.tasks) this.tasks.set(task.id, task);
+        this.audit.splice(0, this.audit.length, ...snapshot.audit);
+      }
+      return recovered;
     }
     await this.ensureLoaded();
     const nowMs = Date.now();
     let recovered = 0;
     for (const task of this.tasks.values()) {
-      if (!task.leaseUntil) continue;
-      if (new Date(task.leaseUntil).getTime() >= nowMs) continue;
-      // 过期租约：清租约；RUNNING 任务复位为 QUEUED（可被重新领取）。
-      if (task.status === "RUNNING") task.status = "QUEUED";
+      const leaseExpired = Boolean(task.leaseUntil && new Date(task.leaseUntil).getTime() < nowMs);
+      const orphanedRunning =
+        task.status === "RUNNING" &&
+        !task.leaseUntil &&
+        nowMs - Date.parse(task.updatedAt) >= 15 * 60 * 1000;
+      if (!leaseExpired && !orphanedRunning) continue;
+      const invocations = await this.getToolInvocations(task.id);
+      const uncertainInvocations = invocations.filter((invocation) => invocation.status !== "REJECTED");
+      if (uncertainInvocations.length > 0) {
+        task.status = "BLOCKED";
+        task.output = {
+          ...(task.output ?? {}),
+          recoveryState: "ACTION_OUTCOME_UNKNOWN",
+          recoveryErrorCode: "AGENT_ACTION_OUTCOME_UNKNOWN",
+          requiresHumanReconciliation: true,
+          unresolvedToolInvocationCount: uncertainInvocations.length,
+        };
+      } else if (task.status === "RUNNING" && task.approvedBy) {
+        task.status = "WAITING_APPROVAL";
+        task.approvedBy = undefined;
+        task.approvedAt = undefined;
+      } else if (task.status === "RUNNING") {
+        task.status = "QUEUED";
+      }
       task.leaseOwner = undefined;
       task.leaseUntil = undefined;
       task.version += 1;
@@ -527,17 +674,47 @@ export class AgentRuntime {
   ): Promise<AgentTask | undefined> {
     const claimed = await this.claimNextReadyTask({ workerId, leaseMs });
     if (!claimed) return undefined;
-    // DB claim 已把 version+1：同步进本地副本，否则 run 的 persist 会 CAS 失败。
     const local = this.tasks.get(claimed.id);
-    if (local) {
-      local.version = claimed.version;
-      local.leaseOwner = claimed.leaseOwner;
-      local.leaseUntil = claimed.leaseUntil;
-    }
+    if (local) Object.assign(local, claimed);
+    else this.tasks.set(claimed.id, claimed);
+
+    this.leasedTaskOwners.set(claimed.id, workerId);
+    this.leasedTaskDurations.set(claimed.id, leaseMs);
+    this.lostLeaseTasks.delete(claimed.id);
+
+    const renewEveryMs = Math.max(1_000, Math.floor(leaseMs / 3));
+    let renewalInFlight: Promise<void> | undefined;
+    const renewalTimer = setInterval(() => {
+      if (renewalInFlight || this.lostLeaseTasks.has(claimed.id)) return;
+      renewalInFlight = this.renewTaskLease({ taskId: claimed.id, workerId, leaseMs })
+        .then((renewed) => {
+          if (!renewed) {
+            this.markLeaseLost(claimed.id, "periodic lease renewal returned false");
+            console.error("[agent-runtime] task lease lost", { taskId: claimed.id, workerId });
+          }
+        })
+        .catch((error) => {
+          this.markLeaseLost(claimed.id, `periodic lease renewal failed: ${String(error)}`);
+          console.error("[agent-runtime] task lease renewal failed", {
+            taskId: claimed.id, workerId, error: String(error),
+          });
+        })
+        .finally(() => { renewalInFlight = undefined; });
+    }, renewEveryMs);
+
     try {
       return await this.run(claimed.id);
     } finally {
-      await this.releaseTaskLease({ taskId: claimed.id, workerId });
+      clearInterval(renewalTimer);
+      if (renewalInFlight) await renewalInFlight;
+      try {
+        await this.releaseTaskLease({ taskId: claimed.id, workerId });
+      } finally {
+        this.leasedTaskOwners.delete(claimed.id);
+        this.leasedTaskDurations.delete(claimed.id);
+        this.activeToolControllers.delete(claimed.id);
+        this.lostLeaseTasks.delete(claimed.id);
+      }
     }
   }
 
@@ -555,6 +732,24 @@ export class AgentRuntime {
 
     for (const task of [...this.tasks.values()]) {
       if (task.status !== "FAILED") continue;
+      const invocations = await this.getToolInvocations(task.id);
+      const uncertainWrite = invocations.some((invocation) => {
+        if (invocation.status === "REJECTED") return false;
+        const tool = this.tools.find((candidate) => candidate.name === invocation.tool);
+        return !tool || tool.access === "WRITE";
+      });
+      if (uncertainWrite) {
+        task.status = "BLOCKED";
+        task.output = {
+          ...(task.output ?? {}),
+          recoveryState: "WRITE_ACTION_OUTCOME_REQUIRES_RECONCILIATION",
+          recoveryErrorCode: "AGENT_ACTION_OUTCOME_UNKNOWN",
+          requiresHumanReconciliation: true,
+        };
+        task.updatedAt = now();
+        await this.persist(task);
+        continue;
+      }
       if (task.results.some((result) => result.status === "EXECUTED")) continue;
       if (task.attempts >= maxAttempts) {
         if (!task.output?.deadLettered) {
@@ -598,10 +793,14 @@ export class AgentRuntime {
         `action ${actionId} is not pending approval`,
       );
     }
-    const executed = await this.execute(task, action, approverPersonId);
-    Object.assign(result, executed);
+    task.status = "RUNNING";
     task.approvedBy = approverPersonId;
     task.approvedAt = now();
+    task.updatedAt = now();
+    await this.persist(task);
+
+    const executed = await this.execute(task, action, approverPersonId);
+    Object.assign(result, executed);
     await this.recordAudit({
       taskId: task.id,
       actionId,
@@ -716,10 +915,16 @@ export class AgentRuntime {
         error: "READER_ROLE_CANNOT_WRITE",
       };
     }
+    await this.assertLeaseForTool(task.id);
     const invocation = await this.beginToolInvocation(task, action);
     const contract = tool.contract ?? {};
     const toolInput = {
       ...action.payload,
+      actionId: action.id,
+      idempotencyKey:
+        typeof action.payload.idempotencyKey === "string"
+          ? action.payload.idempotencyKey
+          : `${task.id}:${action.id}:${action.tool}`,
       targetType: action.targetType,
       targetId: action.targetId,
     };
@@ -729,46 +934,58 @@ export class AgentRuntime {
         approvedBy ?? task.approvedBy ?? this.options.actor ?? "system",
       approvedBy,
     };
-    let attemptsLeft = 1 + (contract.retries ?? 0);
+    const retryBudget =
+      tool.access === "READ" || contract.idempotent === true
+        ? contract.retries ?? 0
+        : 0;
+    let attemptsLeft = 1 + retryBudget;
     let lastError = "";
     while (attemptsLeft > 0) {
       attemptsLeft -= 1;
       // NP-014：超时用 AbortController 取消——signal 透传给工具，
       // 定时器在 finally 中清理（不再泄漏事件循环）。
       const abortController = new AbortController();
+      this.activeToolControllers.set(task.id, abortController);
+      let abortListener: (() => void) | undefined;
       let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
       try {
-        // NPV2-021：超时保护——契约声明 timeoutMs 时超时按失败处理。
-        const output =
-          contract.timeoutMs === undefined
-            ? await tool.execute(
-                toolInput,
-                this.context,
-                toolExecutionContext,
-                abortController.signal,
-              )
-            : (await Promise.race([
-                tool.execute(
-                  toolInput,
-                  this.context,
-                  toolExecutionContext,
-                  abortController.signal,
-                ),
-                new Promise<never>((_, reject) => {
-                  timeoutTimer = setTimeout(
-                    () => {
-                      abortController.abort();
-                      reject(
-                        new AgentRuntimeError(
-                          "TOOL_TIMEOUT",
-                          `tool ${action.tool} exceeded ${contract.timeoutMs}ms`,
-                        ),
-                      );
-                    },
-                    contract.timeoutMs,
-                  );
-                }),
-              ]) as unknown);
+        const toolPromise = tool.execute(
+          toolInput,
+          this.context,
+          toolExecutionContext,
+          abortController.signal,
+        );
+        const aborted = new Promise<never>((_, reject) => {
+          abortListener = () => {
+            const reason = abortController.signal.reason;
+            reject(
+              reason instanceof Error
+                ? reason
+                : new AgentRuntimeError(
+                    "AGENT_TASK_LEASE_LOST",
+                    "tool execution aborted because the task lease was lost",
+                  ),
+            );
+          };
+          if (abortController.signal.aborted) abortListener();
+          else abortController.signal.addEventListener("abort", abortListener, { once: true });
+        });
+        const races: Promise<unknown>[] = [toolPromise, aborted];
+        if (contract.timeoutMs !== undefined) {
+          races.push(
+            new Promise<never>((_, reject) => {
+              timeoutTimer = setTimeout(() => {
+                const timeoutError = new AgentRuntimeError(
+                  "TOOL_TIMEOUT",
+                  `tool ${action.tool} exceeded ${contract.timeoutMs}ms`,
+                );
+                abortController.abort(timeoutError);
+                reject(timeoutError);
+              }, contract.timeoutMs);
+            }),
+          );
+        }
+        const output = await Promise.race(races);
         // NPV2-021 红线：后置条件不成立 → FAILED，任务不得标 SUCCEEDED。
         if (contract.verifier) {
           const ok = await contract.verifier(toolInput, output, this.context);
@@ -821,6 +1038,7 @@ export class AgentRuntime {
         return { actionId: action.id, status: "EXECUTED", output };
       } catch (error) {
         lastError = String(error);
+        if (this.lostLeaseTasks.has(task.id)) attemptsLeft = 0;
         // 重试窗口内：记一次重试再进下一轮。
         if (attemptsLeft > 0) {
           invocation.retries += 1;
@@ -828,6 +1046,12 @@ export class AgentRuntime {
         }
       } finally {
         if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+        if (abortListener) {
+          abortController.signal.removeEventListener("abort", abortListener);
+        }
+        if (this.activeToolControllers.get(task.id) === abortController) {
+          this.activeToolControllers.delete(task.id);
+        }
       }
     }
     await this.finishToolInvocation(
