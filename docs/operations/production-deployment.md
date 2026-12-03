@@ -9,6 +9,7 @@
 
 - PostgreSQL 16(或兼容版本),已创建数据库；**必须在运行 seed 前**通过 DBA/secret manager 预建 `anari_app`，使用高熵独立密码，并设置 `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，且不得加入其他 PostgreSQL 角色。SQL seed 不创建应用角色；本地开发如需默认口令，必须显式设置 `ALLOW_DEV_APP_ROLE_BOOTSTRAP=true` 且 `NODE_ENV` 不能是 production。生产 seed 只验证 DBA 预置角色，缺失或不安全立即失败；还必须确保 role/database/server 级没有 `app.platform_admin` 或 `app.tenant_id` 持久默认值，且迁移连接的有效 `current_setting()` 为空。
 - OIDC 提供方(IdP):签发包含 `tenant_id` claim 的 JWT,暴露 JWKS 端点;
+- 多租户 Worker 还必须签发由同一 IdP 签名的 `tenant_ids` 数组 claim; API 仅对 `SERVICE_PRINCIPAL_CLIENT_IDS` 白名单中的无 person 服务主体接受该租户清单。
 - 容器运行时(推荐)或 Node.js 22+;
 - 网关/负载均衡:TLS 终止、共享限流、静态 console 资源缓存。
 
@@ -22,6 +23,7 @@
 | `MIGRATOR_DATABASE_URL` | 迁移/seed 任务必填 | 一次性迁移任务使用的独立 DDL/migration 角色连接串；不得注入 API/Worker 运行时容器 |
 | `AUTH_MODE=oidc` | ✅ | 生产禁用 dev 头认证 |
 | `OIDC_ISSUER` / `OIDC_AUDIENCE` / `OIDC_JWKS_URL` | ✅(oidc) | JWT 校验；audience 必须与 IdP 签发的 API access token `aud` 一致，缺失时 API 拒绝启动 |
+| `OIDC_TENANT_SCOPE_CLAIM` | 可选 | 多租户服务主体的签名租户清单 claim 名；默认 `tenant_ids`；多租户 Worker 未授权租户切换 403 |
 | `LOG_LEVEL=info` | 建议 | 请求日志 |
 | `RATE_LIMIT_PER_MINUTE` | 建议 | 单副本限流;多副本在网关层做共享限流 |
 | `REQUIRE_APPROVAL_FOR` | 按治理 | 强制审批的动作清单 |
@@ -29,8 +31,8 @@
 | `SETTLEMENT_EXECUTION_POOL_MAX` | 可选 | 结算执行专用连接池上限，1–32，默认 4；纳入 API 副本总连接预算 |
 | `WEBHOOK_SECRET_<SOURCE>` / `WEBHOOK_SCHEME_<SOURCE>` | 按集成 | webhook 验签 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | 可选 | OTLP 追踪导出 |
-| worker:`WORKER_TOKEN` 或 `OIDC_TOKEN_URL`+`OIDC_CLIENT_ID`+`OIDC_CLIENT_SECRET` | ✅ | worker 调 API 的凭证;token 的 tenant claim 必须匹配 `TENANT_ID` |
-| api:`SERVICE_PRINCIPAL_CLIENT_IDS` | 推荐 | 逗号分隔的 OAuth client id（azp）白名单：这些机器身份可在审计中以"代办"记录 body actor。**未列出的无 person 令牌无法代办任何 actor 写入（fail-closed）**；worker 的 client id 必须列在此处 |
+| worker:`WORKER_TOKEN` 或 `OIDC_TOKEN_URL`+`OIDC_CLIENT_ID`+`OIDC_CLIENT_SECRET` | ✅ | 单租户模式下 token 的 `tenant_id` 必须匹配 `TENANT_ID`; `WORKER_MULTI_TENANT=1` 时还必须是白名单服务主体，并在签名的 `tenant_ids` 中列出所有需要访问的租户 |
+| api:`SERVICE_PRINCIPAL_CLIENT_IDS` | 推荐 | 逗号分隔的 OAuth client id（azp）白名单：这些机器身份可在审计中以"代办"记录 body actor；只有这些服务主体可使用 IdP 签名的 `tenant_ids` 清单切换租户，超出清单一律 403。**未列出的无 person 令牌无法代办任何 actor 写入或切换租户（fail-closed）** |
 
 ### PostgreSQL connection budget
 
@@ -102,12 +104,14 @@ docker run -d --name anari-api \
   -e NODE_ENV=production -e STORE=postgres \
   -e DATABASE_URL=... -e AUTH_MODE=oidc \
   -e OIDC_ISSUER=... -e OIDC_JWKS_URL=... -e OIDC_AUDIENCE=... \
+  -e SERVICE_PRINCIPAL_CLIENT_IDS=anari-worker \
   -e LOG_LEVEL=info -e RATE_LIMIT_PER_MINUTE=600 \
   -p 3000:3000 <image>
 docker run -d --name anari-worker \
   -e NODE_ENV=production -e DATABASE_URL=... \
   -e API_BASE_URL=http://anari-api:3000 \
-  -e TENANT_ID=<tenant-uuid> -e WORKER_TOKEN=<secret> \
+  -e TENANT_ID=<bootstrap-tenant-uuid> -e WORKER_TOKEN=<signed-worker-token> \
+  -e WORKER_MULTI_TENANT=1 \
   -p 3100:3100 <image> ./node_modules/.bin/tsx apps/worker/src/index.ts
 ```
 
@@ -116,6 +120,7 @@ docker run -d --name anari-worker \
 
 - API 与 worker 分开部署,各自扩缩容;
 - worker 需要 `DATABASE_URL`(outbox 轮询)与 API 凭证;
+- 多租户模式下，Worker 的服务 Token 必须带有覆盖全部目标租户的签名 `tenant_ids` 数组；没有该 claim 时应按每个租户单独部署 Worker，不能依赖任意 `x-tenant-id` 头切换。
 - 迁移作为独立任务在任何 API/worker 之前执行,禁止并发双跑。
 
 ## 5. 健康检查与监控
@@ -186,6 +191,7 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 - [ ] OIDC issuer/audience/JWKS 与 IdP 一致,token 含 `tenant_id`;
 - [ ] `anari_app` 已由 DBA 以 secret manager 强密码预建，`NOSUPERUSER NOBYPASSRLS`、无角色成员关系、无 role/database/server-level 持久 RLS GUC，且有效 `current_setting()` 为空；生产 seed 的 `NODE_ENV=production` 已设置且 `ALLOW_DEV_APP_ROLE_BOOTSTRAP` 未开启;
 - [ ] API/Worker 使用 app-role `DATABASE_URL`; migrator-only `MIGRATOR_DATABASE_URL` 未注入运行时容器;
+- [ ] 启用多租户 Worker 时，服务主体 azp 已列入白名单且签名 `tenant_ids` 完整覆盖目标租户；未授权租户切换返回 403;
 - [ ] 迁移已应用,`schema_migrations` 无失败记录;
 - [ ] 审计耐久性配置就绪(`GET /audit-events/durability`,WORM/镜像/TSA);
 - [ ] 备份计划与恢复演练完成(见 backup-restore.md);

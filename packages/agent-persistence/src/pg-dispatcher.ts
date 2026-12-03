@@ -13,6 +13,8 @@ import type { AgentRuntime } from "@anari/agent-runtime";
  */
 export interface MultiTenantDispatcherOptions {
   pool: Pool;
+  /** 来自已验签 OIDC service-principal token 的授权租户集合。 */
+  tenantIdsProvider: () => Promise<readonly string[]>;
   /** 按租户构造（或返回缓存的）runtime；执行绑定该租户上下文。 */
   runtimeFactory: (tenantId: string) => AgentRuntime;
   workerId: string;
@@ -31,6 +33,7 @@ export interface DispatchRoundResult {
 export class MultiTenantAgentDispatcher {
   private readonly pool: Pool;
   private readonly runtimeFactory: (tenantId: string) => AgentRuntime;
+  private readonly tenantIdsProvider: () => Promise<readonly string[]>;
   private readonly workerId: string;
   private readonly leaseMs: number;
   private readonly perTenantBatch: number;
@@ -44,19 +47,28 @@ export class MultiTenantAgentDispatcher {
   constructor(options: MultiTenantDispatcherOptions) {
     this.pool = options.pool;
     this.runtimeFactory = options.runtimeFactory;
+    this.tenantIdsProvider = options.tenantIdsProvider;
     this.workerId = options.workerId;
     this.leaseMs = options.leaseMs ?? 300_000;
     this.perTenantBatch = options.perTenantBatch ?? 1;
   }
 
   /**
-   * 枚举租户（tenants 表无 RLS，普通连接可读）。就绪过滤交给逐租户
-   * claim——agent_tasks 的 RLS 策略不含 platform_admin 旁路（007），
-   * 跨租户直查行不通，逐租户设置上下文才是合规路径。
+   * Return only tenants in the currently verified OIDC service-principal scope.
+   * The tenants table itself is intentionally unprotected and must never be
+   * used as the authorization source for a multi-tenant worker.
    */
   async listTenantIds(): Promise<string[]> {
-    const { rows } = await this.pool.query("SELECT id FROM tenants ORDER BY id");
-    return rows.map((row: { id: string }) => row.id);
+    const authorized = [...new Set(await this.tenantIdsProvider())];
+    if (authorized.length === 0) return [];
+    const { rows } = await this.pool.query(
+      "SELECT id FROM tenants WHERE id::text = ANY($1::text[]) ORDER BY id",
+      [authorized],
+    );
+    const existing = new Set(
+      rows.map((row: { id: string }) => String(row.id)),
+    );
+    return authorized.filter((tenantId) => existing.has(tenantId)).sort();
   }
 
   /** 按租户惰性创建 runtime（执行绑定该租户上下文，不串租户）。 */

@@ -1918,6 +1918,7 @@ evidenceOpened: 1,rationale: "Self",
 
     const dispatcher = new MultiTenantAgentDispatcher({
       pool,
+      tenantIdsProvider: async () => [DEMO_TENANT_ID, tenantB],
       workerId: "dispatch-worker",
       leaseMs: 60_000,
       perTenantBatch: 1,
@@ -1984,6 +1985,7 @@ evidenceOpened: 1,rationale: "Self",
 
     const dispatcher = new MultiTenantAgentDispatcher({
       pool,
+      tenantIdsProvider: async () => [DEMO_TENANT_ID, tenantB],
       workerId: "fair-worker",
       leaseMs: 60_000,
       perTenantBatch: 1,
@@ -2068,6 +2070,9 @@ evidenceOpened: 1,rationale: "Self",
     const allClaimed = [...batchA, ...batchB];
     const crashEvent = allClaimed[0]!;
     const crashId = crashEvent.id;
+    const originalCrashWorkerId = batchA.some((event) => event.id === crashId)
+      ? "poller-a"
+      : "poller-b";
     // FORCE RLS：直接 SQL 须带事件自身租户上下文。
     // 确定性：直接写入“已过期”的租约（不依赖真实 sleep）。
     await withTenantContext(crashEvent.tenantId, (client) =>
@@ -2076,10 +2081,16 @@ evidenceOpened: 1,rationale: "Self",
         [new Date(Date.now() - 60_000).toISOString(), crashId],
       ),
     );
-    const recovered = await outbox.recoverExpiredClaims();
+    const recovered = await outbox.recoverExpiredClaims({
+      workerId: "poller-recovery",
+      leaseMs: 60_000,
+      tenantId: DEMO_TENANT_ID,
+    });
     expect(recovered).toBeGreaterThanOrEqual(1);
+    // Deliberately reclaim with the same worker ID: only attempt_count
+    // fencing can distinguish this new claim from the stale in-flight attempt.
     const reclaimed = await outbox.claimBatchAtomic({
-      workerId: "poller-c",
+      workerId: originalCrashWorkerId,
       leaseMs: 60_000,
       limit: 10,
       tenantId: DEMO_TENANT_ID,
@@ -2094,19 +2105,42 @@ evidenceOpened: 1,rationale: "Self",
     );
     expect(Number(attempts.rows[0]!.attempt_count)).toBeGreaterThanOrEqual(2);
 
-    // 处理完成 markPublished 后不再被领取（事件不重复消费）。
-    const allRemaining = [
-      ...batchA.map((event) => event.id),
-      ...batchB.map((event) => event.id),
-    ];
-    for (const id of allRemaining) {
-      await outbox.markPublished(id);
+    // Acknowledge the current fencing generation only. The expired crash
+    // claim must be acknowledged using the replacement attempt returned above.
+    const scopeA = {
+      workerId: "poller-a",
+      leaseMs: 60_000,
+      tenantId: DEMO_TENANT_ID,
+    };
+    const scopeB = {
+      workerId: "poller-b",
+      leaseMs: 60_000,
+      tenantId: DEMO_TENANT_ID,
+    };
+    const scopeC = {
+      workerId: originalCrashWorkerId,
+      leaseMs: 60_000,
+      tenantId: DEMO_TENANT_ID,
+    };
+    const staleScope = originalCrashWorkerId === "poller-a" ? scopeA : scopeB;
+    await expect(
+      outbox.markPublished(crashEvent, staleScope),
+    ).rejects.toThrow("OUTBOX_PUBLISH_LEASE_FENCE_MISMATCH");
+    for (const event of batchA.filter((item) => item.id !== crashId)) {
+      await outbox.markPublished(event, scopeA);
     }
-    await outbox.markPublished(foreignEventId);
+    for (const event of batchB.filter((item) => item.id !== crashId)) {
+      await outbox.markPublished(event, scopeB);
+    }
+    for (const event of reclaimed) {
+      await outbox.markPublished(event, scopeC);
+    }
+    // Foreign events remain outside this poller's authorization; do not ack them.
     const after = await outbox.claimBatchAtomic({
       workerId: "poller-d",
       leaseMs: 60_000,
       limit: 10,
+      tenantId: DEMO_TENANT_ID,
     });
     expect(after.map((event) => event.id)).not.toContain(crashId);
   });

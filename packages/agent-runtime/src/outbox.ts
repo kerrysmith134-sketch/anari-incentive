@@ -7,32 +7,48 @@ export interface OutboxEvent {
   eventType: string;
   payload: Record<string, unknown>;
   occurredAt: string;
+  /** Monotonic attempt_count returned by PostgreSQL for this exact claim. */
+  claimAttempt?: number;
 }
 
-export interface OutboxClaimContext {
+export type OutboxClaimContext = {
   workerId: string;
   /** 租约时长毫秒；崩溃后租约到期，事件可被重新领取（不丢失）。 */
   leaseMs: number;
-  /**
-   * 单租户 worker 传入本租户——claim 只取该租户事件（防跨租户消费）；
-   * 多租户 worker 不传（全局队列），但必须提供 schedulerFor 按事件租户分发。
-   */
-  tenantId?: string;
-}
+} & (
+  | {
+      /** 单租户 worker：只能领取该租户的事件。 */
+      tenantId: string;
+      tenantIds?: never;
+    }
+  | {
+      /** 多租户 worker：只能领取签名 JWT 明确授权的租户集合。 */
+      tenantIds: string[];
+      tenantId?: never;
+    }
+);
 
 export interface OutboxSource {
   /** 旧式非原子拉取（兼容）；实现原子 claim 的源可不暴露。 */
   claimBatch(limit: number): Promise<OutboxEvent[]>;
-  markPublished(id: string): Promise<void>;
+  /**
+   * 发布回执必须绑定原始 claim 范围与 worker 租约，防止旧 worker
+   * 在租约过期/被其它 worker 重新领取后仍确认事件。
+   */
+  markPublished(
+    event: Pick<OutboxEvent, "id" | "tenantId" | "claimAttempt">,
+    claim?: OutboxClaimContext,
+  ): Promise<void>;
   /**
    * NPV2-023：原子领取——FOR UPDATE SKIP LOCKED + 租约；两个 poller
    * 竞争同一事件时恰有一个成功。实现方应同时推进 attempt_count。
+   * tenantId/tenantIds 必须显式提供；不得把缺失范围解释为全局队列授权。
    */
   claimBatchAtomic?(input: OutboxClaimContext & {
     limit: number;
   }): Promise<OutboxEvent[]>;
-  /** NPV2-023：崩溃恢复——过期租约复位，事件可被重新领取。 */
-  recoverExpiredClaims?(): Promise<number>;
+  /** 仅恢复本次 worker 获授权租户的过期租约。 */
+  recoverExpiredClaims?(scope: OutboxClaimContext): Promise<number>;
 }
 
 /**
@@ -78,7 +94,7 @@ export class OutboxPoller {
     const tasks: AgentTask[] = [];
     if (claim && this.source.claimBatchAtomic) {
       if (this.source.recoverExpiredClaims) {
-        await this.source.recoverExpiredClaims();
+        await this.source.recoverExpiredClaims(claim);
       }
       const events = await this.source.claimBatchAtomic({
         ...claim,
@@ -91,9 +107,18 @@ export class OutboxPoller {
           event.id,
         );
         tasks.push(...produced);
-        await this.source.markPublished(event.id);
+        if (!Number.isSafeInteger(event.claimAttempt) || (event.claimAttempt ?? 0) < 1) {
+          throw new Error(`OUTBOX_CLAIM_FENCE_MISSING:${event.id}`);
+        }
+        await this.source.markPublished(
+          event,
+          claim,
+        );
       }
       return tasks;
+    }
+    if (this.source.claimBatchAtomic) {
+      throw new Error("OUTBOX_CLAIM_CONTEXT_REQUIRED");
     }
     const events = await this.source.claimBatch(this.batchSize);
     for (const event of events) {
@@ -103,7 +128,10 @@ export class OutboxPoller {
         event.id,
       );
       tasks.push(...produced);
-      await this.source.markPublished(event.id);
+      await this.source.markPublished(
+        { id: event.id, tenantId: event.tenantId },
+        claim,
+      );
     }
     return tasks;
   }

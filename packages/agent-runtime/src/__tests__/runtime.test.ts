@@ -2036,8 +2036,8 @@ class FakeOutbox implements OutboxSource {
       .filter((event) => !this.published.has(event.id))
       .slice(0, limit);
   }
-  async markPublished(id: string) {
-    this.published.add(id);
+  async markPublished(event: Pick<OutboxEvent, "id" | "tenantId">) {
+    this.published.add(event.id);
   }
 }
 

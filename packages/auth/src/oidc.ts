@@ -20,6 +20,8 @@ export interface OidcOptions {
    * 无 person 声明时才可代办 body actor；其它无 person 令牌一律 fail-closed。
    */
   servicePrincipalClientIds?: string[];
+  /** Signed JWT array claim listing additional tenants a service principal may access. Defaults to tenant_ids. */
+  tenantScopeClaim?: string;
 }
 
 /**
@@ -49,8 +51,18 @@ export class OidcJwtAuthenticator implements Authenticator {
         audience: this.options.audience,
       });
       const tenantId = payload[this.options.tenantClaim ?? "tenant_id"];
-      if (typeof tenantId !== "string" || tenantId.length === 0) {
-        throw new AuthError("TENANT_CLAIM_MISSING", "token has no tenant claim");
+      if (
+        typeof tenantId !== "string" ||
+        tenantId.trim().length === 0 ||
+        tenantId.trim() !== tenantId
+      ) {
+        throw new AuthError(
+          "TENANT_CLAIM_MISSING",
+          "token must carry a canonical non-empty tenant claim",
+        );
+      }
+      if (typeof payload.sub !== "string" || payload.sub.trim().length === 0) {
+        throw new AuthError("SUBJECT_CLAIM_MISSING", "token has no valid subject claim");
       }
       const rawRoles = payload.roles;
       const roles = Array.isArray(rawRoles)
@@ -58,21 +70,59 @@ export class OidcJwtAuthenticator implements Authenticator {
         : typeof rawRoles === "string"
           ? [rawRoles]
           : [];
-      const personId = payload[this.options.personClaim ?? "person_id"];
+      const rawPersonId = payload[this.options.personClaim ?? "person_id"];
+      if (
+        rawPersonId !== undefined &&
+        rawPersonId !== null &&
+        (typeof rawPersonId !== "string" ||
+          (rawPersonId.length > 0 && rawPersonId.trim().length === 0))
+      ) {
+        throw new AuthError(
+          "PERSON_CLAIM_INVALID",
+          "person identity claim must be a non-empty string or absent",
+        );
+      }
+      const personId = typeof rawPersonId === "string" ? rawPersonId : undefined;
       const azp = typeof payload.azp === "string" ? payload.azp : undefined;
       const allowed = this.options.servicePrincipalClientIds ?? [];
       const servicePrincipal =
-        (typeof personId !== "string" || personId.length === 0) &&
+        (personId === undefined || personId.length === 0) &&
         azp !== undefined &&
         allowed.includes(azp);
+      let allowedTenantIds: string[] | undefined;
+      const rawTenantScope = payload[this.options.tenantScopeClaim ?? "tenant_ids"];
+      // The cross-tenant scope is meaningful only for an allowlisted machine
+      // identity. Human tokens and unapproved clients never inherit this claim.
+      if (servicePrincipal && rawTenantScope !== undefined) {
+        if (
+          !Array.isArray(rawTenantScope) ||
+          rawTenantScope.length > 500 ||
+          rawTenantScope.some(
+            (value) => typeof value !== "string" || value.trim().length === 0,
+          )
+        ) {
+          throw new AuthError(
+            "TENANT_SCOPE_INVALID",
+            "service principal tenant scope must be an array of non-empty tenant IDs",
+          );
+        }
+        allowedTenantIds = [
+          ...new Set(
+            rawTenantScope
+              .map((value) => (value as string).trim())
+              .filter((value) => value !== tenantId),
+          ),
+        ];
+      }
       return {
         tenantId,
-        userId: String(payload.sub ?? ""),
+        userId: payload.sub,
         roles,
         ...(typeof personId === "string" && personId.length > 0
           ? { personId }
           : {}),
         ...(servicePrincipal ? { servicePrincipal: true } : {}),
+        ...(allowedTenantIds ? { allowedTenantIds } : {}),
       };
     } catch (error) {
       if (error instanceof AuthError) throw error;

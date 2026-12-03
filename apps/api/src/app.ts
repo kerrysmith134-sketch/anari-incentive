@@ -1822,6 +1822,15 @@ export function buildApp(
         userId: request.headers["x-user-id"] as string | undefined,
         personId: request.headers["x-person-id"] as string | undefined,
       });
+      // Resolve and validate the effective tenant at the authentication
+      // boundary, before any route/plugin can read tenant-scoped data.
+      const authenticatedTenantId = request.authContext.tenantId;
+      const effectiveTenantId = tenantOf(request);
+      request.authContext = {
+        ...request.authContext,
+        authenticatedTenantId,
+        tenantId: effectiveTenantId,
+      };
     } catch (error) {
       if (error instanceof AuthError) {
         return reply.status(401).send({

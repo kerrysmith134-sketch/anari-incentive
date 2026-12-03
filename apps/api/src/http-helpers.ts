@@ -49,7 +49,36 @@ export function parse<T>(schema: ZodType<T>, value: unknown): T {
 }
 
 export function tenantOf(request: FastifyRequest): string {
-  return request.authContext?.tenantId ?? "tenant-demo";
+  const context = request.authContext;
+  const authenticatedTenantId =
+    context?.authenticatedTenantId ?? context?.tenantId;
+  if (!authenticatedTenantId) return "tenant-demo";
+
+  const requestedTenantId = request.headers["x-tenant-id"];
+  if (requestedTenantId === undefined) return context?.tenantId ?? authenticatedTenantId;
+  if (
+    typeof requestedTenantId !== "string" ||
+    requestedTenantId.length === 0 ||
+    requestedTenantId.trim() !== requestedTenantId
+  ) {
+    throw new ForbiddenError("requested tenant header is invalid");
+  }
+  if (
+    requestedTenantId === authenticatedTenantId ||
+    requestedTenantId === context?.tenantId
+  ) {
+    return requestedTenantId;
+  }
+
+  if (
+    context?.servicePrincipal === true &&
+    context.allowedTenantIds?.includes(requestedTenantId)
+  ) {
+    return requestedTenantId;
+  }
+  throw new ForbiddenError(
+    "requested tenant is outside the authenticated tenant scope",
+  );
 }
 
 /** AUD-017：扩展模块未启用——稳定错误码 FEATURE_DISABLED（403）。 */
