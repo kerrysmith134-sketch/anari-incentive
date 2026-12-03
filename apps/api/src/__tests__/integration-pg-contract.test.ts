@@ -338,10 +338,11 @@ describePg("NP-033: IntegrationPort 资源同步域 PG 契约", () => {
       mappingVersion: 2,
       retentionClass: "FINANCIAL",
     });
-    expect(record.payloadEncrypted).toBe("v1:aa:bb:cc");
-    expect(record.retentionClass).toBe("FINANCIAL");
-    expect(record.sourceVersion).toBe("v1");
-    expect(record.payloadHash).toBe("hash-v1");
+    expect(record.created).toBe(true);
+    expect(record.record.payloadEncrypted).toBe("v1:aa:bb:cc");
+    expect(record.record.retentionClass).toBe("FINANCIAL");
+    expect(record.record.sourceVersion).toBe("v1");
+    expect(record.record.payloadHash).toBe("hash-v1");
     // 同版本重复写入：幂等返回既有行（四列唯一键 + DO NOTHING，不触发 42P10）。
     const duplicate = await store.appendRawSourceRecord({
       tenantId: CONTRACT_TENANT_ID,
@@ -351,8 +352,9 @@ describePg("NP-033: IntegrationPort 资源同步域 PG 契约", () => {
       payloadHash: "hash-should-not-overwrite",
       sourceVersion: "v1",
     });
-    expect(duplicate.id).toBe(record.id);
-    expect(duplicate.payloadEncrypted).toBe("v1:aa:bb:cc");
+    expect(duplicate.created).toBe(false);
+    expect(duplicate.record.id).toBe(record.record.id);
+    expect(duplicate.record.payloadEncrypted).toBe("v1:aa:bb:cc");
     // 新版本：独立成行，历史版本永远保留。
     const next = await store.appendRawSourceRecord({
       tenantId: CONTRACT_TENANT_ID,
@@ -362,8 +364,9 @@ describePg("NP-033: IntegrationPort 资源同步域 PG 契约", () => {
       payloadHash: "hash-v2",
       sourceVersion: "v2",
     });
-    expect(next.id).not.toBe(record.id);
-    expect(next.sourceVersion).toBe("v2");
+    expect(next.created).toBe(true);
+    expect(next.record.id).not.toBe(record.record.id);
+    expect(next.record.sourceVersion).toBe("v2");
     const rawCount = await withTenantContext(async (client) => {
       const { rows: rawRows } = await client.query(
         "SELECT count(*)::int AS count FROM raw_source_records WHERE tenant_id=$1 AND source_system=$2 AND external_record_id=$3",
@@ -372,9 +375,9 @@ describePg("NP-033: IntegrationPort 资源同步域 PG 契约", () => {
       return rawRows[0]?.count as number;
     });
     expect(rawCount).toBe(2);
-    const fetched = await store.getRawSourceRecord(CONTRACT_TENANT_ID, record.id);
+    const fetched = await store.getRawSourceRecord(CONTRACT_TENANT_ID, record.record.id);
     expect(fetched.mappingVersion).toBe(2);
-    const marked = await store.markRawSourceRecordReplayed(CONTRACT_TENANT_ID, record.id);
+    const marked = await store.markRawSourceRecordReplayed(CONTRACT_TENANT_ID, record.record.id);
     expect(marked.replayedAt).toBeTruthy();
     const replayedList = await store.listRawSourceRecords(CONTRACT_TENANT_ID, {
       sourceSystem: "np033-system",
