@@ -27,9 +27,11 @@
  * 用 Number() 往返，避免 binary float 把 0.1+0.2 那类误差写进金额事实。
  *
  * 鉴权：ERP 的 /api/* 路由走 `require_auth()` + `require_role("finance")`
- * （auth.py:74/175），读 `request.session["user"]`，没有 API key / Bearer 分支。
- * 所以 ANARI_ERP_TOKEN 必须是 runner 能注入的已登录会话凭据（finance 或 admin
- * 角色），并且会过期；provider 本身不发请求，不在这里实现认证。
+ * （auth.py），读取 `request.session["user"]`。app.py 使用 Starlette
+ * SessionMiddleware（默认 Cookie 名 `session`），没有 API key / Bearer 分支。
+ * ANARI_ERP_TOKEN 因此是已登录 finance/admin 会话的签名 Cookie 原始值；
+ * importer 通过 LocalProvider.buildAuthHeaders 注入 `Cookie: session=...`。
+ * 会话有空闲超时；provider 本身不发请求，也不保存用户密码。
  */
 
 import type { CanonicalWrite, LocalProvider, PullTarget } from "./types.js";
@@ -39,6 +41,23 @@ export const ERP_SOURCE_SYSTEM = "ANARI_ERP";
 
 /** `POST /api/v1/financial-facts`（apps/api/src/modules/budget/budget.routes.ts:207）。 */
 export const FINANCIAL_FACTS_PATH = "/api/v1/financial-facts";
+
+/**
+ * Anari-ERP is a Starlette SessionMiddleware application, not a Bearer-token
+ * API. ANARI_ERP_TOKEN holds the opaque value of its signed `session` cookie
+ * (copied from an authenticated finance/admin session); never put a password
+ * or the complete Cookie header in this variable.
+ */
+export function erpSessionAuthHeaders(sessionCookieValue: string): Record<string, string> {
+  const value = sessionCookieValue.trim();
+  if (!value || /[\r\n;]/.test(value) || value.includes("=") && value.startsWith("session=")) {
+    throw new Error("anari-erp: ANARI_ERP_TOKEN must be the raw signed session cookie value");
+  }
+  return {
+    Cookie: `session=${value}`,
+    Accept: "application/json",
+  };
+}
 
 export const AP_PAYMENT_PLAN_PATH = "/api/finance/ap-payment-plan";
 export const AR_COLLECTION_PLAN_PATH = "/api/finance/ar-collection-plan";
@@ -107,6 +126,7 @@ type QualityStatus =
 export const erpApPaymentTarget: PullTarget = {
   method: "GET",
   path: AP_PAYMENT_PLAN_PATH,
+  paginationMode: "none",
   extract: (json) =>
     recordsFrom(json, "suggestions", AP_PAYMENT_PLAN_PATH),
   normalize: normalizeErpApPayment,
@@ -122,6 +142,7 @@ export const erpArCollectionTarget: PullTarget = {
   method: "GET",
   path: AR_COLLECTION_PLAN_PATH,
   limitParam: "limit",
+  paginationMode: "none",
   pageSize: AR_COLLECTION_MAX_LIMIT,
   extract: (json) =>
     recordsFrom(json, "suggestions", AR_COLLECTION_PLAN_PATH),
@@ -139,6 +160,7 @@ export const erpMarginPortfolioTarget: PullTarget = {
   method: "GET",
   path: MARGIN_PORTFOLIO_PATH,
   limitParam: "limit",
+  paginationMode: "none",
   pageSize: MARGIN_PORTFOLIO_MAX_LIMIT,
   extract: (json) => recordsFrom(json, "rows", MARGIN_PORTFOLIO_PATH),
   normalize: normalizeErpMarginRow,
@@ -164,6 +186,7 @@ export const erpProvider: LocalProvider = {
   sourceSystem: ERP_SOURCE_SYSTEM,
   baseUrlEnv: "ANARI_ERP_BASE_URL",
   tokenEnv: "ANARI_ERP_TOKEN",
+  buildAuthHeaders: erpSessionAuthHeaders,
   targets: [
     erpApPaymentTarget,
     erpArCollectionTarget,

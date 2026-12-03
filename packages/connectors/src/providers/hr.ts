@@ -361,13 +361,25 @@ export const hrProvider: LocalProvider = {
       // 游标分页：limit ∈ [1,200]，默认 50；cursor 由 meta.pagination.next_cursor 下发。
       cursorParam: "cursor",
       limitParam: "limit",
+      paginationMode: "cursor",
       pageSize: 50,
+      hasMore(json) {
+        if (!isRecord(json) || !isRecord(json.meta) || !isRecord(json.meta.pagination)) {
+          throw new Error("anari-hr: response is missing pagination metadata");
+        }
+        const value = json.meta.pagination.has_more;
+        if (typeof value !== "boolean") {
+          throw new Error("anari-hr: pagination.has_more must be a boolean");
+        }
+        return value;
+      },
       extract: extractHrPeople,
       normalize: normalizeHrPerson,
     },
     {
       method: "GET",
       path: HR_LEGAL_ENTITIES_PATH,
+      paginationMode: "none",
       extract: extractHrLegalEntities,
       // 只读：仅用于法人映射/校验，N-Perform 无对应写端点。
       normalize: () => [],
@@ -375,6 +387,7 @@ export const hrProvider: LocalProvider = {
     {
       method: "GET",
       path: HR_ORGANIZATION_UNITS_PATH,
+      paginationMode: "none",
       extract: extractHrOrganizationUnits,
       // 只读：仅用于组织映射/校验，N-Perform 无对应写端点。
       normalize: () => [],

@@ -390,7 +390,16 @@ export function createTicketingProvider(
     path: TICKETING_TICKETS_PATH,
     pageParam: ticketingPagination.offsetParam,
     limitParam: ticketingPagination.limitParam,
+    paginationMode: "offset",
     pageSize: ticketingPagination.pageSize,
+    maxOffset: ticketingPagination.maxOffset,
+    hasMore(json) {
+      const body = asObject(json);
+      if (typeof body?.has_next !== "boolean") {
+        throw new Error("ticketing: response is missing boolean has_next");
+      }
+      return body.has_next;
+    },
     extract: extractTicketItems,
     normalize: (record) =>
       normalizeTicketRecord(record, options.projectId).writes,

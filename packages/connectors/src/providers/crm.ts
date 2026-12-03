@@ -32,6 +32,39 @@
  */
 import type { CanonicalWrite, LocalProvider, PullTarget } from "./types.js";
 
+/**
+ * Local preflight only: inspect JWT claims to reject obviously wrong scope or an
+ * access token that is about to expire. This does not authenticate the token;
+ * the CRM API verifies signature/expiry on each request. Its list routes use
+ * the role carried in the access-token claim; role changes are re-read by the
+ * refresh handler before issuing a new pair, but an existing access token can
+ * retain a prior role until it expires. Reissue/refresh after any role change.
+ */
+export function validateCrmSessionTokenClaims(
+  token: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): void {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) {
+    throw new Error("ANARI_CRM_TOKEN must be a signed CRM session JWT");
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+  } catch {
+    throw new Error("ANARI_CRM_TOKEN has an invalid JWT payload");
+  }
+  if (!isRecord(payload)) {
+    throw new Error("ANARI_CRM_TOKEN has an invalid JWT payload");
+  }
+  if (payload.role !== "owner" && payload.role !== "admin") {
+    throw new Error("ANARI_CRM_TOKEN must carry owner or admin role for full-team import");
+  }
+  if (!Number.isSafeInteger(payload.exp) || (payload.exp as number) <= nowSeconds + 120) {
+    throw new Error("ANARI_CRM_TOKEN must have at least 120 seconds remaining before expiry");
+  }
+}
+
 /** N-Perform 里这条事实的来源标识。 */
 export const CRM_SOURCE_SYSTEM = "ANARI_CRM";
 
@@ -229,9 +262,11 @@ export const crmDealTarget: PullTarget = {
   // offset-based，不是 1-based page：runner 必须发 offset = pageIndex * pageSize。
   pageParam: "offset",
   limitParam: "limit",
+  paginationMode: "offset",
   // deals 接口默认 50、上限 100（parsePagination maxLimit: 100）。
   pageSize: 50,
   extract: (json) => recordsFrom(json, "deals", "/api/deals"),
+  hasMore: (json, records, context) => hasMoreFromTotal(json, records, context, "/api/deals"),
   normalize: normalizeCrmDeal,
 };
 
@@ -241,9 +276,11 @@ export const crmCompanyTarget: PullTarget = {
   path: "/api/companies",
   pageParam: "offset",
   limitParam: "limit",
+  paginationMode: "offset",
   // companies 默认 50、上限 200；与 deals 取同一个 50，翻页步长统一。
   pageSize: 50,
   extract: (json) => recordsFrom(json, "companies", "/api/companies"),
+  hasMore: (json, records, context) => hasMoreFromTotal(json, records, context, "/api/companies"),
   normalize: normalizeCrmCompany,
 };
 
@@ -253,8 +290,10 @@ export const crmContactTarget: PullTarget = {
   path: "/api/contacts",
   pageParam: "offset",
   limitParam: "limit",
+  paginationMode: "offset",
   pageSize: 50,
   extract: (json) => recordsFrom(json, "contacts", "/api/contacts"),
+  hasMore: (json, records, context) => hasMoreFromTotal(json, records, context, "/api/contacts"),
   normalize: normalizeCrmContact,
 };
 
@@ -263,6 +302,7 @@ export const crmProvider: LocalProvider = {
   sourceSystem: CRM_SOURCE_SYSTEM,
   baseUrlEnv: "ANARI_CRM_BASE_URL",
   tokenEnv: "ANARI_CRM_TOKEN",
+  validateCredential: validateCrmSessionTokenClaims,
   targets: [crmDealTarget, crmCompanyTarget, crmContactTarget],
 };
 
@@ -278,6 +318,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * 取信封里的列表。形状不对时**抛错**而不是返回 []：CRM 鉴权失败返回的是
  * { error: "..." }，静默当成“这一页没有数据”会让一次全量同步悄悄同步了 0 条。
  */
+function hasMoreFromTotal(
+  json: unknown,
+  records: unknown[],
+  context: { mode: string; value?: number },
+  path: string,
+): boolean {
+  if (context.mode !== "offset" || context.value === undefined) {
+    throw new Error(`${path}: pagination context must include an offset`);
+  }
+  if (!isRecord(json) || !Number.isSafeInteger(json.total) || (json.total as number) < 0) {
+    throw new Error(`${path}: response is missing a non-negative integer total`);
+  }
+  const nextOffset = context.value + records.length;
+  if (nextOffset > (json.total as number)) {
+    throw new Error(`${path}: page extends beyond source total`);
+  }
+  return nextOffset < (json.total as number);
+}
+
 function recordsFrom(json: unknown, key: string, path: string): unknown[] {
   if (!isRecord(json)) {
     const actual = Array.isArray(json)

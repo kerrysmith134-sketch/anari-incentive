@@ -231,6 +231,33 @@ describe("anari-hr organization units", () => {
 });
 
 describe("anari-hr envelope handling", () => {
+  it("requires an explicit boolean has_more flag for cursor pagination", () => {
+    const peopleTarget = target("/api/v1/people");
+    const hasMore = peopleTarget.hasMore;
+    const context = { mode: "cursor", pageIndex: 0, pageSize: 50 } as const;
+    expect(hasMore).toBeTypeOf("function");
+    expect(
+      hasMore!(
+        { meta: { pagination: { has_more: true } } },
+        [],
+        context,
+      ),
+    ).toBe(true);
+    expect(
+      hasMore!(
+        { meta: { pagination: { has_more: false } } },
+        [],
+        context,
+      ),
+    ).toBe(false);
+    expect(() =>
+      hasMore!({ meta: { pagination: { next_cursor: "next" } } }, [], context),
+    ).toThrow("pagination.has_more must be a boolean");
+    expect(() =>
+      hasMore!({ meta: { pagination: { has_more: "false" } } }, [], context),
+    ).toThrow("pagination.has_more must be a boolean");
+  });
+
   it("fails loud when the documented data envelope is missing", () => {
     expect(() => extractHrPeople({ error: { code: "UNAUTHENTICATED" }, meta: {} })).toThrow(
       /missing a data array/,

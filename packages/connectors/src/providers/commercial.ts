@@ -5,8 +5,9 @@
  * - `GET /api/v1/customers`   → `{success,data,meta}`（customers.py:205）
  * - `GET /api/v1/quotations`  → `{success,data,meta}`（quotes.py:52；注意不是 /quotes）
  * - `GET /api/v1/orders`      → `{success,data,meta}`（orders.py:326）
- * 分页均为 `page`/`limit`（limit ≤ 100），`meta.next_cursor` 是 keyset 游标；
- * 本 provider 用页码翻页，同时导出游标读取器供调用方切换深分页。
+ * 分页均为 `page`/`limit`（limit ≤ 100）；页码模式响应包含权威
+ * `meta.hasMore`，同时回传 `meta.next_cursor` 供调用方切换 keyset 深分页。
+ * 本 provider 当前按稳定的页码模式导入，并且严格消费 `meta.hasMore`。
  *
  * 关键约束：N-Perform 的 import/quote 必须有 externalOpportunityId，
  * import/order 必须有 externalContractId。真实 Commercial API 的报价只有
@@ -225,11 +226,30 @@ function mappedStatus(
  */
 export function extractCommercialRecords(json: unknown): unknown[] {
   if (Array.isArray(json)) return json;
-  if (isRecord(json) && Array.isArray(json.data)) return json.data;
-  if (isRecord(json) && Array.isArray(json.records)) return json.records;
+  if (isRecord(json)) {
+    if (json.success === false) {
+      const detail = firstText(json, "error", "message", "code") || "unknown_error";
+      throw new Error(`ANARI Commercial API returned an error: ${detail}`);
+    }
+    if (Array.isArray(json.data)) {
+      if (json.success !== true) {
+        throw new Error("ANARI Commercial response is missing success=true");
+      }
+      return json.data;
+    }
+    if (Array.isArray(json.records)) return json.records;
+  }
   throw new Error(
     "ANARI Commercial response is missing a records array (expected data/records)",
   );
+}
+
+/** Commercial page endpoints report an authoritative camelCase hasMore flag. */
+export function extractCommercialHasMore(json: unknown): boolean {
+  if (!isRecord(json) || !isRecord(json.meta) || typeof json.meta.hasMore !== "boolean") {
+    throw new Error("ANARI Commercial response is missing boolean meta.hasMore");
+  }
+  return json.meta.hasMore;
 }
 
 /** 读取 `{success,data,meta.next_cursor}` 的游标；页码模式下可为 null。 */
@@ -621,7 +641,10 @@ const targets: PullTarget[] = [
     path: "/api/v1/customers",
     pageParam: "page",
     limitParam: "limit",
+    paginationMode: "page",
+    pageStart: 1,
     pageSize: PAGE_SIZE,
+    hasMore: extractCommercialHasMore,
     extract: extractCommercialRecords,
     normalize: normalizeCommercialAccount,
   },
@@ -631,7 +654,10 @@ const targets: PullTarget[] = [
     path: "/api/v1/quotations",
     pageParam: "page",
     limitParam: "limit",
+    paginationMode: "page",
+    pageStart: 1,
     pageSize: PAGE_SIZE,
+    hasMore: extractCommercialHasMore,
     extract: extractCommercialRecords,
     normalize: normalizeCommercialQuote,
   },
@@ -640,7 +666,10 @@ const targets: PullTarget[] = [
     path: "/api/v1/orders",
     pageParam: "page",
     limitParam: "limit",
+    paginationMode: "page",
+    pageStart: 1,
     pageSize: PAGE_SIZE,
+    hasMore: extractCommercialHasMore,
     extract: extractCommercialRecords,
     normalize: normalizeCommercialOrder,
   },

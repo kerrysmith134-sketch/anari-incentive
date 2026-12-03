@@ -8,6 +8,7 @@ import {
 } from "@anari/contracts";
 import {
   commercialProvider,
+  extractCommercialHasMore,
   extractCommercialNextCursor,
   extractCommercialRecords,
   normalizeCommercialAccount,
@@ -64,6 +65,20 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 describe("ANARI Commercial provider metadata", () => {
+  it("uses the source-provided boolean hasMore flag and rejects malformed metadata", () => {
+    expect(extractCommercialHasMore({ meta: { hasMore: true } })).toBe(true);
+    expect(extractCommercialHasMore({ meta: { hasMore: false } })).toBe(false);
+    expect(() => extractCommercialHasMore({ meta: { hasMore: "false" } })).toThrow(
+      "missing boolean meta.hasMore",
+    );
+    expect(() => extractCommercialHasMore({ data: [] })).toThrow(
+      "missing boolean meta.hasMore",
+    );
+    for (const target of commercialProvider.targets) {
+      expect(target.hasMore).toBe(extractCommercialHasMore);
+    }
+  });
+
   it("declares the real endpoints, env vars, and page/limit paging", () => {
     expect(commercialProvider.code).toBe("anari-commercial");
     expect(commercialProvider.sourceSystem).toBe("ANARI_COMMERCIAL");
@@ -103,6 +118,15 @@ describe("Commercial envelope extraction", () => {
     expect(() =>
       extractCommercialRecords({ success: true, data: { id: "x" } }),
     ).toThrow(/records array/);
+  });
+
+  it("rejects success=false even when an empty data array is present", () => {
+    expect(() =>
+      extractCommercialRecords({ success: false, data: [], message: "session expired" }),
+    ).toThrow("API returned an error: session expired");
+    expect(() =>
+      extractCommercialRecords({ data: [] }),
+    ).toThrow("missing success=true");
   });
 });
 

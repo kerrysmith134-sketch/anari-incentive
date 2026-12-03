@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { pingcodeProvider } from "../pingcode.js";
+import { pingcodeHasMore, pingcodeProvider } from "../pingcode.js";
 import type { CanonicalWrite } from "../types.js";
 
 const root = process.cwd();
@@ -50,12 +50,43 @@ describe("PingCode provider contract", () => {
     expect(target.cursorParam).toBeUndefined();
   });
 
-  it("extracts the values array and tolerates malformed pages", () => {
+  it("uses total and the zero-based page_index to decide continuation", () => {
+    const firstPage = Array.from({ length: 100 }, (_, i) => i);
+    expect(
+      pingcodeHasMore(
+        { total: 150 },
+        firstPage,
+        { mode: "page", value: 0, pageIndex: 0, pageSize: 100 },
+      ),
+    ).toBe(true);
+    expect(
+      pingcodeHasMore(
+        { total: 150 },
+        Array.from({ length: 50 }, (_, i) => i),
+        { mode: "page", value: 1, pageIndex: 1, pageSize: 100 },
+      ),
+    ).toBe(false);
+    expect(() =>
+      pingcodeHasMore(
+        { total: "150" },
+        firstPage,
+        { mode: "page", value: 0, pageIndex: 0, pageSize: 100 },
+      ),
+    ).toThrow("missing a non-negative integer total");
+  });
+
+  it("extracts values and rejects malformed list envelopes", () => {
     const sample = readFixture("pingcode-work-items.sample.json");
     expect(target.extract(sample)).toHaveLength(6);
-    expect(target.extract({ values: "not-an-array" })).toEqual([]);
-    expect(target.extract({})).toEqual([]);
-    expect(target.extract(null)).toEqual([]);
+    expect(() => target.extract({ values: "not-an-array" })).toThrow(
+      "pingcode: response is missing values array",
+    );
+    expect(() => target.extract({})).toThrow(
+      "pingcode: response is missing values array",
+    );
+    expect(() => target.extract(null)).toThrow(
+      "pingcode: response is missing values array",
+    );
   });
 
   it("maps a story to the canonical work-item import endpoint", () => {
