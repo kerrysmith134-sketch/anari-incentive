@@ -1956,8 +1956,18 @@ export function buildApp(
       });
     }
     if (error instanceof ZodError) {
+      // 首个 issue 的 message 进 error.message，便于客户端/日志直接看到
+      // 业务校验原因（如 RAW_SOURCE_ONLY requires rawRetentionClass …）；
+      // 全量 issues 保留在 details。
+      const firstIssue = error.issues[0]?.message;
       return reply.status(400).send({
-        ...errorBody("VALIDATION_ERROR", "request validation failed", error.issues),
+        ...errorBody(
+          "VALIDATION_ERROR",
+          firstIssue
+            ? `request validation failed: ${firstIssue}`
+            : "request validation failed",
+          error.issues,
+        ),
         meta: { correlation_id: request.id },
       });
     }
