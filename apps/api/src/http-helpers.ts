@@ -54,7 +54,9 @@ export function tenantOf(request: FastifyRequest): string {
     context?.authenticatedTenantId ?? context?.tenantId;
   if (!authenticatedTenantId) return "tenant-demo";
 
-  const requestedTenantId = request.headers["x-tenant-id"];
+  // 可选链：非 Fastify 调用方（requireSettlementGo 的直接调用/测试 mock）
+  // 可能没有 headers；此时视为未提供租户头，回退 authContext 租户。
+  const requestedTenantId = request.headers?.["x-tenant-id"];
   if (requestedTenantId === undefined) return context?.tenantId ?? authenticatedTenantId;
   if (
     typeof requestedTenantId !== "string" ||
