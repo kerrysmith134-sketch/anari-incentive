@@ -159,8 +159,16 @@ start_pg() {
   for _ in $(seq 1 90); do
     if docker exec "$name" psql -U anari -d "$db" -qAt -c 'select 1' \
       >/dev/null 2>&1; then
-      STARTED_PORT="$port"
-      return 0
+      # 官方镜像 initdb 阶段会起一个监听同一 socket 的临时 server，
+      # 随后停止并正式启动——单次探测可能命中临时窗口，紧接着的
+      # docker exec 就会 socket 消失。连续两次（间隔 1s）探测通过
+      # 才视为正式 server 就绪。
+      sleep 1
+      if docker exec "$name" psql -U anari -d "$db" -qAt -c 'select 1' \
+        >/dev/null 2>&1; then
+        STARTED_PORT="$port"
+        return 0
+      fi
     fi
     sleep 1
   done

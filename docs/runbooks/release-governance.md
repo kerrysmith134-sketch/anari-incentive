@@ -33,6 +33,21 @@
 2. **HIGH/CRITICAL 才阻断。** 依赖审计按 `--audit-level=high`（moderate 只记录不阻断）；镜像扫描 `severity=HIGH,CRITICAL` + `ignore-unfixed=true`
    —— "有修复版本才 fail"，避免上游尚未发补丁的 CVE 把所有 PR 长期卡红。两者的取舍都在 §8 有复审节奏。
 
+### 1.2 GitHub Actions 不可用时的本地门禁替代
+
+GitHub runner 不可用时，用仓库内等价脚本在本地跑同一套门禁（gate 顺序与 `ci.yml` 一致）：
+
+```bash
+bash scripts/ci-local.sh           # 全量：syntax → typecheck → 单测 → manifest → compose → PG fresh → PG upgrade → 备份恢复演练
+bash scripts/ci-local.sh --e2e     # 全量 + Playwright E2E
+bash scripts/ci-local.sh --quick   # 快门禁（typecheck+单测+manifest 静态+compose；发布前必须补全量）
+```
+
+每个 gate 独立计时、失败即停并保留日志到 `/tmp/ci-local-<gate>.log`。依赖审计单独跑 `npm run audit`；
+镜像构建 + Trivy + runtime smoke 属发布路径（`release.yml`），打 tag 前用
+`docker build` + `scripts/smoke-runtime-image.sh` + Trivy 本地补跑。
+**任何 commit 声称"门禁通过"时，必须能给出本地 `ci-local.sh`（或 Actions run）的完整退出码 0 证据。**
+
 ### 1.1 Tag 发布必须来源于 main，并通过完整数据库门禁
 
 Tag workflow 不是 PR CI 的替代品。当前 release.yml 在发布前应执行：
