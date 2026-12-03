@@ -47,6 +47,62 @@ describe("integration connector config", () => {
     expect(config?.headers).toEqual({ "x-api-key": "k" });
   });
 
+
+  it("supports a minimal RAW_SOURCE_ONLY mapping without business-event fields", () => {
+    const rawOnly = buildHttpJsonConnectorConfig(
+      connection,
+      {
+        ...mapping,
+        targetType: "RAW_SOURCE_ONLY",
+        fieldMap: {
+          sourceRecordId: "record_id",
+          sourceUpdatedAt: "updated_at",
+        },
+        config: {
+          recordsPath: "records",
+          rawRetentionClass: "FINANCIAL",
+        },
+      },
+    );
+    expect(rawOnly).not.toBeNull();
+    expect(rawOnly?.columns).toEqual({
+      sourceRecordId: "record_id",
+      eventType: "=RAW_SNAPSHOT",
+      subjectType: "=SOURCE_RECORD",
+      subjectId: "record_id",
+      evidenceType: "=RAW_SOURCE_ONLY",
+      occurredAt: undefined,
+      sourceUpdatedAt: "updated_at",
+      sourceEventVersion: undefined,
+    });
+  });
+
+  it("rejects RAW_SOURCE_ONLY mappings without an explicit sensitive retention class", () => {
+    const rawOnly = buildHttpJsonConnectorConfig(
+      connection,
+      {
+        ...mapping,
+        targetType: "RAW_SOURCE_ONLY",
+        fieldMap: { sourceRecordId: "record_id" },
+        config: { recordsPath: "records" },
+      },
+    );
+    expect(rawOnly).toBeNull();
+  });
+
+  it("rejects a literal identity for RAW_SOURCE_ONLY records", () => {
+    const rawOnly = buildHttpJsonConnectorConfig(
+      connection,
+      {
+        ...mapping,
+        targetType: "RAW_SOURCE_ONLY",
+        fieldMap: { sourceRecordId: "=SAME-ID" },
+        config: { recordsPath: "records", rawRetentionClass: "PII" },
+      },
+    );
+    expect(rawOnly).toBeNull();
+  });
+
   it("rejects non-HTTP mappings, missing urls and missing required fields", () => {
     expect(
       buildHttpJsonConnectorConfig(connection, {

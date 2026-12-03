@@ -1510,7 +1510,7 @@ export interface IntegrationPort {
     retentionClass?: "DEFAULT" | "PII" | "FINANCIAL";
     resourceId?: string;
     sourceUpdatedAt?: string;
-  }): Promise<RawSourceRecord>;
+  }): Promise<{ record: RawSourceRecord; created: boolean }>;
   listRawSourceRecords(
     tenantId: string,
     filter?: { sourceSystem?: string; replayedOnly?: boolean },

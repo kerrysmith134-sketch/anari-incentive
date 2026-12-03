@@ -70,6 +70,8 @@ interface QuarantineInput {
  * `recordsInvalid` 是 `recordsQuarantined` 的子集（契约校验失败），不参与
  * fetched = created + updated + duplicate + quarantined + failed 的求和。
  * `recordsUpserted` 为兼容字段，等于 created + updated（不含重复/隔离/失败）。
+ * 对 `RAW_SOURCE_ONLY`，created/upserted 表示新追加的 Raw Source Ledger 版本；
+ * 已存在的同版本记录计入 duplicate，不代表创建了 Evidence/FinancialFact。
  */
 export interface SyncCounters {
   recordsFetched: number;
@@ -165,6 +167,7 @@ async function resolveSubject(
 /** NP-015：路由由 mapping.targetType 显式决定；不再从 evidenceType 猜测。 */
 export function routeTarget(targetType: string | undefined): {
   route:
+    | "RAW_SOURCE_ONLY"
     | "EVIDENCE"
     | "FINANCIAL_FACT"
     | "COMMERCIAL_ACCOUNT"
@@ -176,6 +179,7 @@ export function routeTarget(targetType: string | undefined): {
     | "QUARANTINE";
   reason?: string;
 } {
+  if (targetType === "RAW_SOURCE_ONLY") return { route: "RAW_SOURCE_ONLY" };
   if (targetType === "EVIDENCE") return { route: "EVIDENCE" };
   if (targetType === "FINANCIAL_FACT") return { route: "FINANCIAL_FACT" };
   if (targetType === "COMMERCIAL_ACCOUNT") {
@@ -552,8 +556,9 @@ export async function runSyncCycle(deps: {
           // INT-211：映射不可用是配置错误，必须让 run FAILED——绝不能
           // 静默跳过、让排期看起来成功但实际没有同步。
           throw new Error(
-            `MAPPING_CONFIG_INVALID: mapping ${mapping.id} ` +
-              `is missing url or required fieldMap columns (sourceRecordId/eventType/subjectType/subjectId/evidenceType)`,
+            mapping.targetType === "RAW_SOURCE_ONLY"
+              ? `MAPPING_CONFIG_INVALID: RAW_SOURCE_ONLY mapping ${mapping.id} requires url, sourceRecordId, and config.rawRetentionClass (PII or FINANCIAL)`
+              : `MAPPING_CONFIG_INVALID: mapping ${mapping.id} is missing url or required fieldMap columns (sourceRecordId/eventType/subjectType/subjectId/evidenceType)`,
           );
         }
         if (deps.providerFetchImpl) config.fetchImpl = deps.providerFetchImpl;
@@ -751,18 +756,21 @@ export async function runSyncCycle(deps: {
               event.sourceRecordId ?? canonical.externalObjectId,
             );
             const retentionClass =
-              mapping.targetType === "FINANCIAL_FACT"
-                ? "FINANCIAL"
-                : mapping.sourceSystem === "feishu" ||
-                    mapping.sourceSystem === "hr"
-                  ? "PII"
-                  : "DEFAULT";
+              mapping.targetType === "RAW_SOURCE_ONLY"
+                ? (mapping.config.rawRetentionClass as "DEFAULT" | "PII" | "FINANCIAL")
+                : mapping.targetType === "FINANCIAL_FACT"
+                  ? "FINANCIAL"
+                  : mapping.sourceSystem === "feishu" ||
+                      mapping.sourceSystem === "hr"
+                    ? "PII"
+                    : "DEFAULT";
             // INT-202：raw-first——先落地原始记录（版本化、带内容哈希），
             // 落地失败抛出 → 整页失败，checkpoint 不推进（重放不丢数据）。
             let rawRecord: {
               id: string;
               payloadHash?: string;
               sourceVersion?: string;
+              created?: boolean;
             };
             try {
               rawRecord = await request(
@@ -826,6 +834,18 @@ export async function runSyncCycle(deps: {
             projectedKeys.add(projectionKey);
             const routing = routeTarget(mapping.targetType);
             try {
+              if (routing.route === "RAW_SOURCE_ONLY") {
+                // The encrypted append-only raw ledger is the explicit target.
+                // A source snapshot must not become Evidence, FinancialFact,
+                // or a commercial object unless a separate mapping says so.
+                if (rawRecord.created === false) {
+                  counters.recordsDuplicate += 1;
+                } else {
+                  counters.recordsCreated += 1;
+                  counters.recordsUpserted += 1;
+                }
+                continue;
+              }
               if (routing.route === "COMMERCIAL_ACCOUNT") {
                 const payload = (event.payload ?? {}) as Record<string, unknown>;
                 const externalAccountId = String(

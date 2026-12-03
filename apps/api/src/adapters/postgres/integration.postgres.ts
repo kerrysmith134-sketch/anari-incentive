@@ -1025,7 +1025,7 @@ export function PgIntegrationMixin(Base: abstract new (...args: ConstructorParam
       retentionClass?: "DEFAULT" | "PII" | "FINANCIAL";
       resourceId?: string;
       sourceUpdatedAt?: string;
-    }): Promise<RawSourceRecord> {
+    }): Promise<{ record: RawSourceRecord; created: boolean }> {
       const sourceVersion = input.sourceVersion ?? "1";
       const payloadHash = input.payloadHash ?? "";
       const { rows } = await this.tenantQuery(
@@ -1051,7 +1051,9 @@ export function PgIntegrationMixin(Base: abstract new (...args: ConstructorParam
           input.sourceUpdatedAt ?? null,
         ],
       );
-      if (rows[0]) return this.mapRawSourceRecord(rows[0]);
+      if (rows[0]) {
+        return { record: this.mapRawSourceRecord(rows[0]), created: true };
+      }
       // 幂等命中：返回既有版本（绝不覆盖）。
       const existing = await this.tenantQuery(
         input.tenantId,
@@ -1071,7 +1073,10 @@ export function PgIntegrationMixin(Base: abstract new (...args: ConstructorParam
           `RAW_SOURCE_VERSION_VANISHED: ${input.sourceSystem}/${input.externalRecordId}/${sourceVersion}`,
         );
       }
-      return this.mapRawSourceRecord(existing.rows[0]);
+      return {
+        record: this.mapRawSourceRecord(existing.rows[0]),
+        created: false,
+      };
     }
 
     async listRawSourceRecords(

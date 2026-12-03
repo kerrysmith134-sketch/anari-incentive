@@ -1943,7 +1943,26 @@ export const createIntegrationMappingSchema = z
     config: z.record(z.unknown()).default({}),
     version: z.number().int().positive().default(1),
   })
-  .superRefine((value, ctx) => rejectSensitiveConfig(value.config ?? {}, ctx));
+  .superRefine((value, ctx) => {
+    rejectSensitiveConfig(value.config ?? {}, ctx);
+    if (value.targetType !== "RAW_SOURCE_ONLY") return;
+    const sourceRecordId = value.fieldMap.sourceRecordId?.trim();
+    if (!sourceRecordId || sourceRecordId.startsWith("=")) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["fieldMap", "sourceRecordId"],
+        message: "RAW_SOURCE_ONLY requires a dynamic sourceRecordId field path",
+      });
+    }
+    const retentionClass = value.config.rawRetentionClass;
+    if (retentionClass !== "PII" && retentionClass !== "FINANCIAL") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["config", "rawRetentionClass"],
+        message: "RAW_SOURCE_ONLY requires rawRetentionClass PII or FINANCIAL",
+      });
+    }
+  });
 export type CreateIntegrationMappingBody = z.infer<
   typeof createIntegrationMappingSchema
 >;

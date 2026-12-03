@@ -885,7 +885,7 @@ export function MemoryIntegrationMixin(Base: abstract new (...args: ConstructorP
           entry.tenantId === input.tenantId &&
           entry.connectionId === input.connectionId,
       );
-      if (existing) return existing;
+      if (existing) return { record: existing, created: false };
       const entry: WebhookRoutingKey = {
         id: randomUUID(),
         tenantId: input.tenantId,
@@ -951,7 +951,7 @@ export function MemoryIntegrationMixin(Base: abstract new (...args: ConstructorP
       retentionClass?: "DEFAULT" | "PII" | "FINANCIAL";
       resourceId?: string;
       sourceUpdatedAt?: string;
-    }): Promise<RawSourceRecord> {
+    }): Promise<{ record: RawSourceRecord; created: boolean }> {
       if (!this.tenants.has(input.tenantId)) notFound("Tenant", input.tenantId);
       const timestamp = now();
       // 与 PostgreSQL adapter / 迁移 100 完全同语义：内容哈希即缺省版本。
@@ -984,7 +984,7 @@ export function MemoryIntegrationMixin(Base: abstract new (...args: ConstructorP
         createdAt: timestamp,
       };
       this.rawSourceRecords.set(record.id, record);
-      return record;
+      return { record, created: true };
     }
 
     async listRawSourceRecords(
