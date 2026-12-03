@@ -383,11 +383,11 @@ describePg("NP-033: IntegrationPort 资源同步域 PG 契约", () => {
       sourceSystem: "np033-system",
       replayedOnly: true,
     });
-    expect(replayedList.some((entry) => entry.id === record.id)).toBe(true);
+    expect(replayedList.some((entry) => entry.id === record.record.id)).toBe(true);
     // append-only：DELETE 被 DB 触发器拒绝。
     await expect(
       withTenantContext(async (client) => {
-        await client.query("DELETE FROM raw_source_records WHERE id=$1", [record.id]);
+        await client.query("DELETE FROM raw_source_records WHERE id=$1", [record.record.id]);
       }),
     ).rejects.toThrow(/APPEND_ONLY/);
     // 经济列冻结：改 payload 被拒。
@@ -395,7 +395,7 @@ describePg("NP-033: IntegrationPort 资源同步域 PG 契约", () => {
       withTenantContext(async (client) => {
         await client.query(
           "UPDATE raw_source_records SET payload_encrypted=$2 WHERE id=$1",
-          [record.id, "v1:xx"],
+          [record.record.id, "v1:xx"],
         );
       }),
     ).rejects.toThrow(/IMMUTABLE/);
@@ -411,7 +411,7 @@ describePg("NP-033: IntegrationPort 资源同步域 PG 契约", () => {
         withTenantContext(async (client) => {
           await client.query(
             `UPDATE raw_source_records SET ${column}=$2 WHERE id=$1`,
-            [record.id, value],
+            [record.record.id, value],
           );
         }),
       ).rejects.toThrow(/IMMUTABLE/);
@@ -421,7 +421,7 @@ describePg("NP-033: IntegrationPort 资源同步域 PG 契约", () => {
       withTenantContext(async (client) => {
         await client.query(
           "UPDATE raw_source_records SET replayed_at=now() WHERE id=$1",
-          [record.id],
+          [record.record.id],
         );
       }),
     ).resolves.toBeUndefined();

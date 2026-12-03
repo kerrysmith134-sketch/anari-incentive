@@ -584,7 +584,18 @@ export async function runSyncCycle(deps: {
         }
         // 每个 mapping 的 resourceKey 用 mapping.id 确保独立调度。
         let resource: SyncResource | undefined;
-        try {
+        // 幂等：显式预创建（运维按 mappingId 绑定）的 resource 优先，
+        // 其次是 runner 历史 run 以 resourceKey=mapping.id 自建的 resource；
+        // 都不存在才创建。避免同一 mapping 每轮产生孤儿 resource。
+        const existing = await request<
+          Array<{ id: string; resourceKey: string; mappingId: string | null }>
+        >(`/api/v1/sync-resources?connectionId=${schedule.connectionId}`);
+        const match =
+          existing.find((r) => r.mappingId === mapping.id) ??
+          existing.find((r) => r.resourceKey === mapping.id);
+        if (match) {
+          resource = { id: match.id, resourceKey: match.resourceKey, mappingId: match.mappingId };
+        } else {
           const created = await request<{ id: string; resourceKey: string }>(
             "/api/v1/sync-resources",
             {
@@ -597,13 +608,6 @@ export async function runSyncCycle(deps: {
             },
           );
           resource = { id: created.id, resourceKey: mapping.id, mappingId: mapping.id };
-        } catch {
-          // 幂等：可能已存在（409），尝试查询。
-          const existing = await request<
-            Array<{ id: string; resourceKey: string; mappingId: string | null }>
-          >(`/api/v1/sync-resources?connectionId=${schedule.connectionId}`);
-          const match = existing.find((r) => r.resourceKey === mapping.id);
-          if (match) resource = { id: match.id, resourceKey: mapping.id, mappingId: match.mappingId };
         }
         if (!resource) continue;
         resources.push({ resource, mapping, config, oauthSource });

@@ -885,7 +885,7 @@ export function MemoryIntegrationMixin(Base: abstract new (...args: ConstructorP
           entry.tenantId === input.tenantId &&
           entry.connectionId === input.connectionId,
       );
-      if (existing) return { record: existing, created: false };
+      if (existing) return existing;
       const entry: WebhookRoutingKey = {
         id: randomUUID(),
         tenantId: input.tenantId,
@@ -966,7 +966,7 @@ export function MemoryIntegrationMixin(Base: abstract new (...args: ConstructorP
           record.externalRecordId === input.externalRecordId &&
           record.sourceVersion === sourceVersion,
       );
-      if (existing) return existing;
+      if (existing) return { record: existing, created: false };
       const record: RawSourceRecord = {
         id: randomUUID(),
         tenantId: input.tenantId,
