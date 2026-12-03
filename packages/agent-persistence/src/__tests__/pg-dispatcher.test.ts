@@ -79,6 +79,9 @@ describe("multi-tenant dispatcher fault isolation", () => {
     try {
       const dispatcher = new MultiTenantAgentDispatcher({
         pool,
+        // 签名租户作用域（NPV2-022 signed scope）：授权上限来自已验签 claim，
+        // 与 DB 枚举求交集；测试签发全部两个租户以驱动故障隔离断言。
+        tenantIdsProvider: async () => ["tenant-a", "tenant-b"],
         workerId: "fault-isolation-worker",
         leaseMs: 30_000,
         perTenantBatch: 1,
