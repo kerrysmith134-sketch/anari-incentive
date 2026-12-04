@@ -86,6 +86,16 @@ export function createMountedVaultArtifactVerifier(rootDirectory: string, maxByt
   };
 }
 
+/** A verified object reference must belong to the exact tenant/exercise evidence row. */
+export function isEquityArtifactRefScopedToExercise(
+  artifactRef: string,
+  tenantId: string,
+  exerciseId: string,
+): boolean {
+  const prefix = `vault://equity/${tenantId}/${exerciseId}/`;
+  return artifactRef.startsWith(prefix) && artifactRef.length > prefix.length;
+}
+
 export interface EquityArtifactAttestationFields {
   tenantId: string;
   exerciseId: string;

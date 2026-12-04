@@ -690,6 +690,11 @@
       "file": "138_equity_artifact_attestation_guard.sql",
       "bytes": 3904,
       "sha256": "442f5ccf70cc33049eb0612b40bcaea8698d1163b7a58088daebec1435ecef6c"
+    },
+    {
+      "file": "139_equity_artifact_tenant_scope.sql",
+      "bytes": 1071,
+      "sha256": "1b55bdf395d94ffd3f1504531d9ac312eaa642796b3fec82cedb65974a5495c8"
     }
   ]
 }

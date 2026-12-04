@@ -24,7 +24,7 @@ import {
 import { ForbiddenError } from "@anari/auth";
 import { NotFoundError } from "../../store.js";
 import type { EquityArtifactVerifier } from "../../equity-artifact-verifier.js";
-import { EquityArtifactVerificationError, computeEquityArtifactAttestationHmac } from "../../equity-artifact-verifier.js";
+import { EquityArtifactVerificationError, computeEquityArtifactAttestationHmac, isEquityArtifactRefScopedToExercise } from "../../equity-artifact-verifier.js";
 
 /** 与 app.ts 中的 BadRequestError 同语义（协议层 400）。 */
 class BadRequestError extends Error {
@@ -257,6 +257,9 @@ export function registerRewardsRoutes(deps: {
     const grant = await platformStore.getEquityGrant(tenantId, exercise.grantId);
     const legalEntityRef = grant.legalEntityRef?.trim();
     if (!legalEntityRef) throw new EquityArtifactVerificationError("EQUITY_EXERCISE_LEGAL_ENTITY_REQUIRED", "equity grant has no bound legal entity", 409);
+    if (!isEquityArtifactRefScopedToExercise(body.artifactRef, tenantId, exerciseId)) {
+      throw new EquityArtifactVerificationError("EQUITY_ARTIFACT_REFERENCE_SCOPE_MISMATCH", "artifactRef must be under this tenant and exercise", 403);
+    }
     const verifiedArtifact = await equityArtifactVerifier.verify({ artifactRef: body.artifactRef, expectedSha256: body.artifactSha256 });
     const attestationFields = {
       tenantId, exerciseId, personId: exercise.personId, units: exercise.units, legalEntityRef,

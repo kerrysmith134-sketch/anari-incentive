@@ -1,4 +1,4 @@
-import { verifyEquityArtifactAttestationHmac } from "../../equity-artifact-verifier.js";
+import { isEquityArtifactRefScopedToExercise, verifyEquityArtifactAttestationHmac } from "../../equity-artifact-verifier.js";
 /**
  * NPV2-013：激励运营 Adapter（IncentivePort，方法体逐字平移）。
  */
@@ -844,6 +844,9 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       }
       if (grant.grantType !== "OPTION") {
         throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
+      }
+      if (!isEquityArtifactRefScopedToExercise(input.artifactRef, input.tenantId, input.exerciseId)) {
+        throw new ConflictError("EQUITY_ARTIFACT_REFERENCE_SCOPE_MISMATCH");
       }
       if (this.equityExerciseDeliveryEvidence.has(exercise.id)) {
         throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_ALREADY_EXISTS");

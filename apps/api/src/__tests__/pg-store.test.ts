@@ -3823,7 +3823,7 @@ evidenceOpened: 1,rationale: "Self",
       legalEntityRef: "ANARI_PG_TEST_ENTITY",
       registrySystem: "ANARI_PG_CAP_TABLE",
       registryReference: `PG-FREE-CERT-${freeOptionExercise.id}`,
-      artifactRef: `vault://pg-equity/${freeOptionExercise.id}/certificate.pdf`,
+      artifactRef: `vault://equity/${DEMO_TENANT_ID}/${freeOptionExercise.id}/certificate.pdf`,
       artifactSha256: "d".repeat(64),
       artifactVersion: "test-fs-version-d",
       artifactSizeBytes: 64,
@@ -3833,6 +3833,23 @@ evidenceOpened: 1,rationale: "Self",
       verifiedBy: MEMBER,
     };
     const freeEvidenceHmac = computeEquityArtifactAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, freeEvidenceFields);
+    const foreignPathFields = {
+      ...freeEvidenceFields,
+      artifactRef: `vault://equity/00000000-0000-4000-8000-000000000099/${freeOptionExercise.id}/certificate.pdf`,
+    };
+    const foreignPathHmac = computeEquityArtifactAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, foreignPathFields);
+    await expect(withTenantContext(DEMO_TENANT_ID, (client) => client.query(
+      `INSERT INTO equity_exercise_delivery_evidence
+        (tenant_id,exercise_id,person_id,units,legal_entity_ref,registry_system,registry_reference,
+         artifact_ref,artifact_sha256,artifact_version,artifact_size_bytes,artifact_verified_at,
+         artifact_verification_method,artifact_attestation_hmac,issued_at,verified_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      [DEMO_TENANT_ID, freeOptionExercise.id, freeOptionExercise.personId, "1", "ANARI_PG_TEST_ENTITY",
+       "ANARI_PG_CAP_TABLE", `FOREIGN-PATH-${freeOptionExercise.id}`, foreignPathFields.artifactRef,
+       foreignPathFields.artifactSha256, foreignPathFields.artifactVersion, foreignPathFields.artifactSizeBytes,
+       foreignPathFields.artifactVerifiedAt, foreignPathFields.artifactVerificationMethod, foreignPathHmac,
+       foreignPathFields.issuedAt, foreignPathFields.verifiedBy],
+    ))).rejects.toMatchObject({ code: "23514" });
     await platform.createEquityExerciseDeliveryEvidence({
       tenantId: DEMO_TENANT_ID,
       exerciseId: freeOptionExercise.id,
@@ -4048,7 +4065,7 @@ evidenceOpened: 1,rationale: "Self",
       legalEntityRef: "ANARI_PG_TEST_ENTITY",
       registrySystem: "ANARI_PG_CAP_TABLE",
       registryReference: `PG-CERT-${exercise.id}`,
-      artifactRef: `vault://pg-equity/${exercise.id}/certificate.pdf`,
+      artifactRef: `vault://equity/${DEMO_TENANT_ID}/${exercise.id}/certificate.pdf`,
       artifactSha256: "b".repeat(64),
       artifactVersion: "test-fs-version-b",
       artifactSizeBytes: 64,

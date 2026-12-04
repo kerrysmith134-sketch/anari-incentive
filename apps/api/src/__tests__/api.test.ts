@@ -2533,6 +2533,22 @@ describe("equity ledger", () => {
       documentId: `EQ-PAY-${exercise.body.data.id}`,
       equityExerciseId: exercise.body.data.id,
     });
+    const crossTenantArtifact = await call(
+      "POST",
+      `/api/v1/equity-exercises/${exercise.body.data.id}/delivery-evidence`,
+      {
+        units: "1000",
+        registrySystem: "ANARI_CAP_TABLE",
+        registryReference: `CROSS-TENANT-${exercise.body.data.id}`,
+        artifactRef: `vault://equity/another-tenant/${exercise.body.data.id}/certificate.pdf`,
+        artifactSha256: "a".repeat(64),
+        issuedAt: new Date().toISOString(),
+        verifiedBy: MEMBER,
+      },
+    );
+    expect(crossTenantArtifact.status).toBe(403);
+    expect(crossTenantArtifact.body.error.message).toContain("EQUITY_ARTIFACT_REFERENCE_SCOPE_MISMATCH");
+
     const delivery = await call(
       "POST",
       `/api/v1/equity-exercises/${exercise.body.data.id}/delivery-evidence`,
@@ -2540,7 +2556,7 @@ describe("equity ledger", () => {
         units: "1000",
         registrySystem: "ANARI_CAP_TABLE",
         registryReference: `CERT-${exercise.body.data.id}`,
-        artifactRef: `vault://equity/${exercise.body.data.id}/certificate.pdf`,
+        artifactRef: `vault://equity/tenant-demo/${exercise.body.data.id}/certificate.pdf`,
         artifactSha256: "a".repeat(64),
         issuedAt: new Date().toISOString(),
         verifiedBy: MEMBER,
@@ -2665,7 +2681,7 @@ describe("equity ledger", () => {
       legalEntityRef: "ANARI_CN",
       registrySystem: "ANARI_CAP_TABLE",
       registryReference: `FREE-CERT-${freeOptionExercise.id}`,
-      artifactRef: `vault://equity/${freeOptionExercise.id}/certificate.pdf`,
+      artifactRef: `vault://equity/tenant-demo/${freeOptionExercise.id}/certificate.pdf`,
       artifactSha256: "d".repeat(64),
       artifactVersion: "test-fs-version-d",
       artifactSizeBytes: 64,

@@ -2,6 +2,7 @@
  * NPV2-013：激励运营 Adapter（IncentivePort，方法体逐字平移）。
  */
 import { randomUUID } from "node:crypto";
+import { isEquityArtifactRefScopedToExercise } from "../../equity-artifact-verifier.js";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import {
   divRound,
@@ -949,6 +950,9 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           }
           if (grant.grantType !== "OPTION") {
             throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
+          }
+          if (!isEquityArtifactRefScopedToExercise(input.artifactRef, input.tenantId, input.exerciseId)) {
+            throw new ConflictError("EQUITY_ARTIFACT_REFERENCE_SCOPE_MISMATCH");
           }
           if (!grant.legalEntityRef || parseDecimal(input.units) !== parseDecimal(exercise.units) ||
               !/^[a-f0-9]{64}$/i.test(input.artifactSha256) || !input.artifactVersion.trim() ||

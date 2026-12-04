@@ -254,7 +254,7 @@ describe("D-07 auditable settlement GO", () => {
       legalEntityRef: "ANARI_CN",
       registrySystem: "TEST_CAP_TABLE",
       registryReference: `CERT-${cnExercise.id}`,
-      artifactRef: `vault://test/${cnExercise.id}/certificate.pdf`,
+      artifactRef: `vault://equity/${tenant.id}/${cnExercise.id}/certificate.pdf`,
       artifactSha256: "c".repeat(64),
       artifactVersion: "test-fs-version-c",
       artifactSizeBytes: 64,

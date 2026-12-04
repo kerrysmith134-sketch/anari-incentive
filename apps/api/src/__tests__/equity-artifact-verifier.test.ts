@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { computeEquityArtifactAttestationHmac, verifyEquityArtifactAttestationHmac, createMountedVaultArtifactVerifier } from "../equity-artifact-verifier.js";
+import { computeEquityArtifactAttestationHmac, verifyEquityArtifactAttestationHmac, createMountedVaultArtifactVerifier, isEquityArtifactRefScopedToExercise } from "../equity-artifact-verifier.js";
 const roots: string[] = [];
 async function makeRoot(): Promise<string> { const root = await mkdtemp(join(tmpdir(), "anari-equity-vault-")); roots.push(root); return root; }
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
@@ -31,6 +31,23 @@ describe("equity artifact attestation HMAC", () => {
     expect(verifyEquityArtifactAttestationHmac(key, fields, signature)).toBe(true);
     expect(verifyEquityArtifactAttestationHmac(key, { ...fields, artifactSha256: "b".repeat(64) }, signature)).toBe(false);
     expect(verifyEquityArtifactAttestationHmac("f".repeat(64), fields, signature)).toBe(false);
+  });
+});
+
+describe("tenant/exercise artifact reference scope", () => {
+  it("requires the canonical tenant and exercise prefix", () => {
+    expect(isEquityArtifactRefScopedToExercise(
+      "vault://equity/tenant-1/exercise-1/certificate.pdf", "tenant-1", "exercise-1",
+    )).toBe(true);
+    expect(isEquityArtifactRefScopedToExercise(
+      "vault://equity/tenant-2/exercise-1/certificate.pdf", "tenant-1", "exercise-1",
+    )).toBe(false);
+    expect(isEquityArtifactRefScopedToExercise(
+      "vault://equity/tenant-1/exercise-2/certificate.pdf", "tenant-1", "exercise-1",
+    )).toBe(false);
+    expect(isEquityArtifactRefScopedToExercise(
+      "vault://equity/tenant-1/exercise-1/", "tenant-1", "exercise-1",
+    )).toBe(false);
   });
 });
 
