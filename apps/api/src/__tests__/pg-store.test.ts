@@ -3751,9 +3751,23 @@ evidenceOpened: 1,rationale: "Self",
     });
     expect(precisionExercise.totalCost).toBe("1.524156");
 
+    const halfUpGrant = await platform.createEquityGrant({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
+      grantCode: `PG-EQ-HALF-UP-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "10",
+      strikePrice: "0.5",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
     const halfUpBoundaryExercise = await platform.createEquityExercise({
       tenantId: DEMO_TENANT_ID,
-      grantId: grant.id,
+      grantId: halfUpGrant.id,
       units: "1.000001",
       requestedBy: OWNER,
     });
@@ -3805,11 +3819,10 @@ evidenceOpened: 1,rationale: "Self",
     expect(persistedExercises.map((candidate) => candidate.id)).toEqual(
       expect.arrayContaining([
         precisionExercise.id,
-        halfUpBoundaryExercise.id,
         exercise.id,
       ]),
     );
-    expect(persistedExercises).toHaveLength(3);
+    expect(persistedExercises).toHaveLength(2);
   });
 
   it("persists and enforces immutable legal-entity ownership on award lines", async () => {
