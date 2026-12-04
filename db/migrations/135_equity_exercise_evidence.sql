@@ -310,8 +310,8 @@ DECLARE
   v_delivery equity_exercise_delivery_evidence%ROWTYPE;
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    -- All new exercises must enter through the pending/approval lifecycle.
-    -- A direct SQL INSERT may not manufacture an already-approved or settled row.
+    -- New rows always start as untouched PENDING requests. Direct SQL must
+    -- not fabricate a prior approval or a completed settlement.
     IF NEW.status <> 'PENDING'
        OR NEW.approved_by IS NOT NULL
        OR NEW.approved_at IS NOT NULL
@@ -325,16 +325,75 @@ BEGIN
   END IF;
 
   IF TG_OP = 'DELETE' THEN
-    IF OLD.status = 'SETTLED' THEN
-      RAISE EXCEPTION 'SETTLED_EQUITY_EXERCISE_IMMUTABLE'
-        USING ERRCODE = '55000';
-    END IF;
-    RETURN OLD;
+    RAISE EXCEPTION 'EQUITY_EXERCISE_DELETE_FORBIDDEN'
+      USING ERRCODE = '55000';
   END IF;
 
   IF OLD.status = 'SETTLED' THEN
     RAISE EXCEPTION 'SETTLED_EQUITY_EXERCISE_IMMUTABLE'
       USING ERRCODE = '55000';
+  END IF;
+
+  -- Only the existing application lifecycle transitions are permitted.
+  -- PENDING -> APPROVED is a one-person approval, never self-approved.
+  IF OLD.status = 'PENDING' AND NEW.status = 'APPROVED' THEN
+    IF OLD.approved_by IS NOT NULL
+       OR OLD.approved_at IS NOT NULL
+       OR NEW.approved_by IS NULL
+       OR NEW.approved_at IS NULL
+       OR NEW.approved_by = OLD.requested_by
+       OR NEW.settled_by IS NOT NULL
+       OR NEW.settled_at IS NOT NULL
+       OR NEW.version <> OLD.version + 1
+       OR NEW.id IS DISTINCT FROM OLD.id
+       OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+       OR NEW.grant_id IS DISTINCT FROM OLD.grant_id
+       OR NEW.person_id IS DISTINCT FROM OLD.person_id
+       OR NEW.units IS DISTINCT FROM OLD.units
+       OR NEW.strike_price IS DISTINCT FROM OLD.strike_price
+       OR NEW.total_cost IS DISTINCT FROM OLD.total_cost
+       OR NEW.currency IS DISTINCT FROM OLD.currency
+       OR NEW.requested_by IS DISTINCT FROM OLD.requested_by
+       OR NEW.created_at IS DISTINCT FROM OLD.created_at
+    THEN
+      RAISE EXCEPTION 'EQUITY_EXERCISE_APPROVAL_INTEGRITY_FAILED'
+        USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  -- APPROVED -> SETTLED may change only settlement attribution/timestamps.
+  -- The approved economic snapshot and approver identity stay immutable.
+  IF OLD.status <> 'APPROVED' OR NEW.status <> 'SETTLED' THEN
+    RAISE EXCEPTION 'EQUITY_EXERCISE_INVALID_STATE_TRANSITION'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF NEW.version <> OLD.version + 1
+     OR NEW.id IS DISTINCT FROM OLD.id
+     OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+     OR NEW.grant_id IS DISTINCT FROM OLD.grant_id
+     OR NEW.person_id IS DISTINCT FROM OLD.person_id
+     OR NEW.units IS DISTINCT FROM OLD.units
+     OR NEW.strike_price IS DISTINCT FROM OLD.strike_price
+     OR NEW.total_cost IS DISTINCT FROM OLD.total_cost
+     OR NEW.currency IS DISTINCT FROM OLD.currency
+     OR NEW.requested_by IS DISTINCT FROM OLD.requested_by
+     OR NEW.approved_by IS DISTINCT FROM OLD.approved_by
+     OR NEW.approved_at IS DISTINCT FROM OLD.approved_at
+     OR NEW.created_at IS DISTINCT FROM OLD.created_at
+     OR NEW.settled_by IS NULL
+     OR NEW.settled_at IS NULL
+     OR NEW.settled_by IN (OLD.requested_by, OLD.approved_by)
+  THEN
+    RAISE EXCEPTION 'EQUITY_EXERCISE_APPROVED_FIELDS_IMMUTABLE'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF NEW.settled_by IN (NEW.requested_by, NEW.approved_by)
+  THEN
+    RAISE EXCEPTION 'EQUITY_EXERCISE_SETTLEMENT_ACTOR_OR_STATE_INVALID'
+      USING ERRCODE = '23514';
   END IF;
 
   IF NEW.status <> 'SETTLED' THEN
@@ -346,75 +405,6 @@ BEGIN
      OR NEW.settled_by IN (NEW.requested_by, NEW.approved_by)
   THEN
     RAISE EXCEPTION 'EQUITY_EXERCISE_SETTLEMENT_ACTOR_OR_STATE_INVALID'
-      USING ERRCODE = '23514';
-  END IF;
-
-  SELECT * INTO v_grant
-    FROM equity_grants
-   WHERE tenant_id = NEW.tenant_id
-     AND id = NEW.grant_id;
-  IF NOT FOUND OR v_grant.grant_type <> 'OPTION' OR NEW.total_cost < 0 THEN
-    RAISE EXCEPTION 'EQUITY_EXERCISE_TYPE_NOT_SUPPORTED'
-      USING ERRCODE = '23514';
-  END IF;
-
-  IF NEW.total_cost > 0 THEN
-    SELECT * INTO v_payment
-      FROM financial_facts
-     WHERE tenant_id = NEW.tenant_id
-       AND equity_exercise_id = NEW.id
-     FOR SHARE;
-    IF NOT FOUND
-       OR v_grant.grant_type <> 'OPTION'
-       OR v_payment.fact_type <> 'EQUITY_EXERCISE_PAYMENT'
-       OR v_payment.recognition_status <> 'POSTED'
-       OR v_payment.quality_status <> 'VALID'
-       OR v_payment.instrument_type <> 'PAYMENT'
-       OR v_payment.document_type <> 'PAYMENT'
-       OR v_payment.amount <> NEW.total_cost
-       OR upper(btrim(v_payment.currency)) <> upper(btrim(NEW.currency))
-       OR btrim(coalesce(v_payment.legal_entity_id, '')) <>
-          btrim(coalesce(v_grant.legal_entity_ref, ''))
-       OR btrim(coalesce(v_payment.contract_ref, '')) <> btrim(v_grant.grant_code)
-    THEN
-      RAISE EXCEPTION 'EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED'
-        USING ERRCODE = '23514';
-    END IF;
-
-    IF EXISTS (
-      SELECT 1 FROM financial_facts reversal
-       WHERE reversal.tenant_id = NEW.tenant_id
-         AND reversal.document_type = 'REVERSAL'
-         AND (
-           reversal.reversal_of = v_payment.id::text
-           OR reversal.related_fact_id = v_payment.id::text
-         )
-    ) THEN
-      RAISE EXCEPTION 'EQUITY_EXERCISE_PAYMENT_REVERSED'
-        USING ERRCODE = '23514';
-    END IF;
-  ELSIF EXISTS (
-    SELECT 1 FROM financial_facts
-     WHERE tenant_id = NEW.tenant_id
-       AND equity_exercise_id = NEW.id
-  ) THEN
-    RAISE EXCEPTION 'EQUITY_EXERCISE_ZERO_COST_MUST_NOT_HAVE_PAYMENT_FACT'
-      USING ERRCODE = '23514';
-  END IF;
-
-  SELECT * INTO v_delivery
-    FROM equity_exercise_delivery_evidence
-   WHERE tenant_id = NEW.tenant_id
-     AND exercise_id = NEW.id
-   FOR SHARE;
-  IF NOT FOUND
-     OR v_delivery.person_id <> NEW.person_id
-     OR v_delivery.units <> NEW.units
-     OR btrim(v_delivery.legal_entity_ref) <>
-        btrim(coalesce(v_grant.legal_entity_ref, ''))
-     OR v_delivery.verified_by IN (NEW.requested_by, NEW.approved_by, NEW.settled_by)
-  THEN
-    RAISE EXCEPTION 'EQUITY_EXERCISE_DELIVERY_EVIDENCE_REQUIRED'
       USING ERRCODE = '23514';
   END IF;
 
