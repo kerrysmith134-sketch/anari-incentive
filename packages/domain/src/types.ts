@@ -1160,6 +1160,9 @@ export const GL_ACCOUNT_SEED: ReadonlyArray<{
   // 既有租户由各 adapter 的 ensureGlAccounts 在首次记账时补齐，无需回填历史。
   { code: "INCENTIVE_EXPENSE", name: "Incentive Expense", accountType: "EXPENSE", normalBalance: "DEBIT" },
   { code: "PAYABLE", name: "Accounts Payable", accountType: "LIABILITY", normalBalance: "CREDIT" },
+  // Employee cash paid on OPTION exercise; the legal-entity chart maps this
+  // control account to share capital / share premium under the approved plan.
+  { code: "EQUITY_CONTRIBUTION", name: "Equity Contributions from Option Exercises", accountType: "EQUITY", normalBalance: "CREDIT" },
 ];
 
 export const GL_ACCOUNT_CODES = {
@@ -1172,6 +1175,7 @@ export const GL_ACCOUNT_CODES = {
   ALLOWANCE: "ALLOWANCE",
   INCENTIVE_EXPENSE: "INCENTIVE_EXPENSE",
   PAYABLE: "PAYABLE",
+  EQUITY_CONTRIBUTION: "EQUITY_CONTRIBUTION",
 } as const;
 
 // ----------------------------------------------------------------------
