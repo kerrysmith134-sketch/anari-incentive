@@ -306,6 +306,11 @@ export function withWorkPackage<TBase extends StoreCtor<StoreBase>>(Base: TBase)
         qualityStatus: event.qualityStatus,
         normalizedPayload: event.payload,
       });
+      // Mirror the immutable event identity attached by PostgreSQL's raw_events FK.
+      node.rawEventId = randomUUID();
+      node.rawEventType = event.eventType;
+      node.rawSourceRecordId = event.sourceRecordId;
+      node.rawSourceEventVersion = version;
       accepted += 1;
       evidenceIds.push(node.id);
     }
