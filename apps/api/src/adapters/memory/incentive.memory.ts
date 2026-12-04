@@ -713,11 +713,8 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       if (grant.status !== "ACTIVE") {
         throw new ConflictError(`equity grant is ${grant.status}`);
       }
-      if (grant.grantType !== "OPTION") {
+      if (grant.grantType !== "OPTION" && grant.grantType !== "RSU") {
         throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
-      }
-      if (parseDecimal(grant.strikePrice) <= 0n) {
-        throw new ConflictError("EQUITY_EXERCISE_ZERO_STRIKE_NOT_SUPPORTED");
       }
       const requester = this.persons.get(input.requestedBy);
       if (!requester || requester.tenantId !== input.tenantId) {
@@ -736,11 +733,13 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
           `EQ_UNITS_EXCEED_AVAILABLE: ${vesting.availableUnits}`,
         );
       }
-      const totalCost = divRound(
-        units * parseDecimal(grant.strikePrice),
-        1_000_000n,
-        "HALF_UP",
-      );
+      const totalCost = grant.grantType === "RSU"
+        ? 0n
+        : divRound(
+            units * parseDecimal(grant.strikePrice),
+            1_000_000n,
+            "HALF_UP",
+          );
       const timestamp = now();
       const exercise: EquityExercise = {
         id: randomUUID(),
@@ -830,7 +829,10 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
     }): Promise<EquityExerciseDeliveryEvidence> {
       const exercise = await this.getEquityExercise(input.tenantId, input.exerciseId);
       const grant = await this.getEquityGrant(input.tenantId, exercise.grantId);
-      if (exercise.status !== "APPROVED" || grant.grantType !== "OPTION") {
+      if (
+        exercise.status !== "APPROVED" ||
+        (grant.grantType !== "OPTION" && grant.grantType !== "RSU")
+      ) {
         throw new ConflictError("EQUITY_EXERCISE_NOT_READY_FOR_DELIVERY_EVIDENCE");
       }
       if (this.equityExerciseDeliveryEvidence.has(exercise.id)) {
@@ -883,25 +885,32 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         throw new ConflictError("EQUITY_EXERCISE_SCOPE_CHANGED");
       }
       if (exercise.status !== "APPROVED") throw new ConflictError(`equity exercise is ${exercise.status}`);
-      if (grant.grantType !== "OPTION" || parseDecimal(exercise.totalCost) <= 0n) {
+      if (
+        (grant.grantType !== "OPTION" && grant.grantType !== "RSU") ||
+        parseDecimal(exercise.totalCost) < 0n
+      ) {
         throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
       }
       const payment = [...this.financialFacts.values()].find((fact) =>
         fact.tenantId === input.tenantId && fact.equityExerciseId === exercise.id,
       );
-      if (!payment || payment.factType !== "EQUITY_EXERCISE_PAYMENT" ||
-          payment.recognitionStatus !== "POSTED" || payment.qualityStatus !== "VALID" ||
-          payment.instrumentType !== "PAYMENT" || payment.documentType !== "PAYMENT" ||
-          parseDecimal(payment.amount) !== parseDecimal(exercise.totalCost) ||
-          payment.currency.trim().toUpperCase() !== exercise.currency.trim().toUpperCase() ||
-          payment.legalEntityId !== grant.legalEntityRef || payment.contractRef !== grant.grantCode) {
-        throw new ConflictError("EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED");
+      if (parseDecimal(exercise.totalCost) > 0n) {
+        if (!payment || payment.factType !== "EQUITY_EXERCISE_PAYMENT" ||
+            payment.recognitionStatus !== "POSTED" || payment.qualityStatus !== "VALID" ||
+            payment.instrumentType !== "PAYMENT" || payment.documentType !== "PAYMENT" ||
+            parseDecimal(payment.amount) !== parseDecimal(exercise.totalCost) ||
+            payment.currency.trim().toUpperCase() !== exercise.currency.trim().toUpperCase() ||
+            payment.legalEntityId !== grant.legalEntityRef || payment.contractRef !== grant.grantCode) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED");
+        }
+        const reversed = [...this.financialFacts.values()].some((fact) =>
+          fact.tenantId === input.tenantId && fact.documentType === "REVERSAL" &&
+          (fact.reversalOf === payment!.id || fact.relatedFactId === payment!.id),
+        );
+        if (reversed) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_REVERSED");
+      } else if (payment) {
+        throw new ConflictError("EQUITY_EXERCISE_ZERO_COST_MUST_NOT_HAVE_PAYMENT_FACT");
       }
-      const reversed = [...this.financialFacts.values()].some((fact) =>
-        fact.tenantId === input.tenantId && fact.documentType === "REVERSAL" &&
-        (fact.reversalOf === payment.id || fact.relatedFactId === payment.id),
-      );
-      if (reversed) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_REVERSED");
       const delivery = this.equityExerciseDeliveryEvidence.get(exercise.id);
       if (!delivery || parseDecimal(delivery.units) !== parseDecimal(exercise.units) ||
           delivery.personId !== exercise.personId || delivery.legalEntityRef !== grant.legalEntityRef) {
