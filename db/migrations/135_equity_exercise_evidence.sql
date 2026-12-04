@@ -1,6 +1,6 @@
--- 135: OPTION/RSU settlement requires immutable Legal-verified share-register
+-- 135: OPTION exercise settlement requires immutable Legal-verified share-register
 -- delivery evidence. Positive-cost OPTION also requires one exact linked POSTED
--- payment; zero-cost OPTION and RSU settlement are cashless. SAR remains NO-GO
+-- payment; zero-strike OPTION settlement is cashless. RSU/SAR require dedicated lifecycles and remain NO-GO
 -- until its fair-value cash-settlement model is implemented.
 
 BEGIN;
@@ -91,6 +91,40 @@ ALTER TABLE equity_exercises
       OR (settled_at IS NOT NULL AND settled_by IS NOT NULL)
     ) NOT VALID;
 
+-- The current EquityExercise formula is units x strike price and is
+-- therefore reserved for OPTION grants. RSU share release and SAR cash
+-- settlement must use separate lifecycles, even for direct SQL writers.
+CREATE OR REPLACE FUNCTION guard_option_only_equity_exercise()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_grant_type text;
+BEGIN
+  SELECT grant_type INTO v_grant_type
+    FROM equity_grants
+   WHERE tenant_id = NEW.tenant_id
+     AND id = NEW.grant_id
+   FOR SHARE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'EQUITY_EXERCISE_GRANT_NOT_FOUND'
+      USING ERRCODE = '23503';
+  END IF;
+
+  IF v_grant_type <> 'OPTION' THEN
+    RAISE EXCEPTION 'EQ_EXERCISE_OPTION_ONLY'
+      USING ERRCODE = '23514';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER equity_exercises_option_only_guard
+  BEFORE INSERT OR UPDATE ON equity_exercises
+  FOR EACH ROW EXECUTE FUNCTION guard_option_only_equity_exercise();
+
 -- The payment fact is a one-time external financial assertion. It can be
 -- replayed with the same source identity, but cannot be rewritten afterward.
 CREATE OR REPLACE FUNCTION guard_equity_exercise_payment_fact()
@@ -173,21 +207,26 @@ CREATE OR REPLACE FUNCTION guard_settled_equity_payment_reversal()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  v_exercise_status text;
 BEGIN
   IF NEW.document_type = 'REVERSAL' THEN
-    IF EXISTS (
-      SELECT 1
-        FROM financial_facts payment
-        JOIN equity_exercises exercise
-          ON exercise.tenant_id = payment.tenant_id
-         AND exercise.id = payment.equity_exercise_id
-       WHERE payment.tenant_id = NEW.tenant_id
-         AND exercise.status = 'SETTLED'
-         AND (
-           payment.id::text = coalesce(NEW.reversal_of, '')
-           OR payment.id::text = coalesce(NEW.related_fact_id, '')
-         )
-    ) THEN
+    -- Serialize reversal against the SETTLED transition. If settlement owns
+    -- the exercise row first, this waits and then sees SETTLED; if reversal
+    -- owns it first, settlement waits and subsequently sees the reversal fact.
+    SELECT exercise.status INTO v_exercise_status
+      FROM financial_facts payment
+      JOIN equity_exercises exercise
+        ON exercise.tenant_id = payment.tenant_id
+       AND exercise.id = payment.equity_exercise_id
+     WHERE payment.tenant_id = NEW.tenant_id
+       AND (
+         payment.id::text = coalesce(NEW.reversal_of, '')
+         OR payment.id::text = coalesce(NEW.related_fact_id, '')
+       )
+     LIMIT 1
+     FOR UPDATE OF exercise;
+    IF FOUND AND v_exercise_status = 'SETTLED' THEN
       RAISE EXCEPTION 'SETTLED_EQUITY_PAYMENT_REVERSAL_REQUIRES_RECOVERY'
         USING ERRCODE = '23514';
     END IF;
@@ -236,7 +275,7 @@ BEGIN
   END IF;
 
   IF v_exercise.status <> 'APPROVED'
-     OR v_grant.grant_type NOT IN ('OPTION','RSU')
+     OR v_grant.grant_type <> 'OPTION'
      OR NEW.person_id <> v_exercise.person_id
      OR NEW.units <> v_exercise.units
      OR btrim(NEW.legal_entity_ref) <>
@@ -270,6 +309,21 @@ DECLARE
   v_payment financial_facts%ROWTYPE;
   v_delivery equity_exercise_delivery_evidence%ROWTYPE;
 BEGIN
+  IF TG_OP = 'INSERT' THEN
+    -- All new exercises must enter through the pending/approval lifecycle.
+    -- A direct SQL INSERT may not manufacture an already-approved or settled row.
+    IF NEW.status <> 'PENDING'
+       OR NEW.approved_by IS NOT NULL
+       OR NEW.approved_at IS NOT NULL
+       OR NEW.settled_by IS NOT NULL
+       OR NEW.settled_at IS NOT NULL
+    THEN
+      RAISE EXCEPTION 'EQUITY_EXERCISE_INITIAL_STATE_INVALID'
+        USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+
   IF TG_OP = 'DELETE' THEN
     IF OLD.status = 'SETTLED' THEN
       RAISE EXCEPTION 'SETTLED_EQUITY_EXERCISE_IMMUTABLE'
@@ -299,7 +353,7 @@ BEGIN
     FROM equity_grants
    WHERE tenant_id = NEW.tenant_id
      AND id = NEW.grant_id;
-  IF NOT FOUND OR v_grant.grant_type NOT IN ('OPTION','RSU') OR NEW.total_cost < 0 THEN
+  IF NOT FOUND OR v_grant.grant_type <> 'OPTION' OR NEW.total_cost < 0 THEN
     RAISE EXCEPTION 'EQUITY_EXERCISE_TYPE_NOT_SUPPORTED'
       USING ERRCODE = '23514';
   END IF;
@@ -369,10 +423,10 @@ END;
 $$;
 
 CREATE TRIGGER equity_exercise_settlement_evidence_guard
-  BEFORE UPDATE OR DELETE ON equity_exercises
+  BEFORE INSERT OR UPDATE OR DELETE ON equity_exercises
   FOR EACH ROW EXECUTE FUNCTION guard_equity_exercise_settlement_evidence();
 
 COMMENT ON TABLE equity_exercise_delivery_evidence IS
-  'Immutable Legal-verified external share-register evidence required before OPTION or RSU exercises can become SETTLED. Positive-cost OPTION also requires a linked POSTED payment fact.';
+  'Immutable Legal-verified external share-register evidence required before OPTION exercises can become SETTLED. Positive-cost OPTION also requires a linked POSTED payment fact. RSU/SAR require dedicated settlement lifecycles.';
 
 COMMIT;
