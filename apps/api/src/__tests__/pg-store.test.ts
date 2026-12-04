@@ -3930,6 +3930,57 @@ evidenceOpened: 1,rationale: "Self",
     });
     expect(settled.status).toBe("SETTLED");
     expect(settled.settledBy).toBe(settler.id);
+
+    // Direct SQL must not be able to rewrite or remove the payment assertion.
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE financial_facts SET payload = payload
+            WHERE tenant_id = $1 AND equity_exercise_id = $2`,
+          [DEMO_TENANT_ID, exercise.id],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE/);
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `DELETE FROM financial_facts
+            WHERE tenant_id = $1 AND equity_exercise_id = $2`,
+          [DEMO_TENANT_ID, exercise.id],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE/);
+
+    // Delivery proof and a SETTLED exercise are immutable at the DB boundary.
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE equity_exercise_delivery_evidence
+              SET registry_reference = registry_reference
+            WHERE tenant_id = $1 AND exercise_id = $2`,
+          [DEMO_TENANT_ID, exercise.id],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_DELIVERY_EVIDENCE_APPEND_ONLY/);
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `DELETE FROM equity_exercise_delivery_evidence
+            WHERE tenant_id = $1 AND exercise_id = $2`,
+          [DEMO_TENANT_ID, exercise.id],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_DELIVERY_EVIDENCE_APPEND_ONLY/);
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE equity_exercises SET settled_at = settled_at
+            WHERE tenant_id = $1 AND id = $2`,
+          [DEMO_TENANT_ID, exercise.id],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLED_EQUITY_EXERCISE_IMMUTABLE/);
+
     expect(
       (
         await platform.listEquityExercises(DEMO_TENANT_ID, grant.id)
