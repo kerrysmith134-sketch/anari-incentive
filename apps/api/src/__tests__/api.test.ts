@@ -2480,7 +2480,7 @@ describe("equity ledger", () => {
       (await platformStore.getEquityExercise("tenant-demo", exercise.body.data.id)).status,
     ).toBe("APPROVED");
 
-    await platformStore.createFinancialFact({
+    const paymentFact = await platformStore.createFinancialFact({
       tenantId: "tenant-demo",
       sourceSystem: "BANK_FEED",
       sourceRecordId: `BANK-EQ-${exercise.body.data.id}`,
@@ -2525,6 +2525,28 @@ describe("equity ledger", () => {
     );
     expect(paymentFactRead.status).toBe(200);
     expect(paymentFactRead.body.data).toHaveLength(1);
+    const blockedWithoutJournal = await call(
+      "POST",
+      `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
+      { settledBy: settler.id },
+    );
+    expect(blockedWithoutJournal.status).toBe(409);
+    expect(blockedWithoutJournal.body.error.message).toContain(
+      "EQUITY_EXERCISE_GL_JOURNAL_REQUIRED",
+    );
+    await platformStore.createJournalEntry({
+      tenantId: "tenant-demo",
+      documentType: "PAYMENT",
+      documentId: paymentFact.documentId!,
+      legalEntityId: "ANARI_CN",
+      accountingPeriod: "2026-12",
+      currency: "CNY",
+      sourceFactId: paymentFact.id,
+      lines: [
+        { accountCode: "CASH", debit: paymentFact.amount },
+        { accountCode: "AR", credit: paymentFact.amount },
+      ],
+    });
     const settled = await call(
       "POST",
       `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
