@@ -3779,6 +3779,35 @@ evidenceOpened: 1,rationale: "Self",
       requestedBy: OWNER,
     });
     expect(freeOptionExercise.totalCost).toBe("0");
+    await platform.approveEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: freeOptionExercise.id,
+      approvedBy: ADJUDICATOR,
+    });
+    await platform.createEquityExerciseDeliveryEvidence({
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: freeOptionExercise.id,
+      units: "1",
+      registrySystem: "ANARI_PG_CAP_TABLE",
+      registryReference: `PG-FREE-CERT-${freeOptionExercise.id}`,
+      artifactRef: `vault://pg-equity/${freeOptionExercise.id}/certificate.pdf`,
+      artifactSha256: "d".repeat(64),
+      issuedAt: new Date().toISOString(),
+      verifiedBy: MEMBER,
+    });
+    const freeSettler = await platform.createPerson({
+      tenantId: DEMO_TENANT_ID,
+      employeeCode: `PG-FREE-SETTLE-${Date.now()}`,
+      displayName: "Free Option Settlement Operator",
+    });
+    const freeSettled = await platform.settleEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: freeOptionExercise.id,
+      expectedCurrency: "CNY",
+      expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+      settledBy: freeSettler.id,
+    });
+    expect(freeSettled.status).toBe("SETTLED");
 
     const sarGrant = await platform.createEquityGrant({
       tenantId: DEMO_TENANT_ID,
