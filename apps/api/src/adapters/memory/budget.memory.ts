@@ -616,9 +616,38 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
       functionalAmount?: string;
       taxRate?: string;
       taxAmount?: string;
+      equityExerciseId?: string;
     }): Promise<FinancialFact> {
       if (!this.tenants.has(input.tenantId)) notFound("Tenant", input.tenantId);
       const recognitionStatus = input.recognitionStatus ?? "DRAFT";
+      if (input.equityExerciseId) {
+        const exercise = this.equityExercises.get(input.equityExerciseId);
+        if (!exercise || exercise.tenantId !== input.tenantId) {
+          notFound("EquityExercise", input.equityExerciseId);
+        }
+        const grant = this.equityGrants.get(exercise.grantId);
+        if (!grant || grant.tenantId !== input.tenantId) {
+          notFound("EquityGrant", exercise.grantId);
+        }
+        if (
+          exercise.status !== "APPROVED" ||
+          grant.grantType !== "OPTION" ||
+          input.factType !== "EQUITY_EXERCISE_PAYMENT" ||
+          recognitionStatus !== "POSTED" ||
+          input.qualityStatus !== "VALID" ||
+          input.instrumentType !== "PAYMENT" ||
+          input.documentType !== "PAYMENT" ||
+          !input.documentId ||
+          !input.contractRef ||
+          input.contractRef !== grant.grantCode ||
+          input.legalEntityId !== grant.legalEntityRef ||
+          input.currency.trim().toUpperCase() !== exercise.currency.trim().toUpperCase() ||
+          parseDecimal(input.amount) !== parseDecimal(exercise.totalCost) ||
+          parseDecimal(exercise.totalCost) <= 0n
+        ) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_MISMATCH");
+        }
+      }
       if (
         recognitionStatus === "POSTED" &&
         (!input.legalEntityId ||
@@ -763,6 +792,33 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
         input.factType,
       ].join(":");
       const existing = this.financialFacts.get(key);
+      if (existing?.equityExerciseId || input.equityExerciseId) {
+        if (existing?.equityExerciseId !== input.equityExerciseId) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+        }
+        if (existing && input.equityExerciseId) {
+          const matches =
+            parseDecimal(existing.amount) === parseDecimal(input.amount) &&
+            existing.currency === input.currency &&
+            existing.legalEntityId === input.legalEntityId &&
+            existing.contractRef === input.contractRef &&
+            existing.documentType === input.documentType &&
+            existing.documentId === input.documentId;
+          if (!matches) {
+            throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+          }
+          return existing;
+        }
+        const alreadyLinked = [...this.financialFacts.values()].find(
+          (fact) =>
+            fact.tenantId === input.tenantId &&
+            fact.equityExerciseId === input.equityExerciseId &&
+            fact.id !== existing?.id,
+        );
+        if (alreadyLinked) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_ALREADY_EXISTS");
+        }
+      }
       if (existing) {
         if (
           existing.recognitionStatus === "POSTED" &&
@@ -850,6 +906,7 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
           functionalAmount: existing.functionalAmount,
           taxRate: existing.taxRate,
           taxAmount: existing.taxAmount,
+          equityExerciseId: existing.equityExerciseId,
         };
         revisions.push(revisionEntry);
         this.financialFactRevisions.set(existing.id, revisions);
@@ -899,6 +956,7 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
         : formatDecimal(parseDecimal(input.functionalAmount));
       fact.taxRate = taxRate;
       fact.taxAmount = taxAmount;
+      fact.equityExerciseId = input.equityExerciseId;
       fact.totalAmount =
         taxAmount === undefined
           ? undefined
@@ -933,6 +991,7 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
         documentType?: FinancialFact["documentType"];
         documentId?: string;
         relatedFactId?: string;
+        equityExerciseId?: string;
       },
     ): Promise<FinancialFact[]> {
       if (!this.tenants.has(tenantId)) notFound("Tenant", tenantId);
@@ -940,6 +999,8 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
         .filter(
           (fact) =>
             fact.tenantId === tenantId &&
+            (!filter?.equityExerciseId ||
+              fact.equityExerciseId === filter.equityExerciseId) &&
             (!filter?.factType || fact.factType === filter.factType) &&
             (!filter?.sourceSystem ||
               fact.sourceSystem === filter.sourceSystem) &&
