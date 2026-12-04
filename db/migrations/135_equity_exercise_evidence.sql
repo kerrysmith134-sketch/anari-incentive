@@ -89,14 +89,27 @@ ALTER TABLE equity_exercises
 -- The pre-135 lifecycle could mark exercises SETTLED without payment or
 -- share-register proof. Never silently grandfather those rows into the new
 -- evidence-backed lifecycle. Inventory and reconcile them before retrying.
-DO $
+DO $preflight$
 BEGIN
   IF EXISTS (SELECT 1 FROM equity_exercises WHERE status = 'SETTLED') THEN
     RAISE EXCEPTION 'LEGACY_SETTLED_EQUITY_EXERCISES_REQUIRE_RECONCILIATION'
       USING ERRCODE = '23514';
   END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM equity_exercises exercise
+      JOIN equity_grants grant_record
+        ON grant_record.tenant_id = exercise.tenant_id
+       AND grant_record.id = exercise.grant_id
+     WHERE exercise.status IN ('PENDING','APPROVED')
+       AND grant_record.grant_type <> 'OPTION'
+  ) THEN
+    RAISE EXCEPTION 'LEGACY_NON_OPTION_EQUITY_EXERCISES_REQUIRE_RECONCILIATION'
+      USING ERRCODE = '23514';
+  END IF;
 END;
-$;
+$preflight$;
 
 ALTER TABLE equity_exercises
   ADD CONSTRAINT equity_exercises_settled_actor_required
