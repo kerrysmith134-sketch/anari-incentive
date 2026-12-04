@@ -13,6 +13,7 @@ const baseEnv = (): NodeJS.ProcessEnv => ({
   STORE: "memory",
   WEBHOOK_SIGNING_SECRET: SIGNING_SECRET,
   WEBHOOK_RAW_KEY: RAW_PAYLOAD_KEY,
+  EQUITY_ARTIFACTS_ROOT: "/run/vault/equity-artifacts",
 });
 
 /** A production environment that passes every existing gate. */
