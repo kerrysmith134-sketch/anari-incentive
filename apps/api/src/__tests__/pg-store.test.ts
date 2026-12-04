@@ -3729,7 +3729,7 @@ evidenceOpened: 1,rationale: "Self",
       grantCode: `PG-EQ-${Date.now()}`,
       grantType: "OPTION",
       totalUnits: "10000",
-      strikePrice: "1.5",
+      strikePrice: "1.234567",
       currency: "CNY",
       grantDate: "2025-01-01T00:00:00Z",
       vestingStart: "2025-01-01T00:00:00Z",
@@ -3743,13 +3743,21 @@ evidenceOpened: 1,rationale: "Self",
     );
     expect(vesting.vestedUnits).toBe("2500");
     expect(vesting.availableUnits).toBe("2500");
+    const precisionExercise = await platform.createEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      grantId: grant.id,
+      units: "1.234567",
+      requestedBy: OWNER,
+    });
+    expect(precisionExercise.totalCost).toBe("1.524156");
+
     const exercise = await platform.createEquityExercise({
       tenantId: DEMO_TENANT_ID,
       grantId: grant.id,
       units: "1000",
       requestedBy: OWNER,
     });
-    expect(exercise.totalCost).toBe("1500");
+    expect(exercise.totalCost).toBe("1234.567");
     await expect(
       platform.approveEquityExercise({
         tenantId: DEMO_TENANT_ID,
@@ -3782,11 +3790,14 @@ evidenceOpened: 1,rationale: "Self",
       expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
     });
     expect(settled.status).toBe("SETTLED");
-    expect(
-      (
-        await platform.listEquityExercises(DEMO_TENANT_ID, grant.id)
-      ).map((candidate) => candidate.id),
-    ).toEqual([exercise.id]);
+    const persistedExercises = await platform.listEquityExercises(
+      DEMO_TENANT_ID,
+      grant.id,
+    );
+    expect(persistedExercises.map((candidate) => candidate.id)).toEqual(
+      expect.arrayContaining([precisionExercise.id, exercise.id]),
+    );
+    expect(persistedExercises).toHaveLength(2);
   });
 
   it("persists and enforces immutable legal-entity ownership on award lines", async () => {
