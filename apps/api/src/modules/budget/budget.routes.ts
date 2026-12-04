@@ -205,9 +205,13 @@ export function registerBudgetRoutes(deps: {
   });
 
   app.post("/api/v1/financial-facts", async (request, reply) => {
-    // INT-210：同步 worker 使用 integration 角色写财务事实（审计授权边界）。
-    requireRoles(request, "finance", "integration");
     const body = parse(createFinancialFactSchema, request.body);
+    // Exercise-payment facts may only be sourced by a configured integration principal.
+    if (body.equityExerciseId) {
+      requireRoles(request, "integration");
+    } else {
+      requireRoles(request, "finance", "integration");
+    }
     return reply.status(201).send(
       data(
         await platformStore.createFinancialFact({
@@ -235,6 +239,7 @@ export function registerBudgetRoutes(deps: {
           documentType: body.documentType,
           documentId: body.documentId,
           relatedFactId: body.relatedFactId,
+          equityExerciseId: body.equityExerciseId,
           fxRate: body.fxRate,
           functionalCurrency: body.functionalCurrency,
           functionalAmount: body.functionalAmount,
