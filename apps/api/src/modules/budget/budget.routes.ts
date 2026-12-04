@@ -212,7 +212,10 @@ export function registerBudgetRoutes(deps: {
       // requireRoles intentionally grants the admin override used by human
       // operations; linked cash evidence is machine-originated and must carry
       // the integration role explicitly, even on a token that also has admin.
-      if (!(request.authContext?.roles ?? []).includes("integration")) {
+      if (
+        request.authContext?.servicePrincipal !== true ||
+        !(request.authContext?.roles ?? []).includes("integration")
+      ) {
         throw new ForbiddenError("equity exercise payment facts require an integration principal");
       }
     } else {
