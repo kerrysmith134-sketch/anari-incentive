@@ -2385,7 +2385,7 @@ describe("equity ledger", () => {
       grantCode: "OPT-2026-001",
       grantType: "OPTION",
       totalUnits: "10000",
-      strikePrice: "1.5",
+      strikePrice: "1.234567",
       currency: "CNY",
       grantDate: "2025-01-01T00:00:00Z",
       vestingStart: "2025-01-01T00:00:00Z",
@@ -2410,6 +2410,32 @@ describe("equity ledger", () => {
     });
     expect(duplicate.status).toBe(409);
 
+    for (const grantType of ["RSU", "SAR"] as const) {
+      const nonOptionGrant = await call("POST", "/api/v1/equity-grants", {
+        personId: OWNER,
+        legalEntityRef: "ANARI_CN",
+        grantCode: `${grantType}-NO-OPTION-EXERCISE-2026`,
+        grantType,
+        totalUnits: "1000",
+        strikePrice: grantType === "RSU" ? "0" : "1.5",
+        currency: "CNY",
+        grantDate: "2025-01-01T00:00:00Z",
+        vestingStart: "2025-01-01T00:00:00Z",
+        cliffMonths: 0,
+        vestingMonths: 12,
+      });
+      expect(nonOptionGrant.status).toBe(201);
+      const rejectedExercise = await call(
+        "POST",
+        `/api/v1/equity-grants/${nonOptionGrant.body.data.id}/exercises`,
+        { units: "1", requestedBy: OWNER },
+      );
+      expect(rejectedExercise.status).toBe(409);
+      expect(rejectedExercise.body.error.message).toContain(
+        "EQ_EXERCISE_OPTION_ONLY",
+      );
+    }
+
     const beforeCliff = await call(
       "GET",
       `/api/v1/equity-grants/${grantId}/vesting?asOf=2025-06-01T00:00:00Z`,
@@ -2431,8 +2457,43 @@ describe("equity ledger", () => {
       { units: "1000", requestedBy: OWNER },
     );
     expect(exercise.status).toBe(201);
-    expect(exercise.body.data.totalCost).toBe("1500");
+    expect(exercise.body.data.totalCost).toBe("1234.567");
     expect(exercise.body.data.status).toBe("PENDING");
+
+    // Fractional product must be rounded to six decimals, not truncated.
+    const precisionExercise = await call(
+      "POST",
+      `/api/v1/equity-grants/${grantId}/exercises`,
+      { units: "1.234567", requestedBy: OWNER },
+    );
+    expect(precisionExercise.status).toBe(201);
+    expect(precisionExercise.body.data.totalCost).toBe("1.524156");
+
+    // Exact half at the seventh decimal must round away from zero (HALF_UP).
+    // Use a dedicated 0.5 strike-price grant to exercise an exact
+    // half-at-the-seventh-decimal boundary independently of the prior case.
+    const halfUpGrant = await call("POST", "/api/v1/equity-grants", {
+      personId: OWNER,
+      legalEntityRef: "ANARI_CN",
+      grantCode: "OPT-HALF-UP-2026",
+      grantType: "OPTION",
+      totalUnits: "10",
+      strikePrice: "0.5",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    expect(halfUpGrant.status).toBe(201);
+    const halfUpBoundaryExercise = await call(
+      "POST",
+      `/api/v1/equity-grants/${halfUpGrant.body.data.id}/exercises`,
+      { units: "1.000001", requestedBy: OWNER },
+    );
+    expect(halfUpBoundaryExercise.status).toBe(201);
+    expect(halfUpBoundaryExercise.body.data.totalCost).toBe("0.500001");
+
     const excessive = await call(
       "POST",
       `/api/v1/equity-grants/${grantId}/exercises`,
@@ -2478,12 +2539,12 @@ describe("equity ledger", () => {
       "GET",
       `/api/v1/equity-grants?personId=${OWNER}`,
     );
-    expect(grants.body.data).toHaveLength(1);
+    expect(grants.body.data).toHaveLength(4);
     const exercises = await call(
       "GET",
       `/api/v1/equity-exercises?grantId=${grantId}`,
     );
-    expect(exercises.body.data).toHaveLength(1);
+    expect(exercises.body.data).toHaveLength(2);
   });
 });
 

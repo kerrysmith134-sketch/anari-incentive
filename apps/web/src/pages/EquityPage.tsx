@@ -208,6 +208,7 @@ export function EquityPage() {
 
   const grantList = grants.data ?? [];
   const exerciseList = exercises.data ?? [];
+  const grantById = new Map(grantList.map((grant) => [grant.id, grant]));
 
   function toIso(value: string): string {
     return new Date(`${value}T00:00:00Z`).toISOString();
@@ -394,7 +395,7 @@ export function EquityPage() {
       <PageHeader
         eyebrow="核心业务"
         title="期权股权"
-        description="OPTION / RSU / SAR 授予，悬崖 + 按月归属；行权需审批人≠申请人，归属与可用额度实时可查。"
+        description="支持 OPTION / RSU / SAR 授予与归属台账；当前仅 OPTION 开放行权，RSU 股份释放与 SAR 现金结算需专用流程。"
         actions={
           <Button variant="secondary" onClick={() => grants.reload()}>
             刷新
@@ -492,17 +493,21 @@ export function EquityPage() {
                               修正
                             </Button>
                           ) : null}
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
-                              setExerciseTarget(grant);
-                              setExerciseUnits("");
-                              setExerciseError(null);
-                            }}
-                          >
-                            行权
-                          </Button>
+                          {grant.grantType === "OPTION" ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setExerciseTarget(grant);
+                                setExerciseUnits("");
+                                setExerciseError(null);
+                              }}
+                            >
+                              行权
+                            </Button>
+                          ) : (
+                            <span>专用结算流程未开放</span>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -543,7 +548,8 @@ export function EquityPage() {
                       </td>
                       <td className="cell-actions">
                         <div className="row-actions">
-                          {isAdmin && exercise.status === "PENDING" ? (
+                          {grantById.get(exercise.grantId)?.grantType === "OPTION" &&
+                          isAdmin && exercise.status === "PENDING" ? (
                             <Button
                               size="sm"
                               variant="secondary"
@@ -552,7 +558,8 @@ export function EquityPage() {
                               批准
                             </Button>
                           ) : null}
-                          {canSettle && exercise.status === "APPROVED" ? (
+                          {grantById.get(exercise.grantId)?.grantType === "OPTION" &&
+                          canSettle && exercise.status === "APPROVED" ? (
                             <Button
                               size="sm"
                               variant="primary"

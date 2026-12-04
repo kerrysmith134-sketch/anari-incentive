@@ -709,6 +709,11 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         input.tenantId,
         input.grantId,
       );
+      if (grant.grantType !== "OPTION") {
+        throw new ConflictError(
+          "EQ_EXERCISE_OPTION_ONLY: RSU and SAR require dedicated settlement workflows",
+        );
+      }
       if (grant.status !== "ACTIVE") {
         throw new ConflictError(`equity grant is ${grant.status}`);
       }
@@ -729,7 +734,13 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
           `EQ_UNITS_EXCEED_AVAILABLE: ${vesting.availableUnits}`,
         );
       }
-      const totalCost = (units * parseDecimal(grant.strikePrice)) / 1_000_000n;
+      // Keep monetary precision deterministic: the product is scaled by 1e12,
+      // so divide by 1e6 using the same HALF_UP contract as other money paths.
+      const totalCost = divRound(
+        units * parseDecimal(grant.strikePrice),
+        1_000_000n,
+        "HALF_UP",
+      );
       const timestamp = now();
       const exercise: EquityExercise = {
         id: randomUUID(),
@@ -784,6 +795,15 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       if (!exercise || exercise.tenantId !== input.tenantId) {
         notFound("EquityExercise", input.exerciseId);
       }
+      const grant = await this.getEquityGrant(
+        input.tenantId,
+        exercise.grantId,
+      );
+      if (grant.grantType !== "OPTION") {
+        throw new ConflictError(
+          "EQ_EXERCISE_OPTION_ONLY: RSU and SAR require dedicated settlement workflows",
+        );
+      }
       if (exercise.status !== "PENDING") {
         throw new ConflictError(
           `equity exercise is ${exercise.status}`,
@@ -820,6 +840,11 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         input.tenantId,
         exercise.grantId,
       );
+      if (grant.grantType !== "OPTION") {
+        throw new ConflictError(
+          "EQ_EXERCISE_OPTION_ONLY: RSU and SAR require dedicated settlement workflows",
+        );
+      }
       if (
         exercise.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
         grant.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
