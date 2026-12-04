@@ -1077,6 +1077,9 @@ export interface IncentivePort {
     exerciseId: string;
     expectedCurrency: string;
     expectedLegalEntityRef: string;
+    paymentFactId: string;
+    shareDeliveryEvidence: EvidenceNode;
+    settledBy: string;
   }): Promise<EquityExercise>;
   createBounty(input: {
     tenantId: string;
@@ -1513,7 +1516,12 @@ export interface IntegrationPort {
   }): Promise<{ record: RawSourceRecord; created: boolean }>;
   listRawSourceRecords(
     tenantId: string,
-    filter?: { sourceSystem?: string; replayedOnly?: boolean },
+    filter?: {
+      sourceSystem?: string;
+      externalRecordId?: string;
+      sourceVersion?: string;
+      replayedOnly?: boolean;
+    },
   ): Promise<RawSourceRecord[]>;
   getRawSourceRecord(
     tenantId: string,
