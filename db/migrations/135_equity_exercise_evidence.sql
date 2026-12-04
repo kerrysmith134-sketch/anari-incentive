@@ -84,12 +84,26 @@ ALTER TABLE equity_exercises
   ADD COLUMN settled_by uuid,
   ADD CONSTRAINT equity_exercises_settled_by_fk
     FOREIGN KEY (tenant_id, settled_by)
-    REFERENCES people(tenant_id, id),
+    REFERENCES people(tenant_id, id);
+
+-- The pre-135 lifecycle could mark exercises SETTLED without payment or
+-- share-register proof. Never silently grandfather those rows into the new
+-- evidence-backed lifecycle. Inventory and reconcile them before retrying.
+DO $
+BEGIN
+  IF EXISTS (SELECT 1 FROM equity_exercises WHERE status = 'SETTLED') THEN
+    RAISE EXCEPTION 'LEGACY_SETTLED_EQUITY_EXERCISES_REQUIRE_RECONCILIATION'
+      USING ERRCODE = '23514';
+  END IF;
+END;
+$;
+
+ALTER TABLE equity_exercises
   ADD CONSTRAINT equity_exercises_settled_actor_required
     CHECK (
       status <> 'SETTLED'
       OR (settled_at IS NOT NULL AND settled_by IS NOT NULL)
-    ) NOT VALID;
+    );
 
 -- The current EquityExercise formula is units x strike price and is
 -- therefore reserved for OPTION grants. RSU share release and SAR cash
