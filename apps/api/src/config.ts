@@ -79,8 +79,9 @@ export function validateRuntimeConfig(
   if (production) {
     if (!hasText(env.EQUITY_ARTIFACTS_ROOT)) fatal.push("EQUITY_ARTIFACTS_ROOT is required in production for controlled share-register artifact verification");
     else if (!isAbsolute(env.EQUITY_ARTIFACTS_ROOT)) fatal.push("EQUITY_ARTIFACTS_ROOT must be an absolute path to the read-only Vault artifact mount");
+    if (!hasText(env.EQUITY_ARTIFACT_ATTESTATION_KEY) || !/^[a-f0-9]{64}$/i.test(env.EQUITY_ARTIFACT_ATTESTATION_KEY)) fatal.push("EQUITY_ARTIFACT_ATTESTATION_KEY must be a 32-byte high-entropy key encoded as 64 hexadecimal characters");
   }
-  if (hasText(env.MAX_EQUITY_ARTIFACT_BYTES)) {
+  if (env.MAX_EQUITY_ARTIFACT_BYTES !== undefined) {
     const n = Number(env.MAX_EQUITY_ARTIFACT_BYTES);
     if (!Number.isSafeInteger(n) || n < 1 || n > 100 * 1024 * 1024) fatal.push("MAX_EQUITY_ARTIFACT_BYTES must be an integer between 1 and 104857600");
   }

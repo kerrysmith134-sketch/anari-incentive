@@ -1,3 +1,4 @@
+import { verifyEquityArtifactAttestationHmac } from "../../equity-artifact-verifier.js";
 /**
  * NPV2-013：激励运营 Adapter（IncentivePort，方法体逐字平移）。
  */
@@ -829,6 +830,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       artifactSizeBytes: number;
       artifactVerifiedAt: string;
       artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1";
+      artifactAttestationHmac: string;
       issuedAt: string;
       verifiedBy: string;
     }): Promise<EquityExerciseDeliveryEvidence> {
@@ -852,6 +854,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         !/^[a-f0-9]{64}$/i.test(input.artifactSha256) || !input.artifactVersion.trim() ||
         !Number.isSafeInteger(input.artifactSizeBytes) || input.artifactSizeBytes < 1 ||
         !Number.isFinite(Date.parse(input.artifactVerifiedAt)) || input.artifactVerificationMethod !== "VAULT_MOUNT_SHA256_V1" ||
+        !/^[a-f0-9]{64}$/i.test(input.artifactAttestationHmac) ||
         !input.registrySystem.trim() || !input.registryReference.trim() || !input.artifactRef.trim()
       ) {
         throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_MISMATCH");
@@ -866,6 +869,15 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       if (input.verifiedBy === exercise.requestedBy || input.verifiedBy === exercise.approvedBy) {
         throw new ConflictError("EQUITY_EXERCISE_DELIVERY_SEPARATION_REQUIRED");
       }
+      const attestationKey = process.env.EQUITY_ARTIFACT_ATTESTATION_KEY;
+      if (!attestationKey || !verifyEquityArtifactAttestationHmac(attestationKey, {
+        tenantId: input.tenantId, exerciseId: exercise.id, personId: exercise.personId,
+        units: formatDecimal(parseDecimal(input.units)), legalEntityRef: grant.legalEntityRef.trim(),
+        registrySystem: input.registrySystem.trim(), registryReference: input.registryReference.trim(), artifactRef: input.artifactRef.trim(),
+        artifactSha256: input.artifactSha256.toLowerCase(), artifactVersion: input.artifactVersion,
+        artifactSizeBytes: input.artifactSizeBytes, artifactVerifiedAt: new Date(input.artifactVerifiedAt).toISOString(),
+        artifactVerificationMethod: input.artifactVerificationMethod, issuedAt: new Date(issuedMs).toISOString(), verifiedBy: input.verifiedBy,
+      }, input.artifactAttestationHmac)) throw new ConflictError("EQUITY_ARTIFACT_ATTESTATION_INVALID");
       const timestamp = now();
       const evidence: EquityExerciseDeliveryEvidence = {
         id: randomUUID(), tenantId: input.tenantId, exerciseId: exercise.id,
@@ -877,6 +889,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         artifactSizeBytes: input.artifactSizeBytes,
         artifactVerifiedAt: new Date(input.artifactVerifiedAt).toISOString(),
         artifactVerificationMethod: input.artifactVerificationMethod,
+        artifactAttestationHmac: input.artifactAttestationHmac.toLowerCase(),
         issuedAt: new Date(issuedMs).toISOString(), verifiedBy: input.verifiedBy,
         verifiedAt: timestamp, createdAt: timestamp,
       };
@@ -985,7 +998,15 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       const delivery = this.equityExerciseDeliveryEvidence.get(exercise.id);
       if (!delivery || parseDecimal(delivery.units) !== parseDecimal(exercise.units) ||
           delivery.personId !== exercise.personId || delivery.legalEntityRef !== grant.legalEntityRef ||
-          delivery.artifactVerificationMethod !== "VAULT_MOUNT_SHA256_V1" || !delivery.artifactVersion || delivery.artifactSizeBytes < 1 || !delivery.artifactVerifiedAt) {
+          delivery.artifactVerificationMethod !== "VAULT_MOUNT_SHA256_V1" || !delivery.artifactVersion || delivery.artifactSizeBytes < 1 || !delivery.artifactVerifiedAt ||
+          !delivery.artifactAttestationHmac || !process.env.EQUITY_ARTIFACT_ATTESTATION_KEY ||
+          !verifyEquityArtifactAttestationHmac(process.env.EQUITY_ARTIFACT_ATTESTATION_KEY, {
+            tenantId: delivery.tenantId, exerciseId: delivery.exerciseId, personId: delivery.personId, units: delivery.units,
+            legalEntityRef: delivery.legalEntityRef, registrySystem: delivery.registrySystem, registryReference: delivery.registryReference,
+            artifactRef: delivery.artifactRef, artifactSha256: delivery.artifactSha256, artifactVersion: delivery.artifactVersion,
+            artifactSizeBytes: delivery.artifactSizeBytes, artifactVerifiedAt: delivery.artifactVerifiedAt,
+            artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1", issuedAt: delivery.issuedAt, verifiedBy: delivery.verifiedBy,
+          }, delivery.artifactAttestationHmac)) {
         throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_REQUIRED");
       }
       const settler = this.persons.get(input.settledBy);

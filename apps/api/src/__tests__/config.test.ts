@@ -14,6 +14,7 @@ const baseEnv = (): NodeJS.ProcessEnv => ({
   WEBHOOK_SIGNING_SECRET: SIGNING_SECRET,
   WEBHOOK_RAW_KEY: RAW_PAYLOAD_KEY,
   EQUITY_ARTIFACTS_ROOT: "/run/vault/equity-artifacts",
+  EQUITY_ARTIFACT_ATTESTATION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 });
 
 /** A production environment that passes every existing gate. */
@@ -137,6 +138,12 @@ describe("validateRuntimeConfig", () => {
     expect(validateRuntimeConfig(env).fatal).toEqual(expect.arrayContaining([expect.stringContaining("EQUITY_ARTIFACTS_ROOT is required")]));
     env.EQUITY_ARTIFACTS_ROOT = "relative/artifacts";
     expect(validateRuntimeConfig(env).fatal).toEqual(expect.arrayContaining([expect.stringContaining("must be an absolute path")]));
+  });
+  it("requires a high-entropy artifact attestation key in production", () => {
+    const env = productionEnv(); delete env.EQUITY_ARTIFACT_ATTESTATION_KEY;
+    expect(validateRuntimeConfig(env).fatal).toEqual(expect.arrayContaining([expect.stringContaining("EQUITY_ARTIFACT_ATTESTATION_KEY")]));
+    env.EQUITY_ARTIFACT_ATTESTATION_KEY = "short";
+    expect(validateRuntimeConfig(env).fatal).toEqual(expect.arrayContaining([expect.stringContaining("EQUITY_ARTIFACT_ATTESTATION_KEY")]));
   });
   it("rejects an unsafe maximum equity artifact size", () => {
     expect(validateRuntimeConfig({ ...productionEnv(), MAX_EQUITY_ARTIFACT_BYTES: "999999999" }).fatal).toEqual(expect.arrayContaining([expect.stringContaining("MAX_EQUITY_ARTIFACT_BYTES")]));

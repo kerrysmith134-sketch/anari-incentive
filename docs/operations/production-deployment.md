@@ -12,6 +12,7 @@
 - 多租户 Worker 还必须签发由同一 IdP 签名的 `tenant_ids` 数组 claim; API 仅对 `SERVICE_PRINCIPAL_CLIENT_IDS` 白名单中的无 person 服务主体接受该租户清单。
 | `EQUITY_ARTIFACTS_ROOT` | Production required | Read-only Vault sidecar mount root; must contain the `equity/` namespace |
 | `MAX_EQUITY_ARTIFACT_BYTES` | Optional | Maximum share-register artifact size; defaults to 20 MiB, maximum 100 MiB |
+| `EQUITY_ARTIFACT_ATTESTATION_KEY` | 生产必填 | 32 字节高熵密钥的 64 位 hex；同一值由 Secret Manager 注入 API 与一次性迁移任务，DB keyring 仅允许迁移/DBA 角色读取，`anari_app` 不可读取。当前为单活动密钥，轮换必须先设计 re-attestation / key-version 迁移，不可直接替换 |
 - 容器运行时(推荐)或 Node.js 22+;
 - 网关/负载均衡:TLS 终止、共享限流、静态 console 资源缓存。
 
@@ -93,6 +94,7 @@ Worker 直接执行 `./node_modules/.bin/tsx apps/worker/src/index.ts`。
 # 前置:由 DBA/secret manager 预建 anari_app 强密码角色；seed 仅验证 least-privilege
 # 属性、无角色成员关系且无 role/database/server-level app.platform_admin/app.tenant_id 默认值；有效 current_setting() 必须为空。
 # 发现角色缺失或不安全配置时 seed fail-closed；开发默认口令开关不得用于生产。
+EQUITY_ARTIFACT_ATTESTATION_KEY="${EQUITY_ARTIFACT_ATTESTATION_KEY:?inject 32-byte hex key from secret manager}" \
 NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
   npm run db:migrate && \
 NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
@@ -107,6 +109,10 @@ docker run -d --name anari-api \
   -e DATABASE_URL=... -e AUTH_MODE=oidc \
   -e OIDC_ISSUER=... -e OIDC_JWKS_URL=... -e OIDC_AUDIENCE=... \
   -e SERVICE_PRINCIPAL_CLIENT_IDS=anari-worker \
+  -e EQUITY_ARTIFACTS_ROOT=/run/vault/equity-artifacts \
+  -e MAX_EQUITY_ARTIFACT_BYTES=20971520 \
+  -e EQUITY_ARTIFACT_ATTESTATION_KEY=... \
+  -v <approved-vault-sidecar-mount>:/run/vault/equity-artifacts:ro \
   -e LOG_LEVEL=info -e RATE_LIMIT_PER_MINUTE=600 \
   -p 3000:3000 <image>
 docker run -d --name anari-worker \
@@ -194,7 +200,7 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 - [ ] `anari_app` 已由 DBA 以 secret manager 强密码预建，`NOSUPERUSER NOBYPASSRLS`、无角色成员关系、无 role/database/server-level 持久 RLS GUC，且有效 `current_setting()` 为空；生产 seed 的 `NODE_ENV=production` 已设置且 `ALLOW_DEV_APP_ROLE_BOOTSTRAP` 未开启;
 - [ ] API/Worker 使用 app-role `DATABASE_URL`; migrator-only `MIGRATOR_DATABASE_URL` 未注入运行时容器;
 - [ ] 启用多租户 Worker 时，服务主体 azp 已列入白名单且签名 `tenant_ids` 完整覆盖目标租户；未授权租户切换返回 403;
-- [ ] 迁移已应用,`schema_migrations` 无失败记录;
+- [ ] 迁移 135–138 已应用,`schema_migrations` 无失败记录；migration 138 keyring 已由 DBA/migrator 安全 provision，API 与迁移任务使用同一 Secret Manager 密钥，`anari_app` 无权读取 keyring;
 - [ ] 审计耐久性配置就绪(`GET /audit-events/durability`,WORM/镜像/TSA);
 - [ ] 备份计划与恢复演练完成(见 backup-restore.md);
 - [ ] 网关限流、TLS、安全头(产品已内置 CSP/nosniff/frame denial);

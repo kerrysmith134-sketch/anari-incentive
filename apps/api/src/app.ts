@@ -455,6 +455,8 @@ export type AgentRuntimeFactory = (
 export interface BuildAppOptions {
   /** Controlled storage reader that hashes actual share-register artifact bytes. */
   equityArtifactVerifier?: EquityArtifactVerifier;
+  /** HMAC key shared only with the migration/DBA-provisioned database verifier. */
+  equityArtifactAttestationKey?: string;
   /** Action types that must carry a matching approvalRequestId. */
   requiredApprovals?: string[];
   /** HMAC secrets by webhook source name for POST /api/v1/webhooks/:source. */
@@ -1673,7 +1675,7 @@ export function buildApp(
         ),
     }),
   );
-  app.register(registerRewardsRoutes({ platformStore, storeFor, countEvent, equityArtifactVerifier: options.equityArtifactVerifier }));
+  app.register(registerRewardsRoutes({ platformStore, storeFor, countEvent, equityArtifactVerifier: options.equityArtifactVerifier, equityArtifactAttestationKey: options.equityArtifactAttestationKey }));
   app.register(
     registerSettlementRoutes({
       platformStore,

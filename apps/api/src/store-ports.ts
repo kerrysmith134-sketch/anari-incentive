@@ -1087,6 +1087,7 @@ export interface IncentivePort {
     artifactSizeBytes: number;
     artifactVerifiedAt: string;
     artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1";
+    artifactAttestationHmac: string;
     issuedAt: string;
     verifiedBy: string;
   }): Promise<EquityExerciseDeliveryEvidence>;

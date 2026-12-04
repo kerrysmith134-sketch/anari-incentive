@@ -157,3 +157,6 @@ COMMIT;
 
 GRANT USAGE ON SCHEMA public TO anari_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anari_app;
+-- App-role DML is required for business tables, but the artifact HMAC key is DBA-only.
+REVOKE ALL ON TABLE equity_artifact_attestation_keyring FROM PUBLIC;
+REVOKE ALL ON TABLE equity_artifact_attestation_keyring FROM anari_app;

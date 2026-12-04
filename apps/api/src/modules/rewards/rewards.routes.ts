@@ -24,7 +24,7 @@ import {
 import { ForbiddenError } from "@anari/auth";
 import { NotFoundError } from "../../store.js";
 import type { EquityArtifactVerifier } from "../../equity-artifact-verifier.js";
-import { EquityArtifactVerificationError } from "../../equity-artifact-verifier.js";
+import { EquityArtifactVerificationError, computeEquityArtifactAttestationHmac } from "../../equity-artifact-verifier.js";
 
 /** 与 app.ts 中的 BadRequestError 同语义（协议层 400）。 */
 class BadRequestError extends Error {
@@ -57,8 +57,9 @@ export function registerRewardsRoutes(deps: {
   storeFor: (request: FastifyRequest) => IncentiveStore;
   countEvent: (event: string) => void;
   equityArtifactVerifier?: EquityArtifactVerifier;
+  equityArtifactAttestationKey?: string;
 }): FastifyPluginAsync {
-  const { platformStore, storeFor, countEvent, equityArtifactVerifier } = deps;
+  const { platformStore, storeFor, countEvent, equityArtifactVerifier, equityArtifactAttestationKey } = deps;
   return async (app: FastifyInstance) => {
     // AUD-017/D-04：股权为扩展域——子插件级 FeatureGuard 只罩股权路由，
     // 悬赏任务（P0 制度域）不受影响。
@@ -248,10 +249,26 @@ export function registerRewardsRoutes(deps: {
     requireRoles(request, "legal", "admin");
     const body = parse(createEquityExerciseDeliveryEvidenceSchema, request.body);
     if (!equityArtifactVerifier) throw new EquityArtifactVerificationError("EQUITY_ARTIFACT_VERIFIER_NOT_CONFIGURED", "controlled equity artifact verification is not configured", 503);
+    if (!equityArtifactAttestationKey) throw new EquityArtifactVerificationError("EQUITY_ARTIFACT_ATTESTATION_KEY_MISSING", "equity artifact attestation signing key is not configured", 503);
+    const tenantId = tenantOf(request);
+    const exerciseId = idOf(request);
+    const verifiedBy = requireActorRequired(request, body.verifiedBy, "verify delivery");
+    const exercise = await platformStore.getEquityExercise(tenantId, exerciseId);
+    const grant = await platformStore.getEquityGrant(tenantId, exercise.grantId);
+    const legalEntityRef = grant.legalEntityRef?.trim();
+    if (!legalEntityRef) throw new EquityArtifactVerificationError("EQUITY_EXERCISE_LEGAL_ENTITY_REQUIRED", "equity grant has no bound legal entity", 409);
     const verifiedArtifact = await equityArtifactVerifier.verify({ artifactRef: body.artifactRef, expectedSha256: body.artifactSha256 });
+    const attestationFields = {
+      tenantId, exerciseId, personId: exercise.personId, units: exercise.units, legalEntityRef,
+      registrySystem: body.registrySystem, registryReference: body.registryReference, artifactRef: body.artifactRef,
+      artifactSha256: verifiedArtifact.sha256, artifactVersion: verifiedArtifact.objectVersion,
+      artifactSizeBytes: verifiedArtifact.sizeBytes, artifactVerifiedAt: verifiedArtifact.verifiedAt,
+      artifactVerificationMethod: verifiedArtifact.method, issuedAt: body.issuedAt, verifiedBy,
+    } as const;
+    const artifactAttestationHmac = computeEquityArtifactAttestationHmac(equityArtifactAttestationKey, attestationFields);
     const evidence = await platformStore.createEquityExerciseDeliveryEvidence({
-      tenantId: tenantOf(request),
-      exerciseId: idOf(request),
+      tenantId,
+      exerciseId,
       units: body.units,
       registrySystem: body.registrySystem,
       registryReference: body.registryReference,
@@ -261,8 +278,9 @@ export function registerRewardsRoutes(deps: {
       artifactSizeBytes: verifiedArtifact.sizeBytes,
       artifactVerifiedAt: verifiedArtifact.verifiedAt,
       artifactVerificationMethod: verifiedArtifact.method,
+      artifactAttestationHmac,
       issuedAt: body.issuedAt,
-      verifiedBy: requireActorRequired(request, body.verifiedBy, "verify delivery"),
+      verifiedBy,
     });
     return reply.status(201).send(data(evidence, request));
   });

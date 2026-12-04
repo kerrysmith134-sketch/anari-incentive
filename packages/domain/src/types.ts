@@ -1926,6 +1926,7 @@ export interface EquityExerciseDeliveryEvidence {
   artifactSizeBytes: number;
   artifactVerifiedAt: string;
   artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1" | "CALLER_ATTESTED_LEGACY";
+  artifactAttestationHmac?: string;
   issuedAt: string;
   verifiedBy: UUID;
   verifiedAt: string;

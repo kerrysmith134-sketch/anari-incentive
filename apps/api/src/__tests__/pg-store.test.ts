@@ -22,12 +22,15 @@ import { calculatePayroll } from "../payroll.js";
 import { PgStore, DEMO_TENANT_ID } from "../pg-store.js";
 import { REFERENCE_POLICY_ID } from "../policy-registry.js";
 import { ConflictError } from "../store.js";
+import { computeEquityArtifactAttestationHmac } from "../equity-artifact-verifier.js";
 import { CHARGING_POLICY_ID, EQUIPMENT_POLICY_ID } from "./pack-ids.js";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
 const MEMBER = "00000000-0000-4000-8000-000000000002";
 const ADJUDICATOR = "00000000-0000-4000-8000-000000000003";
 const CYCLE = "00000000-0000-4000-8000-000000000020";
+const TEST_EQUITY_ARTIFACT_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+process.env.EQUITY_ARTIFACT_ATTESTATION_KEY = TEST_EQUITY_ARTIFACT_KEY;
 
 const TEST_APPLICABILITY = {
   legalEntity: "N-Perform Test Entity",
@@ -3811,22 +3814,59 @@ evidenceOpened: 1,rationale: "Self",
       exerciseId: freeOptionExercise.id,
       approvedBy: ADJUDICATOR,
     });
-    await platform.createEquityExerciseDeliveryEvidence({
+    const freeIssuedAt = new Date().toISOString();
+    const freeEvidenceFields = {
       tenantId: DEMO_TENANT_ID,
       exerciseId: freeOptionExercise.id,
+      personId: freeOptionExercise.personId,
       units: "1",
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
       registrySystem: "ANARI_PG_CAP_TABLE",
       registryReference: `PG-FREE-CERT-${freeOptionExercise.id}`,
       artifactRef: `vault://pg-equity/${freeOptionExercise.id}/certificate.pdf`,
-      artifactSha256: "d".repeat(64), artifactVersion: "test-fs-version-d", artifactSizeBytes: 64, artifactVerifiedAt: "2026-12-04T00:00:00.000Z", artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1",
-      issuedAt: new Date().toISOString(),
+      artifactSha256: "d".repeat(64),
+      artifactVersion: "test-fs-version-d",
+      artifactSizeBytes: 64,
+      artifactVerifiedAt: "2026-12-04T00:00:00.000Z",
+      artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1" as const,
+      issuedAt: freeIssuedAt,
       verifiedBy: MEMBER,
+    };
+    const freeEvidenceHmac = computeEquityArtifactAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, freeEvidenceFields);
+    await platform.createEquityExerciseDeliveryEvidence({
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: freeOptionExercise.id,
+      units: freeEvidenceFields.units,
+      registrySystem: freeEvidenceFields.registrySystem,
+      registryReference: freeEvidenceFields.registryReference,
+      artifactRef: freeEvidenceFields.artifactRef,
+      artifactSha256: freeEvidenceFields.artifactSha256,
+      artifactVersion: freeEvidenceFields.artifactVersion,
+      artifactSizeBytes: freeEvidenceFields.artifactSizeBytes,
+      artifactVerifiedAt: freeEvidenceFields.artifactVerifiedAt,
+      artifactVerificationMethod: freeEvidenceFields.artifactVerificationMethod,
+      artifactAttestationHmac: freeEvidenceHmac,
+      issuedAt: freeEvidenceFields.issuedAt,
+      verifiedBy: freeEvidenceFields.verifiedBy,
     });
     const freeDeliveryRead = await platform.getEquityExerciseDeliveryEvidence(
       DEMO_TENANT_ID,
       freeOptionExercise.id,
     );
     expect(freeDeliveryRead?.units).toBe("1");
+    // Direct SQL through anari_app must not forge a verified marker. The
+    // SECURITY DEFINER trigger can read its keyring; anari_app cannot.
+    await expect(withTenantContext(DEMO_TENANT_ID, (client) => client.query(
+      `INSERT INTO equity_exercise_delivery_evidence
+        (tenant_id,exercise_id,person_id,units,legal_entity_ref,registry_system,registry_reference,
+         artifact_ref,artifact_sha256,artifact_version,artifact_size_bytes,artifact_verified_at,
+         artifact_verification_method,artifact_attestation_hmac,issued_at,verified_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      [DEMO_TENANT_ID, freeOptionExercise.id, freeOptionExercise.personId, "1", "ANARI_PG_TEST_ENTITY",
+       "ANARI_PG_CAP_TABLE", `FORGED-${freeOptionExercise.id}`, freeEvidenceFields.artifactRef,
+       "d".repeat(64), "forged-version", 64, freeEvidenceFields.artifactVerifiedAt,
+       "VAULT_MOUNT_SHA256_V1", "0".repeat(64), freeEvidenceFields.issuedAt, MEMBER],
+    )))).rejects.toThrow("EQUITY_ARTIFACT_ATTESTATION_INVALID");
     const freeSettler = await platform.createPerson({
       tenantId: DEMO_TENANT_ID,
       employeeCode: `PG-FREE-SETTLE-${Date.now()}`,
@@ -3999,16 +4039,40 @@ evidenceOpened: 1,rationale: "Self",
       documentId: `PG-EQ-PAY-${exercise.id}`,
       equityExerciseId: exercise.id,
     });
-    await platform.createEquityExerciseDeliveryEvidence({
+    const paidIssuedAt = new Date().toISOString();
+    const paidEvidenceFields = {
       tenantId: DEMO_TENANT_ID,
       exerciseId: exercise.id,
+      personId: exercise.personId,
       units: exercise.units,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
       registrySystem: "ANARI_PG_CAP_TABLE",
       registryReference: `PG-CERT-${exercise.id}`,
       artifactRef: `vault://pg-equity/${exercise.id}/certificate.pdf`,
-      artifactSha256: "b".repeat(64), artifactVersion: "test-fs-version-b", artifactSizeBytes: 64, artifactVerifiedAt: "2026-12-04T00:00:00.000Z", artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1",
-      issuedAt: new Date().toISOString(),
+      artifactSha256: "b".repeat(64),
+      artifactVersion: "test-fs-version-b",
+      artifactSizeBytes: 64,
+      artifactVerifiedAt: "2026-12-04T00:00:00.000Z",
+      artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1" as const,
+      issuedAt: paidIssuedAt,
       verifiedBy: MEMBER,
+    };
+    const paidEvidenceHmac = computeEquityArtifactAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, paidEvidenceFields);
+    await platform.createEquityExerciseDeliveryEvidence({
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: exercise.id,
+      units: paidEvidenceFields.units,
+      registrySystem: paidEvidenceFields.registrySystem,
+      registryReference: paidEvidenceFields.registryReference,
+      artifactRef: paidEvidenceFields.artifactRef,
+      artifactSha256: paidEvidenceFields.artifactSha256,
+      artifactVersion: paidEvidenceFields.artifactVersion,
+      artifactSizeBytes: paidEvidenceFields.artifactSizeBytes,
+      artifactVerifiedAt: paidEvidenceFields.artifactVerifiedAt,
+      artifactVerificationMethod: paidEvidenceFields.artifactVerificationMethod,
+      artifactAttestationHmac: paidEvidenceHmac,
+      issuedAt: paidEvidenceFields.issuedAt,
+      verifiedBy: paidEvidenceFields.verifiedBy,
     });
     expect(
       (await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id)).status,

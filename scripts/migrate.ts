@@ -206,6 +206,12 @@ try {
       !applied.has(migration.version) &&
       (until === undefined || migration.ordinal <= until),
   );
+  const attestationMigration = migrations.find((migration) => migration.ordinal === 138);
+  const attestationSelected = Boolean(attestationMigration && (until === undefined || until >= 138));
+  const attestationKey = process.env.EQUITY_ARTIFACT_ATTESTATION_KEY;
+  if (attestationSelected && (!attestationKey || !/^[a-f0-9]{64}$/i.test(attestationKey))) {
+    throw new Error("EQUITY_ARTIFACT_ATTESTATION_KEY must be provisioned as a 32-byte key encoded in 64 hex characters before applying migration 138");
+  }
   if (until !== undefined) {
     const selected = migrations.filter((migration) => migration.ordinal <= until);
     console.log(
@@ -234,6 +240,15 @@ try {
     }
   }
 
+  if (attestationSelected) {
+    await client.query(
+      `INSERT INTO equity_artifact_attestation_keyring (singleton, hmac_key)
+       VALUES (true, decode($1, 'hex'))
+       ON CONFLICT (singleton) DO UPDATE SET hmac_key=EXCLUDED.hmac_key, updated_at=now()`,
+      [attestationKey],
+    );
+    console.log("equity artifact attestation key provisioned (key material not logged)");
+  }
   console.log(
     `migrations complete (applied ${pending.length}; database at ${Math.max(highestAppliedOrdinal, ...pending.map((migration) => migration.ordinal))})`,
   );

@@ -9,8 +9,11 @@ import { buildApp } from "../app.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
 import { requireSettlementGo } from "../http-helpers.js";
+import { computeEquityArtifactAttestationHmac } from "../equity-artifact-verifier.js";
 
 const CYCLE_ID = "00000000-0000-4000-8000-000000000020";
+const TEST_EQUITY_ARTIFACT_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+process.env.EQUITY_ARTIFACT_ATTESTATION_KEY = TEST_EQUITY_ARTIFACT_KEY;
 
 function sha256Hex(value: unknown): string {
   return sha256(value).replace(/^sha256:/, "");
@@ -242,16 +245,40 @@ describe("D-07 auditable settlement GO", () => {
       ],
     });
 
-    await platformStore.createEquityExerciseDeliveryEvidence({
+    const cnIssuedAt = new Date().toISOString();
+    const cnEvidenceFields = {
       tenantId: tenant.id,
       exerciseId: cnExercise.id,
+      personId: cnExercise.personId,
       units: cnExercise.units,
+      legalEntityRef: "ANARI_CN",
       registrySystem: "TEST_CAP_TABLE",
       registryReference: `CERT-${cnExercise.id}`,
       artifactRef: `vault://test/${cnExercise.id}/certificate.pdf`,
-      artifactSha256: "c".repeat(64), artifactVersion: "test-fs-version-c", artifactSizeBytes: 64, artifactVerifiedAt: "2026-12-04T00:00:00.000Z", artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1",
-      issuedAt: new Date().toISOString(),
+      artifactSha256: "c".repeat(64),
+      artifactVersion: "test-fs-version-c",
+      artifactSizeBytes: 64,
+      artifactVerifiedAt: "2026-12-04T00:00:00.000Z",
+      artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1" as const,
+      issuedAt: cnIssuedAt,
       verifiedBy: people.legal.id,
+    };
+    const cnEvidenceHmac = computeEquityArtifactAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, cnEvidenceFields);
+    await platformStore.createEquityExerciseDeliveryEvidence({
+      tenantId: tenant.id,
+      exerciseId: cnExercise.id,
+      units: cnEvidenceFields.units,
+      registrySystem: cnEvidenceFields.registrySystem,
+      registryReference: cnEvidenceFields.registryReference,
+      artifactRef: cnEvidenceFields.artifactRef,
+      artifactSha256: cnEvidenceFields.artifactSha256,
+      artifactVersion: cnEvidenceFields.artifactVersion,
+      artifactSizeBytes: cnEvidenceFields.artifactSizeBytes,
+      artifactVerifiedAt: cnEvidenceFields.artifactVerifiedAt,
+      artifactVerificationMethod: cnEvidenceFields.artifactVerificationMethod,
+      artifactAttestationHmac: cnEvidenceHmac,
+      issuedAt: cnEvidenceFields.issuedAt,
+      verifiedBy: cnEvidenceFields.verifiedBy,
     });
 
     const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);

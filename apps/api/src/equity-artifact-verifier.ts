@@ -85,3 +85,80 @@ export function createMountedVaultArtifactVerifier(rootDirectory: string, maxByt
     },
   };
 }
+
+export interface EquityArtifactAttestationFields {
+  tenantId: string;
+  exerciseId: string;
+  personId: string;
+  units: string;
+  legalEntityRef: string;
+  registrySystem: string;
+  registryReference: string;
+  artifactRef: string;
+  artifactSha256: string;
+  artifactVersion: string;
+  artifactSizeBytes: number;
+  artifactVerifiedAt: string;
+  artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1";
+  issuedAt: string;
+  verifiedBy: string;
+}
+
+/** Canonical, length-prefixed payload shared by Node and PostgreSQL. */
+export function equityArtifactAttestationPayload(fields: EquityArtifactAttestationFields): string {
+  const decimal = (value: string): string => {
+    if (!/^-?\d+(?:\.\d+)?$/.test(value)) throw new Error("invalid attestation decimal");
+    const [whole, fraction] = value.split(".");
+    const trimmed = fraction?.replace(/0+$/, "");
+    return trimmed ? `${whole}.${trimmed}` : whole!;
+  };
+  const epochMillis = (value: string): string => {
+    const timestamp = Date.parse(value);
+    if (!Number.isSafeInteger(timestamp)) throw new Error("invalid attestation timestamp");
+    return String(timestamp);
+  };
+  const values = [
+    fields.tenantId.toLowerCase(),
+    fields.exerciseId.toLowerCase(),
+    fields.personId.toLowerCase(),
+    decimal(fields.units),
+    fields.legalEntityRef.trim(),
+    fields.registrySystem.trim(),
+    fields.registryReference.trim(),
+    fields.artifactRef.trim(),
+    fields.artifactSha256.toLowerCase(),
+    fields.artifactVersion.trim(),
+    String(fields.artifactSizeBytes),
+    epochMillis(fields.artifactVerifiedAt),
+    fields.artifactVerificationMethod,
+    epochMillis(fields.issuedAt),
+    fields.verifiedBy.toLowerCase(),
+  ];
+  return values.map((value) => `${Buffer.byteLength(value, "utf8")}:${value}|`).join("");
+}
+
+export function computeEquityArtifactAttestationHmac(
+  keyHex: string,
+  fields: EquityArtifactAttestationFields,
+): string {
+  if (!/^[a-f0-9]{64}$/i.test(keyHex)) {
+    throw new EquityArtifactVerificationError(
+      "EQUITY_ARTIFACT_ATTESTATION_KEY_INVALID",
+      "equity artifact attestation key must be 32 bytes encoded as 64 hexadecimal characters",
+      503,
+    );
+  }
+  const payload = equityArtifactAttestationPayload(fields);
+  return createHmac("sha256", Buffer.from(keyHex, "hex")).update(payload, "utf8").digest("hex");
+}
+
+export function verifyEquityArtifactAttestationHmac(
+  keyHex: string,
+  fields: EquityArtifactAttestationFields,
+  signature: string,
+): boolean {
+  if (!/^[a-f0-9]{64}$/i.test(signature)) return false;
+  const expected = Buffer.from(computeEquityArtifactAttestationHmac(keyHex, fields), "hex");
+  const actual = Buffer.from(signature.toLowerCase(), "hex");
+  return timingSafeEqual(expected, actual);
+}

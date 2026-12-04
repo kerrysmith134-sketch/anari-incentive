@@ -269,7 +269,7 @@ beforeEach(() => {
       ],
     },
   });
-  app = buildApp(appStore, undefined, undefined, platformStore, { equityArtifactVerifier: { async verify({ expectedSha256 }) { return { sha256: expectedSha256.toLowerCase(), objectVersion: "test-vault-version-1", sizeBytes: 1024, verifiedAt: "2026-12-04T00:00:00.000Z", method: "VAULT_MOUNT_SHA256_V1" }; } } });
+  app = buildApp(appStore, undefined, undefined, platformStore, { equityArtifactVerifier: { async verify({ expectedSha256 }) { return { sha256: expectedSha256.toLowerCase(), objectVersion: "test-vault-version-1", sizeBytes: 1024, verifiedAt: "2026-12-04T00:00:00.000Z", method: "VAULT_MOUNT_SHA256_V1" }; } }, equityArtifactAttestationKey: TEST_EQUITY_ARTIFACT_KEY });
 });
 
 describe("authentication", () => {

@@ -17,6 +17,8 @@ PORT="${PORT:-$((56500 + RANDOM % 500))}"
 PREVIOUS_RELEASE="${PREVIOUS_RELEASE:-089}"
 TEST_WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/anari-migrate-runner.XXXXXX")"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Disposable CI-only HMAC key; production keys are provisioned from the secret manager.
+export EQUITY_ARTIFACT_ATTESTATION_KEY="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 source "$ROOT/scripts/docker-container-ownership.sh"
 cleanup() {
   drill_cleanup_owned_containers

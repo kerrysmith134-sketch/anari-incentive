@@ -307,7 +307,8 @@ const app = buildApp(
   platformStore,
   {
     // NPV2-031：Agent 步骤/工具调用持久化（按租户，postgres 模式）。
-    equityArtifactVerifier: process.env.EQUITY_ARTIFACTS_ROOT ? createMountedVaultArtifactVerifier(process.env.EQUITY_ARTIFACTS_ROOT, Number(process.env.MAX_EQUITY_ARTIFACT_BYTES ?? 20 * 1024 * 1024)) : undefined,
+    equityArtifactVerifier: process.env.EQUITY_ARTIFACTS_ROOT ? createMountedVaultArtifactVerifier(process.env.EQUITY_ARTIFACTS_ROOT, Number(process.env.MAX_EQUITY_ARTIFACT_BYTES || 20 * 1024 * 1024)) : undefined,
+    equityArtifactAttestationKey: process.env.EQUITY_ARTIFACT_ATTESTATION_KEY,
     agentStepRepositoryFor: usePostgres
       ? (tenantId) => new PgAgentTaskRepository(pool!, tenantId)
       : undefined,
