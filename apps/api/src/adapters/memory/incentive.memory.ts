@@ -870,6 +870,17 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       return evidence;
     }
 
+    async getEquityExerciseDeliveryEvidence(
+      tenantId: string,
+      exerciseId: string,
+    ): Promise<EquityExerciseDeliveryEvidence | undefined> {
+      const exercise = this.equityExercises.get(exerciseId);
+      if (!exercise || exercise.tenantId !== tenantId) {
+        notFound("EquityExercise", exerciseId);
+      }
+      return this.equityExerciseDeliveryEvidence.get(exerciseId);
+    }
+
     async settleEquityExercise(input: {
       tenantId: string;
       exerciseId: string;
