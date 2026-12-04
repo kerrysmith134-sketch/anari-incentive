@@ -176,15 +176,14 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
-  IF v_decision.status = 'REJECTED'
-     AND v_decision.version <> CASE v_decision.rejected_stage
-       WHEN 'FINANCE' THEN 2
-       WHEN 'MANAGEMENT' THEN 3
-       WHEN 'LEGAL' THEN 4
-     END
-  THEN
-    RAISE EXCEPTION 'SETTLEMENT_GO_REJECTION_VERSION_MISMATCH'
-      USING ERRCODE = '23514';
+  IF v_decision.status = 'REJECTED' THEN
+    IF (v_decision.rejected_stage = 'FINANCE' AND v_decision.version <> 2)
+       OR (v_decision.rejected_stage = 'MANAGEMENT' AND v_decision.version <> 3)
+       OR (v_decision.rejected_stage = 'LEGAL' AND v_decision.version <> 4)
+    THEN
+      RAISE EXCEPTION 'SETTLEMENT_GO_REJECTION_VERSION_MISMATCH'
+        USING ERRCODE = '23514';
+    END IF;
   END IF;
 
   IF v_decision.status = 'REVOKED' AND v_decision.version <> 5 THEN
