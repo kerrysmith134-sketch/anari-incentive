@@ -199,7 +199,7 @@ VALUES
    '$LEGACY_EQUITY_PERSON',1,1,1,'CNY','SETTLED','$LEGACY_EQUITY_PERSON');
 SQL
 set +e
-DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migrate.ts > "$TEST_WORKDIR/migrate-legacy-settled.log" 2>&1
+DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migrate.ts --until 135 > "$TEST_WORKDIR/migrate-legacy-settled.log" 2>&1
 LEGACY_SETTLED_STATUS=$?
 set -e
 if [ "$LEGACY_SETTLED_STATUS" -eq 0 ] || ! grep -q "LEGACY_SETTLED_EQUITY_EXERCISES_REQUIRE_RECONCILIATION" "$TEST_WORKDIR/migrate-legacy-settled.log"; then
@@ -235,7 +235,7 @@ VALUES
    '$LEGACY_EQUITY_PERSON',1,0,0,'CNY','PENDING','$LEGACY_EQUITY_PERSON');
 SQL
 set +e
-DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migrate.ts > "$TEST_WORKDIR/migrate-legacy-rsu.log" 2>&1
+DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migrate.ts --until 135 > "$TEST_WORKDIR/migrate-legacy-rsu.log" 2>&1
 LEGACY_RSU_STATUS=$?
 set -e
 if [ "$LEGACY_RSU_STATUS" -eq 0 ] || ! grep -q "LEGACY_NON_OPTION_EQUITY_EXERCISES_REQUIRE_RECONCILIATION" "$TEST_WORKDIR/migrate-legacy-rsu.log"; then
