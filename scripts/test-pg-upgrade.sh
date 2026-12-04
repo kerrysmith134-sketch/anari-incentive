@@ -172,6 +172,39 @@ echo "== phase 2: rolling upgrade (apply remainder, idempotent) =="
 DATABASE_URL="$MIGRATION_URL" npm run db:migrate
 # 二次幂等：全部 skip，checksum 必须一致（历史迁移不可变）
 DATABASE_URL="$MIGRATION_URL" npm run db:migrate | grep -q "migrations complete"
+
+echo "== phase 2a: attestation keyring idempotency and rotation refusal =="
+KEYRING_BEFORE="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc \
+  "SELECT encode(hmac_key, 'hex') FROM equity_artifact_attestation_keyring WHERE singleton=true")"
+if [ -z "$KEYRING_BEFORE" ]; then
+  echo "equity artifact attestation keyring was not provisioned" >&2
+  exit 1
+fi
+ALTERNATE_EQUITY_KEY="ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+set +e
+DATABASE_URL="$MIGRATION_URL" EQUITY_ARTIFACT_ATTESTATION_KEY="$ALTERNATE_EQUITY_KEY" \
+  npx tsx scripts/migrate.ts > "$TEST_WORKDIR/migrate-key-mismatch.log" 2>&1
+KEY_MISMATCH_STATUS=$?
+set -e
+if [ "$KEY_MISMATCH_STATUS" -eq 0 ]; then
+  cat "$TEST_WORKDIR/migrate-key-mismatch.log"
+  echo "migration runner unexpectedly rotated the equity artifact attestation key" >&2
+  exit 1
+fi
+if ! grep -q "automatic rotation is forbidden" "$TEST_WORKDIR/migrate-key-mismatch.log"; then
+  cat "$TEST_WORKDIR/migrate-key-mismatch.log"
+  echo "migration runner rejected the alternate key for an unexpected reason" >&2
+  exit 1
+fi
+KEYRING_AFTER="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc \
+  "SELECT encode(hmac_key, 'hex') FROM equity_artifact_attestation_keyring WHERE singleton=true")"
+if [ "$KEYRING_AFTER" != "$KEYRING_BEFORE" ]; then
+  echo "equity artifact attestation keyring changed after a rejected rotation attempt" >&2
+  exit 1
+fi
+DATABASE_URL="$MIGRATION_URL" npm run db:migrate | grep -q "migrations complete"
+echo "equity artifact attestation keyring OK: same key is idempotent; different key is rejected without mutation"
+
 TOTAL_COUNT=$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc \
   'select count(*) from schema_migrations')
 echo "after upgrade: ${TOTAL_COUNT} migrations (baseline ${BASELINE_COUNT})"
