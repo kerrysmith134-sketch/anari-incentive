@@ -3885,12 +3885,34 @@ evidenceOpened: 1,rationale: "Self",
         approvedBy: OWNER,
       }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE equity_exercises
+              SET status='APPROVED', approved_by=$3, approved_at=now(),
+                  updated_at=now(), version=version+1
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, exercise.id, OWNER],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_APPROVAL_INTEGRITY_FAILED/);
     const approved = await platform.approveEquityExercise({
       tenantId: DEMO_TENANT_ID,
       exerciseId: exercise.id,
       approvedBy: ADJUDICATOR,
     });
     expect(approved.status).toBe("APPROVED");
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE equity_exercises
+              SET status='SETTLED', total_cost='1499', settled_by=$3,
+                  settled_at=now(), updated_at=now(), version=version+1
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, exercise.id, MEMBER],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_APPROVED_FIELDS_IMMUTABLE/);
     const settler = await platform.createPerson({
       tenantId: DEMO_TENANT_ID,
       employeeCode: `PG-EQ-SETTLER-${Date.now()}`,
@@ -3918,7 +3940,8 @@ evidenceOpened: 1,rationale: "Self",
       withTenantContext(DEMO_TENANT_ID, (client) =>
         client.query(
           `UPDATE equity_exercises
-              SET status = 'SETTLED', settled_by = $3, settled_at = now()
+              SET status = 'SETTLED', settled_by = $3, settled_at = now(),
+                  updated_at = now(), version = version + 1
             WHERE tenant_id = $1 AND id = $2`,
           [DEMO_TENANT_ID, exercise.id, settler.id],
         ),
