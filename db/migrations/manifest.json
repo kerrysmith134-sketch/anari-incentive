@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T13:15:00.000Z",
+  "generatedAt": "2026-12-04T21:00:18.241Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -700,6 +700,11 @@
       "file": "140_equity_payment_source_attestation.sql",
       "bytes": 4684,
       "sha256": "983a7110dfa72439fe8bf8fceb029494522c26b42c5609b79e82a09c60fefdd6"
+    },
+    {
+      "file": "141_settlement_go_transition_event_guard.sql",
+      "bytes": 8226,
+      "sha256": "38d831271173cd50d042917e016f3860a96f904c700a5bf7cfcaff9e8637f69d"
     }
   ]
 }

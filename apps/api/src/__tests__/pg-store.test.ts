@@ -6847,6 +6847,37 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       ),
     ).rejects.toThrow(/must be inserted as an unapproved REQUESTED decision/);
 
+    // A direct SQL state transition cannot commit unless its exact D-07 event
+    // is appended in the same transaction.
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          `UPDATE settlement_go_decisions
+              SET status='REVOKED', revoked_by=$3, revoked_at=now(),
+                  revoke_reason='direct SQL without event', updated_at=now(),
+                  version=version+1
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, requested.id, revoker.id],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLEMENT_GO_TRANSITION_EVENT_REQUIRED/);
+    expect((await platformStore.getActiveSettlementGo(DEMO_TENANT_ID))?.id).toBe(requested.id);
+
+    // An event cannot be appended to an already-approved decision without a
+    // corresponding new decision version/state transition.
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          `INSERT INTO settlement_go_events
+            (tenant_id, decision_id, sequence, event_type, actor_person_id,
+             actor_role, payload, previous_hash, event_hash)
+           VALUES ($1,$2,5,'REVOKED',$3,'ADMIN',
+                   '{"reason":"orphan event","version":5}'::jsonb,$4,repeat('0',64))`,
+          [DEMO_TENANT_ID, requested.id, revoker.id, events[3]!.eventHash],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLEMENT_GO_EVENT_SEQUENCE_MISMATCH/);
+
     let executionEntered!: () => void;
     let releaseExecution!: () => void;
     const entered = new Promise<void>((resolve) => { executionEntered = resolve; });
