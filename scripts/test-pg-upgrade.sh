@@ -198,6 +198,11 @@ VALUES
   ('$LEGACY_SETTLED_EXERCISE','$LEGACY_EQUITY_TENANT','$LEGACY_OPTION_GRANT',
    '$LEGACY_EQUITY_PERSON',1,1,1,'CNY','SETTLED','$LEGACY_EQUITY_PERSON');
 SQL
+LEGACY_SETTLED_FIXTURE_COUNT="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc "SELECT count(*) FROM equity_exercises WHERE id='$LEGACY_SETTLED_EXERCISE' AND status='SETTLED'")"
+if [ "$LEGACY_SETTLED_FIXTURE_COUNT" != "1" ]; then
+  echo "legacy SETTLED fixture was not inserted; refusing to treat this as a migration pass" >&2
+  exit 1
+fi
 set +e
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migrate.ts --until 135 > "$TEST_WORKDIR/migrate-legacy-settled.log" 2>&1
 LEGACY_SETTLED_STATUS=$?
@@ -234,6 +239,11 @@ VALUES
   ('$LEGACY_RSU_EXERCISE','$LEGACY_EQUITY_TENANT','$LEGACY_RSU_GRANT',
    '$LEGACY_EQUITY_PERSON',1,0,0,'CNY','PENDING','$LEGACY_EQUITY_PERSON');
 SQL
+LEGACY_RSU_FIXTURE_COUNT="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc "SELECT count(*) FROM equity_exercises WHERE id='$LEGACY_RSU_EXERCISE' AND status='PENDING'")"
+if [ "$LEGACY_RSU_FIXTURE_COUNT" != "1" ]; then
+  echo "legacy RSU fixture was not inserted; refusing to treat this as a migration pass" >&2
+  exit 1
+fi
 set +e
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migrate.ts --until 135 > "$TEST_WORKDIR/migrate-legacy-rsu.log" 2>&1
 LEGACY_RSU_STATUS=$?
@@ -293,6 +303,49 @@ fi
 DATABASE_URL="$MIGRATION_URL" npm run db:migrate | grep -q "migrations complete"
 echo "equity artifact attestation keyring OK: same key is idempotent; different key is rejected without mutation"
 
+echo "== phase 2b: wrong attestation key must not commit later migrations =="
+KEYRING_TEST_DB="anari_equity_keyring_runner_test"
+KEYRING_TEST_URL="postgres://anari:anari@localhost:$PORT/$KEYRING_TEST_DB"
+docker exec "$CONTAINER" psql -U anari -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $KEYRING_TEST_DB" >/dev/null
+KEYRING_FIXTURES="$TEST_WORKDIR/equity-keyring-migrations"
+mkdir -p "$KEYRING_FIXTURES"
+cat > "$KEYRING_FIXTURES/138_attestation_keyring.sql" <<'SQL'
+CREATE TABLE equity_artifact_attestation_keyring (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  hmac_key bytea NOT NULL CHECK (octet_length(hmac_key) = 32)
+);
+SQL
+cat > "$KEYRING_FIXTURES/139_preexisting_probe.sql" <<'SQL'
+CREATE TABLE keyring_preexisting_probe (id integer PRIMARY KEY);
+SQL
+cat > "$KEYRING_FIXTURES/140_pending_probe.sql" <<'SQL'
+CREATE TABLE keyring_pending_probe (id integer PRIMARY KEY);
+SQL
+MIGRATIONS_DIR="$KEYRING_FIXTURES" DATABASE_URL="$KEYRING_TEST_URL" npx tsx scripts/migrate.ts --until 139
+set +e
+MIGRATIONS_DIR="$KEYRING_FIXTURES" DATABASE_URL="$KEYRING_TEST_URL" EQUITY_ARTIFACT_ATTESTATION_KEY="$ALTERNATE_EQUITY_KEY" \
+  npx tsx scripts/migrate.ts > "$TEST_WORKDIR/migrate-keyring-pending-mismatch.log" 2>&1
+KEYRING_PENDING_MISMATCH_STATUS=$?
+set -e
+if [ "$KEYRING_PENDING_MISMATCH_STATUS" -eq 0 ] || ! grep -q "automatic rotation is forbidden" "$TEST_WORKDIR/migrate-keyring-pending-mismatch.log"; then
+  cat "$TEST_WORKDIR/migrate-keyring-pending-mismatch.log"
+  echo "wrong attestation key was not rejected before pending migration execution" >&2
+  exit 1
+fi
+PENDING_PROBE_TABLE="$(docker exec "$CONTAINER" psql -U anari -d "$KEYRING_TEST_DB" -tAc "SELECT to_regclass('public.keyring_pending_probe') IS NOT NULL")"
+PENDING_PROBE_LEDGER="$(docker exec "$CONTAINER" psql -U anari -d "$KEYRING_TEST_DB" -tAc "SELECT count(*) FROM schema_migrations WHERE version='140_pending_probe'")"
+if [ "$PENDING_PROBE_TABLE" != "f" ] || [ "$PENDING_PROBE_LEDGER" != "0" ]; then
+  echo "key mismatch committed a later migration or its ledger row" >&2
+  exit 1
+fi
+MIGRATIONS_DIR="$KEYRING_FIXTURES" DATABASE_URL="$KEYRING_TEST_URL" npx tsx scripts/migrate.ts
+PENDING_PROBE_TABLE="$(docker exec "$CONTAINER" psql -U anari -d "$KEYRING_TEST_DB" -tAc "SELECT to_regclass('public.keyring_pending_probe') IS NOT NULL")"
+if [ "$PENDING_PROBE_TABLE" != "t" ]; then
+  echo "valid attestation key did not resume the pending migration" >&2
+  exit 1
+fi
+echo "attestation key preflight OK: wrong key did not advance schema; correct key resumed"
+
 TOTAL_COUNT=$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc \
   'select count(*) from schema_migrations')
 echo "after upgrade: ${TOTAL_COUNT} migrations (baseline ${BASELINE_COUNT})"
@@ -305,7 +358,7 @@ echo "== phase 3: live RLS / manifest gate on upgraded schema =="
 DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migration-manifest.ts --check
 
 echo "== phase 4: schema invariants (090/091/092/123-133 + legacy backfill) =="
-docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
+docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 DECLARE
   missing text;
@@ -678,7 +731,7 @@ END $$;
 SQL
 
 # Exercise the new trigger on pre-existing rows, not only on rows created by PgStore.
-docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
+docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
 DO $legacy_source_guard$
 BEGIN
   BEGIN
@@ -704,7 +757,7 @@ END $legacy_source_guard$;
 SQL
 
 echo "== phase 4b: exercise UTC backfill and both guards under Pacific/Honolulu =="
-docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
+docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
 DO $utc_calendar_guard_test$
 BEGIN
   IF NOT EXISTS (
@@ -772,7 +825,7 @@ docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
 DATABASE_URL="$MIGRATION_URL" npm run db:seed
 
 echo "== phase 5a: strategic-pool source entity trigger behavior =="
-docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
+docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<'SQL'
 DO $sp_guard_test$
 DECLARE
   tenant uuid;
