@@ -2697,6 +2697,16 @@ describe("equity ledger", () => {
     } as never);
     expect(adminResponse.statusCode).toBe(403);
 
+    const humanIntegrationApp = buildApp(appStore, undefined, {
+      async authenticate() {
+        return { tenantId: "tenant-demo", userId: "human-integration-test", roles: ["integration"], personId: ADJUDICATOR };
+      },
+    }, platformStore);
+    const humanIntegrationResponse = await humanIntegrationApp.inject({
+      method: "POST", url: "/api/v1/financial-facts", payload,
+    } as never);
+    expect(humanIntegrationResponse.statusCode).toBe(403);
+
     const integrationApp = buildApp(appStore, undefined, {
       async authenticate() {
         return { tenantId: "tenant-demo", userId: "integration-test", roles: ["integration"], servicePrincipal: true };
@@ -2708,6 +2718,7 @@ describe("equity ledger", () => {
     expect(integrationResponse.statusCode).toBe(201);
     expect(integrationResponse.json().data.equityExerciseId).toBe(exercise.id);
     await adminOnlyApp.close();
+    await humanIntegrationApp.close();
     await integrationApp.close();
   });
 
