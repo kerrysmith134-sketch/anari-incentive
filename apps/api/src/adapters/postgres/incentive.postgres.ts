@@ -1066,6 +1066,56 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             [input.tenantId, payment.id],
           );
           if (reversalRows[0]) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_REVERSED");
+
+          const { rows: journalRows } = await client.query(
+            `SELECT journal.id
+               FROM gl_journals journal
+              WHERE journal.tenant_id=$1
+                AND journal.document_type='PAYMENT'
+                AND journal.document_id=$2
+                AND journal.source_fact_id=$3
+                AND btrim(journal.legal_entity_id)=btrim($4)
+                AND journal.accounting_period=$5
+                AND upper(btrim(journal.currency))=upper(btrim($6))
+                AND journal.total_debit=$7
+                AND journal.total_credit=$7
+                AND (SELECT count(*) FROM gl_journal_lines line
+                      WHERE line.tenant_id=journal.tenant_id
+                        AND line.journal_id=journal.id) >= 2
+                AND (SELECT coalesce(sum(line.debit),0) FROM gl_journal_lines line
+                      WHERE line.tenant_id=journal.tenant_id
+                        AND line.journal_id=journal.id) = $7
+                AND (SELECT coalesce(sum(line.credit),0) FROM gl_journal_lines line
+                      WHERE line.tenant_id=journal.tenant_id
+                        AND line.journal_id=journal.id) = $7
+                AND (SELECT coalesce(sum(line.debit),0) FROM gl_journal_lines line
+                      WHERE line.tenant_id=journal.tenant_id
+                        AND line.journal_id=journal.id
+                        AND line.account_code='CASH') = $7
+                AND (SELECT coalesce(sum(line.credit),0) FROM gl_journal_lines line
+                      WHERE line.tenant_id=journal.tenant_id
+                        AND line.journal_id=journal.id
+                        AND line.account_code='AR') = $7
+                AND NOT EXISTS (
+                  SELECT 1 FROM gl_journal_lines line
+                   WHERE line.tenant_id=journal.tenant_id
+                     AND line.journal_id=journal.id
+                     AND upper(btrim(line.currency)) <> upper(btrim($6))
+                )
+              LIMIT 1`,
+            [
+              input.tenantId,
+              payment.document_id,
+              payment.id,
+              grant.legalEntityRef,
+              payment.accounting_period,
+              payment.currency,
+              payment.amount,
+            ],
+          );
+          if (!journalRows[0]) {
+            throw new ConflictError("EQUITY_EXERCISE_GL_JOURNAL_REQUIRED");
+          }
         } else {
           const { rows: unexpectedPayments } = await client.query(
             "SELECT 1 FROM financial_facts WHERE tenant_id=$1 AND equity_exercise_id=$2 LIMIT 1",
