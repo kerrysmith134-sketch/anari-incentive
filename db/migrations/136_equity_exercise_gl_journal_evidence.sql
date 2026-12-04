@@ -4,6 +4,14 @@
 
 BEGIN;
 
+-- This is a control account for option-exercise cash proceeds. The legal
+-- entity's approved chart maps it to share capital / share premium as required.
+INSERT INTO gl_accounts (tenant_id, code, name, account_type, normal_balance)
+SELECT tenant.id, 'EQUITY_CONTRIBUTION',
+       'Equity Contributions from Option Exercises', 'EQUITY', 'CREDIT'
+  FROM tenants AS tenant
+ON CONFLICT (tenant_id, code) DO NOTHING;
+
 CREATE OR REPLACE FUNCTION guard_equity_exercise_settlement_evidence()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -17,7 +25,7 @@ DECLARE
   v_journal_debit numeric;
   v_journal_credit numeric;
   v_cash_debit numeric;
-  v_ar_credit numeric;
+  v_equity_contribution_credit numeric;
   v_currency_mismatch_count bigint;
 BEGIN
   IF TG_OP = 'INSERT' THEN
@@ -147,7 +155,7 @@ BEGIN
 
     -- The integration payment route does not itself create a GL journal.
     -- A human/finance posting must link the exact source fact and prove the
-    -- full cash/AR double-entry before the exercise can become SETTLED.
+    -- full cash/equity-contribution double-entry before the exercise can become SETTLED.
     SELECT * INTO v_payment_journal
       FROM gl_journals journal
      WHERE journal.tenant_id = NEW.tenant_id
@@ -169,7 +177,7 @@ BEGIN
            coalesce(sum(line.debit), 0),
            coalesce(sum(line.credit), 0),
            coalesce(sum(line.debit) FILTER (WHERE line.account_code = 'CASH'), 0),
-           coalesce(sum(line.credit) FILTER (WHERE line.account_code = 'AR'), 0),
+           coalesce(sum(line.credit) FILTER (WHERE line.account_code = 'EQUITY_CONTRIBUTION'), 0),
            count(*) FILTER (
              WHERE upper(btrim(line.currency)) <> upper(btrim(v_payment.currency))
            )::bigint
@@ -177,7 +185,7 @@ BEGIN
            v_journal_debit,
            v_journal_credit,
            v_cash_debit,
-           v_ar_credit,
+           v_equity_contribution_credit,
            v_currency_mismatch_count
       FROM gl_journal_lines line
      WHERE line.tenant_id = NEW.tenant_id
@@ -187,7 +195,7 @@ BEGIN
        OR v_journal_debit <> v_payment.amount
        OR v_journal_credit <> v_payment.amount
        OR v_cash_debit <> v_payment.amount
-       OR v_ar_credit <> v_payment.amount
+       OR v_equity_contribution_credit <> v_payment.amount
        OR v_currency_mismatch_count <> 0
     THEN
       RAISE EXCEPTION 'EQUITY_EXERCISE_GL_JOURNAL_MISMATCH'
