@@ -2,6 +2,7 @@
  * NPV2-013：预算与财务 Adapter（BudgetPort，方法体逐字平移）。
  */
 import { randomUUID } from "node:crypto";
+import { verifyEquityPaymentSourceAttestationHmac } from "../../equity-artifact-verifier.js";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import {
   divRound,
@@ -617,6 +618,8 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
       taxRate?: string;
       taxAmount?: string;
       equityExerciseId?: string;
+      equityPaymentSourceClientId?: string;
+      equityPaymentSourceAttestationHmac?: string;
     }): Promise<FinancialFact> {
       if (!this.tenants.has(input.tenantId)) notFound("Tenant", input.tenantId);
       const recognitionStatus = input.recognitionStatus ?? "DRAFT";
@@ -646,6 +649,33 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
           parseDecimal(exercise.totalCost) <= 0n
         ) {
           throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_MISMATCH");
+        }
+        const signingKey = process.env.EQUITY_ARTIFACT_ATTESTATION_KEY;
+        if (
+          !signingKey ||
+          !input.equityPaymentSourceClientId ||
+          !input.equityPaymentSourceAttestationHmac ||
+          !verifyEquityPaymentSourceAttestationHmac(signingKey, {
+            tenantId: input.tenantId,
+            exerciseId: input.equityExerciseId,
+            sourceSystem: input.sourceSystem,
+            sourceRecordId: input.sourceRecordId,
+            sourceClientId: input.equityPaymentSourceClientId,
+            factType: input.factType,
+            amount: input.amount,
+            currency: input.currency,
+            qualityStatus: input.qualityStatus,
+            recognitionStatus,
+            legalEntityId: input.legalEntityId ?? "",
+            contractRef: input.contractRef ?? "",
+            instrumentType: input.instrumentType ?? "",
+            documentType: input.documentType ?? "",
+            documentId: input.documentId ?? "",
+            accountingPeriod: input.accountingPeriod ?? "",
+            sourceVersion: input.sourceVersion ?? "",
+          }, input.equityPaymentSourceAttestationHmac)
+        ) {
+          throw new ConflictError("EQUITY_PAYMENT_SOURCE_ATTESTATION_INVALID");
         }
       }
       if (
@@ -802,7 +832,8 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
           existing.legalEntityId === input.legalEntityId &&
           existing.contractRef === input.contractRef &&
           existing.documentType === input.documentType &&
-          existing.documentId === input.documentId;
+          existing.documentId === input.documentId &&
+          existing.equityPaymentSourceClientId === input.equityPaymentSourceClientId;
         if (!matches) {
           throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
         }
@@ -959,6 +990,7 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
       fact.taxRate = taxRate;
       fact.taxAmount = taxAmount;
       fact.equityExerciseId = input.equityExerciseId;
+      fact.equityPaymentSourceClientId = input.equityPaymentSourceClientId;
       fact.totalAmount =
         taxAmount === undefined
           ? undefined

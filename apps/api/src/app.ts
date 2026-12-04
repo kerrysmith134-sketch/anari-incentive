@@ -1608,7 +1608,7 @@ export function buildApp(
       formalCoverageBlockers,
     }),
   );
-  app.register(registerBudgetRoutes({ platformStore, storeFor, equityPaymentSourceClientIds: options.equityPaymentSourceClientIds }));
+  app.register(registerBudgetRoutes({ platformStore, storeFor, equityPaymentSourceClientIds: options.equityPaymentSourceClientIds, equityPaymentSourceAttestationKey: options.equityArtifactAttestationKey }));
   app.register(registerCommercialRoutes({ platformStore }));
   app.register(registerWorkItemRoutes({ platformStore }));
   app.register(

@@ -30,7 +30,7 @@ import {
 } from "../modules/governance/activity-monitoring.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
-import { computeEquityArtifactAttestationHmac } from "../equity-artifact-verifier.js";
+import { computeEquityArtifactAttestationHmac, computeEquityPaymentSourceAttestationHmac } from "../equity-artifact-verifier.js";
 import { seedApprovedSettlementGoFixture, seedSettlementContracts } from "./settlement-go-fixture.js";
 import { REFERENCE_POLICY_ID } from "../policy-registry.js";
 import { CHARGING_POLICY_ID, EQUIPMENT_POLICY_ID } from "./pack-ids.js";
@@ -2532,6 +2532,26 @@ describe("equity ledger", () => {
       documentType: "PAYMENT",
       documentId: `EQ-PAY-${exercise.body.data.id}`,
       equityExerciseId: exercise.body.data.id,
+      equityPaymentSourceClientId: "bank-connector-client",
+      equityPaymentSourceAttestationHmac: computeEquityPaymentSourceAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, {
+        tenantId: "tenant-demo",
+        exerciseId: exercise.body.data.id,
+        sourceSystem: "BANK_FEED",
+        sourceRecordId: `BANK-EQ-${exercise.body.data.id}`,
+        sourceClientId: "bank-connector-client",
+        factType: "EQUITY_EXERCISE_PAYMENT",
+        amount: exercise.body.data.totalCost,
+        currency: "CNY",
+        qualityStatus: "VALID",
+        recognitionStatus: "POSTED",
+        legalEntityId: "ANARI_CN",
+        contractRef: "OPT-2026-001",
+        instrumentType: "PAYMENT",
+        documentType: "PAYMENT",
+        documentId: `EQ-PAY-${exercise.body.data.id}`,
+        accountingPeriod: "2026-12",
+        sourceVersion: "1",
+      }),
     });
     const crossTenantArtifact = await call(
       "POST",
@@ -2814,7 +2834,7 @@ describe("equity ledger", () => {
           servicePrincipalClientId: "test-bank-client",
         };
       },
-    }, platformStore, { equityPaymentSourceClientIds: paymentSourceBindings });
+    }, platformStore, { equityPaymentSourceClientIds: paymentSourceBindings, equityArtifactAttestationKey: TEST_EQUITY_ARTIFACT_KEY });
     const wrongSourceResponse = await integrationApp.inject({
       method: "POST",
       url: "/api/v1/financial-facts",
@@ -2843,6 +2863,7 @@ describe("equity ledger", () => {
     } as never);
     expect(integrationResponse.statusCode).toBe(201);
     expect(integrationResponse.json().data.equityExerciseId).toBe(exercise.id);
+    expect(integrationResponse.json().data.equityPaymentSourceClientId).toBe("test-bank-client");
     await adminOnlyApp.close();
     await humanIntegrationApp.close();
     await wrongClientApp.close();

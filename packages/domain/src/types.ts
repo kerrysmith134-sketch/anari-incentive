@@ -1059,6 +1059,8 @@ export interface FinancialFact {
   reopeningRef?: string;
   /** Linked OPTION exercise payment. Immutable once set. */
   equityExerciseId?: UUID;
+  /** Authenticated OIDC azp asserted by the trusted API for linked exercise payment. */
+  equityPaymentSourceClientId?: string;
   /**
    * 财务子账（迁移 111）：业务文档身份、关联事实与功能币金额。
    * 全部可选，既有事实保持原样。

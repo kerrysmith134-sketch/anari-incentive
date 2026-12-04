@@ -204,8 +204,8 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 - [ ] `anari_app` 已由 DBA 以 secret manager 强密码预建，`NOSUPERUSER NOBYPASSRLS`、无角色成员关系、无 role/database/server-level 持久 RLS GUC，且有效 `current_setting()` 为空；生产 seed 的 `NODE_ENV=production` 已设置且 `ALLOW_DEV_APP_ROLE_BOOTSTRAP` 未开启;
 - [ ] API/Worker 使用 app-role `DATABASE_URL`; migrator-only `MIGRATOR_DATABASE_URL` 未注入运行时容器;
 - [ ] 启用多租户 Worker 时，服务主体 azp 已列入白名单且签名 `tenant_ids` 完整覆盖目标租户；未授权租户切换返回 403;
-- [ ] 执行 migration 135–139 前，使用全租户可见的授权只读角色运行 `equity-exercise-migration-preflight.sql`，归档汇总/明细结果并先解决所有 legacy SETTLED、活动 RSU/SAR、法人或科目冲突；先完成备份和恢复验证;
-- [ ] 迁移 135–139 已应用,`schema_migrations` checksum 一致；migration 138 keyring 已由 DBA/migrator 安全 provision，API 与迁移任务使用同一 Secret Manager 密钥，`anari_app` 无权读取 keyring;
+- [ ] 执行 migration 135–140 前，使用全租户可见的授权只读角色运行 `equity-exercise-migration-preflight.sql`，归档汇总/明细结果并先解决所有 legacy SETTLED、活动 RSU/SAR、法人或科目冲突；先完成备份和恢复验证;
+- [ ] 迁移 135–140 已应用,`schema_migrations` checksum 一致；migration 138 keyring 已由 DBA/migrator 安全 provision，API 与迁移任务使用同一 Secret Manager 密钥，`anari_app` 无权读取 keyring；migration 140 验证 API 对 sourceSystem/OIDC azp 绑定签发的付款来源 HMAC，直接 SQL 缺少或伪造签名必须失败;
 - [ ] 股权登记 Vault sidecar 在生产只读挂载下完成真实文件验收：实际字节 SHA-256、大小限制、租户/行权路径隔离、对象版本指纹均符合预期；不能以 CI 临时文件代替生产验收;
 - [ ] 启用付费 OPTION 行权前，真实银行流水/收款 Provider 已按 `sourceSystem` 绑定独立 OIDC `azp`，并完成银行流水、VALID/POSTED FinancialFact 与 migration 136 平衡 GL journal 的逐笔对账；未完成时不得配置为可用来源或打开 Settlement GO;
 - [ ] 注意：当前 `ANARI_BAOXIAO` Finance connector 是报销/费用事实来源，输出 `qualityStatus=UNVERIFIED`，不是银行到账证明；不能仅通过将它加入 `EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON` 来启用行权付款;
@@ -215,4 +215,4 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 - [ ] 告警接通,`/metrics` 被采集;
 - [ ] 法务门禁材料(民主程序、告知签收、DPIA)按 PRD LG-01..10 落档。
 
-> 股权行权的 135–139 迁移是证据链升级，不是单纯 schema 扩列：135 拒绝无法证明的历史 SETTLED/非 OPTION 行权；136 固化付款事实与平衡 GL journal 的关系；137 将旧的调用方自报摘要证据标为不可结算；138 以受保护 keyring 和数据库 HMAC trigger 约束直接 SQL 写入；139 将 Vault artifactRef 绑定租户和具体行权。不要通过关闭 trigger、手工补 keyring 或伪造 VALID/POSTED 来源绕过任何门禁。
+> 股权行权的 135–139 迁移是证据链升级，不是单纯 schema 扩列：135 拒绝无法证明的历史 SETTLED/非 OPTION 行权；136 固化付款事实与平衡 GL journal 的关系；137 将旧的调用方自报摘要证据标为不可结算；138 以受保护 keyring 和数据库 HMAC trigger 约束交付证据直写；139 将 Vault artifactRef 绑定租户和具体行权；140 对已验证 OIDC sourceSystem/azp 的付款来源声明执行数据库 HMAC 验证。不要通过关闭 trigger、手工补 keyring 或伪造 VALID/POSTED 来源绕过任何门禁。

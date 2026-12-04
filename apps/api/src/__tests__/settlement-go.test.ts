@@ -9,7 +9,7 @@ import { buildApp } from "../app.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
 import { requireSettlementGo } from "../http-helpers.js";
-import { computeEquityArtifactAttestationHmac } from "../equity-artifact-verifier.js";
+import { computeEquityArtifactAttestationHmac, computeEquityPaymentSourceAttestationHmac } from "../equity-artifact-verifier.js";
 
 const CYCLE_ID = "00000000-0000-4000-8000-000000000020";
 const TEST_EQUITY_ARTIFACT_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -230,6 +230,26 @@ describe("D-07 auditable settlement GO", () => {
       documentType: "PAYMENT",
       documentId: `EQ-PAY-${cnExercise.id}`,
       equityExerciseId: cnExercise.id,
+      equityPaymentSourceClientId: "d07-bank-client",
+      equityPaymentSourceAttestationHmac: computeEquityPaymentSourceAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, {
+        tenantId: tenant.id,
+        exerciseId: cnExercise.id,
+        sourceSystem: "TEST_BANK_FEED",
+        sourceRecordId: `BANK-EQ-${cnExercise.id}`,
+        sourceClientId: "d07-bank-client",
+        factType: "EQUITY_EXERCISE_PAYMENT",
+        amount: cnExercise.totalCost,
+        currency: cnExercise.currency,
+        qualityStatus: "VALID",
+        recognitionStatus: "POSTED",
+        legalEntityId: "ANARI_CN",
+        contractRef: cnGrant.grantCode,
+        instrumentType: "PAYMENT",
+        documentType: "PAYMENT",
+        documentId: `EQ-PAY-${cnExercise.id}`,
+        accountingPeriod: "2026-12",
+        sourceVersion: "1",
+      }),
     });
     await platformStore.createJournalEntry({
       tenantId: tenant.id,

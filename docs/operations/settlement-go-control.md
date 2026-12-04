@@ -207,3 +207,10 @@ Do not enable live payout actions until all of these conditions are met:
 - [ ] OPTION exercise settlement is tested with a verified integration-originated payment and an artifact read from the production Vault mount; missing, partial, wrong-currency, wrong-entity, duplicate, stale, reversed, wrong-digest, oversized, symlinked or legacy-unverified evidence must fail closed.
 
 A green CI run, a demo tenant, a feature-module flag, or an ordinary tenant setting is never evidence of production GO.
+
+
+## Payment source attestation (migration 140)
+
+Linked OPTION payment facts are signed by the API only after the authenticated service-principal `azp` is matched against the configured `sourceSystem` allowlist. The signature covers the tenant, exercise, source system/record, client id, amount, currency, quality/recognition state, legal entity, contract, instrument, payment document, accounting period and source version. PostgreSQL migration 140 validates this purpose-separated HMAC with the existing protected attestation keyring before accepting an insert or update. The HMAC key is never available to `anari_app`; direct SQL writes without a valid signature fail closed.
+
+This attestation proves that the trusted API accepted the OIDC source/client binding. It is not proof that the bank has actually received cash or that the source provider itself is honest. Real bank statement ingestion, independent cash reconciliation and matching GL evidence remain mandatory. Do not expose `DATABASE_URL` or `anari_app` credentials to providers.

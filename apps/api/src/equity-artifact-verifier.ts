@@ -162,6 +162,74 @@ export function computeEquityArtifactAttestationHmac(
   return createHmac("sha256", Buffer.from(keyHex, "hex")).update(payload, "utf8").digest("hex");
 }
 
+
+export interface EquityPaymentSourceAttestationFields {
+  tenantId: string;
+  exerciseId: string;
+  sourceSystem: string;
+  sourceRecordId: string;
+  sourceClientId: string;
+  factType: string;
+  amount: string;
+  currency: string;
+  qualityStatus: string;
+  recognitionStatus: string;
+  legalEntityId: string;
+  contractRef: string;
+  instrumentType: string;
+  documentType: string;
+  documentId: string;
+  accountingPeriod: string;
+  sourceVersion: string;
+}
+
+/** Purpose-separated assertion that the authenticated API accepted this sourceSystem/azp pair. */
+export function equityPaymentSourceAttestationPayload(fields: EquityPaymentSourceAttestationFields): string {
+  const decimal = (value: string): string => {
+    if (!/^-?\d+(?:\.\d+)?$/.test(value)) throw new Error("invalid payment attestation decimal");
+    const [whole, fraction] = value.split(".");
+    const trimmed = fraction?.replace(/0+$/, "");
+    return trimmed ? `${whole}.${trimmed}` : whole!;
+  };
+  const values = [
+    "ANARI_EQUITY_PAYMENT_SOURCE_V1",
+    fields.tenantId.toLowerCase(),
+    fields.exerciseId.toLowerCase(),
+    fields.sourceSystem.trim(),
+    fields.sourceRecordId.trim(),
+    fields.sourceClientId.trim(),
+    fields.factType.trim(),
+    decimal(fields.amount),
+    fields.currency.trim().toUpperCase(),
+    fields.qualityStatus.trim(),
+    fields.recognitionStatus.trim(),
+    fields.legalEntityId.trim(),
+    fields.contractRef.trim(),
+    fields.instrumentType.trim(),
+    fields.documentType.trim(),
+    fields.documentId.trim(),
+    fields.accountingPeriod.trim(),
+    fields.sourceVersion.trim(),
+  ];
+  return values.map((value) => `${Buffer.byteLength(value, "utf8")}:${value}|`).join("");
+}
+
+export function computeEquityPaymentSourceAttestationHmac(keyHex: string, fields: EquityPaymentSourceAttestationFields): string {
+  if (!/^[a-f0-9]{64}$/i.test(keyHex)) {
+    throw new EquityArtifactVerificationError("EQUITY_PAYMENT_SOURCE_ATTESTATION_KEY_INVALID", "equity payment source attestation key must be 32 bytes encoded as 64 hexadecimal characters", 503);
+  }
+  return createHmac("sha256", Buffer.from(keyHex, "hex"))
+    .update(equityPaymentSourceAttestationPayload(fields), "utf8")
+    .digest("hex");
+}
+
+export function verifyEquityPaymentSourceAttestationHmac(keyHex: string, fields: EquityPaymentSourceAttestationFields, signature: string): boolean {
+  if (!/^[a-f0-9]{64}$/i.test(signature)) return false;
+  const expected = Buffer.from(computeEquityPaymentSourceAttestationHmac(keyHex, fields), "hex");
+  const actual = Buffer.from(signature.toLowerCase(), "hex");
+  return timingSafeEqual(expected, actual);
+}
+
 export function verifyEquityArtifactAttestationHmac(
   keyHex: string,
   fields: EquityArtifactAttestationFields,

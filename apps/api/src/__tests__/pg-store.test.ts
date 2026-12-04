@@ -22,7 +22,7 @@ import { calculatePayroll } from "../payroll.js";
 import { PgStore, DEMO_TENANT_ID } from "../pg-store.js";
 import { REFERENCE_POLICY_ID } from "../policy-registry.js";
 import { ConflictError } from "../store.js";
-import { computeEquityArtifactAttestationHmac } from "../equity-artifact-verifier.js";
+import { computeEquityArtifactAttestationHmac, computeEquityPaymentSourceAttestationHmac } from "../equity-artifact-verifier.js";
 import { CHARGING_POLICY_ID, EQUIPMENT_POLICY_ID } from "./pack-ids.js";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
@@ -4037,6 +4037,19 @@ evidenceOpened: 1,rationale: "Self",
     expect(
       (await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id)).status,
     ).toBe("APPROVED");
+    await expect(withTenantContext(DEMO_TENANT_ID, (client) =>
+      client.query(
+        `INSERT INTO financial_facts
+          (id,tenant_id,source_system,source_record_id,fact_type,amount,currency,quality_status,payload,
+           legal_entity_id,contract_ref,instrument_type,recognition_status,accounting_period,source_version,
+           document_type,document_id,equity_exercise_id)
+         VALUES ($1,$2,$3,$4,'EQUITY_EXERCISE_PAYMENT',$5,$6,'VALID',$7::jsonb,
+                 $8,$9,'PAYMENT','POSTED',$10,$11,'PAYMENT',$12,$13)`,
+        [randomUUID(), DEMO_TENANT_ID, "PG_DIRECT_SQL_BANK", `PG-DIRECT-EQ-${exercise.id}`,
+         exercise.totalCost, exercise.currency, JSON.stringify({ bankTransactionRef: "direct-sql" }),
+         "ANARI_PG_TEST_ENTITY", grant.grantCode, "2026-12", "1", "PG-DIRECT-PAYMENT", exercise.id],
+      ),
+    ))).rejects.toThrow("EQUITY_PAYMENT_SOURCE_ATTESTATION_REQUIRED");
     await platform.createFinancialFact({
       tenantId: DEMO_TENANT_ID,
       sourceSystem: "PG_BANK_FEED",
@@ -4055,6 +4068,26 @@ evidenceOpened: 1,rationale: "Self",
       documentType: "PAYMENT",
       documentId: `PG-EQ-PAY-${exercise.id}`,
       equityExerciseId: exercise.id,
+      equityPaymentSourceClientId: "pg-bank-client",
+      equityPaymentSourceAttestationHmac: computeEquityPaymentSourceAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, {
+        tenantId: DEMO_TENANT_ID,
+        exerciseId: exercise.id,
+        sourceSystem: "PG_BANK_FEED",
+        sourceRecordId: `PG-BANK-EQ-${exercise.id}`,
+        sourceClientId: "pg-bank-client",
+        factType: "EQUITY_EXERCISE_PAYMENT",
+        amount: exercise.totalCost,
+        currency: exercise.currency,
+        qualityStatus: "VALID",
+        recognitionStatus: "POSTED",
+        legalEntityId: "ANARI_PG_TEST_ENTITY",
+        contractRef: grant.grantCode,
+        instrumentType: "PAYMENT",
+        documentType: "PAYMENT",
+        documentId: `PG-EQ-PAY-${exercise.id}`,
+        accountingPeriod: "2026-12",
+        sourceVersion: "1",
+      }),
     });
     const paidIssuedAt = new Date().toISOString();
     const paidEvidenceFields = {

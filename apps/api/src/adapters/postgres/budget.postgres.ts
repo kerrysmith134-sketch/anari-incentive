@@ -515,6 +515,8 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
       taxRate?: string;
       taxAmount?: string;
       equityExerciseId?: string;
+      equityPaymentSourceClientId?: string;
+      equityPaymentSourceAttestationHmac?: string;
     }): Promise<FinancialFact> {
       const recognitionStatus = input.recognitionStatus ?? "DRAFT";
       if (
@@ -683,7 +685,7 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
               existing.contract_ref === input.contractRef &&
               existing.document_type === input.documentType &&
               existing.document_id === input.documentId;
-            if (!matches) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+            if (!matches || existing.equity_payment_source_client_id !== input.equityPaymentSourceClientId) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
             return this.mapSubledgerFact(existing);
           }
           if (input.equityExerciseId && existing) {
@@ -710,6 +712,9 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
               [input.tenantId, input.equityExerciseId],
             );
             if (linked[0]) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_ALREADY_EXISTS");
+            if (!input.equityPaymentSourceClientId || !input.equityPaymentSourceAttestationHmac || !/^[a-f0-9]{64}$/i.test(input.equityPaymentSourceAttestationHmac)) {
+              throw new ConflictError("EQUITY_PAYMENT_SOURCE_ATTESTATION_REQUIRED");
+            }
           }
           if (existing) {
             if (
@@ -828,10 +833,11 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
                source_version, reversal_of, reopening_ref,
                document_type, document_id, related_fact_id,
                fx_rate, functional_currency, functional_amount,
-               tax_rate, tax_amount, equity_exercise_id)
+               tax_rate, tax_amount, equity_exercise_id,
+               equity_payment_source_client_id, equity_payment_source_attestation_hmac)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,
                     $13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22,
-                    $23,$24,$25,$26,$27,$28,$29,$30,$31)
+                    $23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)
             ON CONFLICT (tenant_id, source_system, source_record_id, fact_type)
             DO UPDATE SET period_start=EXCLUDED.period_start,
                           period_end=EXCLUDED.period_end,
@@ -859,7 +865,9 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
                           functional_amount=EXCLUDED.functional_amount,
                           tax_rate=EXCLUDED.tax_rate,
                           tax_amount=EXCLUDED.tax_amount,
-                          equity_exercise_id=EXCLUDED.equity_exercise_id
+                          equity_exercise_id=EXCLUDED.equity_exercise_id,
+                          equity_payment_source_client_id=EXCLUDED.equity_payment_source_client_id,
+                          equity_payment_source_attestation_hmac=EXCLUDED.equity_payment_source_attestation_hmac
             RETURNING *`,
             [
               existing?.id ?? randomUUID(),
@@ -893,6 +901,8 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
               taxRate ?? null,
               taxAmount ?? null,
               input.equityExerciseId ?? null,
+              input.equityPaymentSourceClientId ?? null,
+              input.equityPaymentSourceAttestationHmac ?? null,
             ],
           );
           return this.mapSubledgerFact(rows[0]);
@@ -1734,6 +1744,7 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
         documentId: row.document_id ?? undefined,
         relatedFactId: row.related_fact_id ?? undefined,
         equityExerciseId: row.equity_exercise_id ?? undefined,
+        equityPaymentSourceClientId: row.equity_payment_source_client_id ?? undefined,
         fxRate:
           row.fx_rate === null || row.fx_rate === undefined
             ? undefined

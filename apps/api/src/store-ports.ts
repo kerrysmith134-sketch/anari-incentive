@@ -423,6 +423,9 @@ export interface BudgetPort {
     taxRate?: string;
     taxAmount?: string;
     equityExerciseId?: string;
+    /** Server-signed OIDC source identity for linked OPTION payment facts. */
+    equityPaymentSourceClientId?: string;
+    equityPaymentSourceAttestationHmac?: string;
   }): Promise<FinancialFact>;
   getFinancialFact(
     tenantId: string,
