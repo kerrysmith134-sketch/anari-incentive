@@ -43,6 +43,7 @@ import type {
   ESignEnvelope,
   EmploymentContractAmendment,
   EquityExercise,
+  EquityExerciseDeliveryEvidence,
   EquityGrant,
   EquityVesting,
   ExternalIdentity,
@@ -712,6 +713,9 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       if (grant.status !== "ACTIVE") {
         throw new ConflictError(`equity grant is ${grant.status}`);
       }
+      if (grant.grantType !== "OPTION") {
+        throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
+      }
       const requester = this.persons.get(input.requestedBy);
       if (!requester || requester.tenantId !== input.tenantId) {
         notFound("Person", input.requestedBy);
@@ -729,7 +733,11 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
           `EQ_UNITS_EXCEED_AVAILABLE: ${vesting.availableUnits}`,
         );
       }
-      const totalCost = (units * parseDecimal(grant.strikePrice)) / 1_000_000n;
+      const totalCost = divRound(
+        units * parseDecimal(grant.strikePrice),
+        1_000_000n,
+        "HALF_UP",
+      );
       const timestamp = now();
       const exercise: EquityExercise = {
         id: randomUUID(),
@@ -806,47 +814,112 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       return exercise;
     }
 
+    async createEquityExerciseDeliveryEvidence(input: {
+      tenantId: string;
+      exerciseId: string;
+      units: string;
+      registrySystem: string;
+      registryReference: string;
+      artifactRef: string;
+      artifactSha256: string;
+      issuedAt: string;
+      verifiedBy: string;
+    }): Promise<EquityExerciseDeliveryEvidence> {
+      const exercise = await this.getEquityExercise(input.tenantId, input.exerciseId);
+      const grant = await this.getEquityGrant(input.tenantId, exercise.grantId);
+      if (exercise.status !== "APPROVED" || grant.grantType !== "OPTION") {
+        throw new ConflictError("EQUITY_EXERCISE_NOT_READY_FOR_DELIVERY_EVIDENCE");
+      }
+      if (this.equityExerciseDeliveryEvidence.has(exercise.id)) {
+        throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_ALREADY_EXISTS");
+      }
+      if (
+        parseDecimal(input.units) !== parseDecimal(exercise.units) ||
+        !grant.legalEntityRef ||
+        !/^[a-f0-9]{64}$/i.test(input.artifactSha256) ||
+        !input.registrySystem.trim() || !input.registryReference.trim() || !input.artifactRef.trim()
+      ) {
+        throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_MISMATCH");
+      }
+      const issuedMs = Date.parse(input.issuedAt);
+      const approvedMs = Date.parse(exercise.approvedAt ?? "");
+      if (!Number.isFinite(issuedMs) || !Number.isFinite(approvedMs) || issuedMs < approvedMs || issuedMs > Date.now()) {
+        throw new ConflictError("EQUITY_EXERCISE_DELIVERY_DATE_INVALID");
+      }
+      const verifier = this.persons.get(input.verifiedBy);
+      if (!verifier || verifier.tenantId !== input.tenantId) notFound("Person", input.verifiedBy);
+      if (input.verifiedBy === exercise.requestedBy || input.verifiedBy === exercise.approvedBy) {
+        throw new ConflictError("EQUITY_EXERCISE_DELIVERY_SEPARATION_REQUIRED");
+      }
+      const timestamp = now();
+      const evidence: EquityExerciseDeliveryEvidence = {
+        id: randomUUID(), tenantId: input.tenantId, exerciseId: exercise.id,
+        personId: exercise.personId, units: formatDecimal(parseDecimal(input.units)),
+        legalEntityRef: grant.legalEntityRef.trim(), registrySystem: input.registrySystem.trim(),
+        registryReference: input.registryReference.trim(), artifactRef: input.artifactRef.trim(),
+        artifactSha256: input.artifactSha256.toLowerCase(),
+        issuedAt: new Date(issuedMs).toISOString(), verifiedBy: input.verifiedBy,
+        verifiedAt: timestamp, createdAt: timestamp,
+      };
+      this.equityExerciseDeliveryEvidence.set(exercise.id, evidence);
+      return evidence;
+    }
+
     async settleEquityExercise(input: {
       tenantId: string;
       exerciseId: string;
       expectedCurrency: string;
       expectedLegalEntityRef: string;
+      settledBy: string;
     }): Promise<EquityExercise> {
       const exercise = this.equityExercises.get(input.exerciseId);
-      if (!exercise || exercise.tenantId !== input.tenantId) {
-        notFound("EquityExercise", input.exerciseId);
-      }
-      const grant = await this.getEquityGrant(
-        input.tenantId,
-        exercise.grantId,
-      );
-      if (
-        exercise.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
-        grant.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
-      ) {
+      if (!exercise || exercise.tenantId !== input.tenantId) notFound("EquityExercise", input.exerciseId);
+      const grant = await this.getEquityGrant(input.tenantId, exercise.grantId);
+      if (exercise.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
+          grant.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()) {
         throw new ConflictError("EQUITY_EXERCISE_SCOPE_CHANGED");
       }
-      if (exercise.status !== "APPROVED") {
-        throw new ConflictError(
-          `equity exercise is ${exercise.status}`,
-        );
+      if (exercise.status !== "APPROVED") throw new ConflictError(`equity exercise is ${exercise.status}`);
+      if (grant.grantType !== "OPTION" || parseDecimal(exercise.totalCost) <= 0n) {
+        throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
+      }
+      const payment = [...this.financialFacts.values()].find((fact) =>
+        fact.tenantId === input.tenantId && fact.equityExerciseId === exercise.id,
+      );
+      if (!payment || payment.factType !== "EQUITY_EXERCISE_PAYMENT" ||
+          payment.recognitionStatus !== "POSTED" || payment.qualityStatus !== "VALID" ||
+          payment.instrumentType !== "PAYMENT" || payment.documentType !== "PAYMENT" ||
+          parseDecimal(payment.amount) !== parseDecimal(exercise.totalCost) ||
+          payment.currency.trim().toUpperCase() !== exercise.currency.trim().toUpperCase() ||
+          payment.legalEntityId !== grant.legalEntityRef || payment.contractRef !== grant.grantCode) {
+        throw new ConflictError("EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED");
+      }
+      const reversed = [...this.financialFacts.values()].some((fact) =>
+        fact.tenantId === input.tenantId && fact.documentType === "REVERSAL" &&
+        (fact.reversalOf === payment.id || fact.relatedFactId === payment.id),
+      );
+      if (reversed) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_REVERSED");
+      const delivery = this.equityExerciseDeliveryEvidence.get(exercise.id);
+      if (!delivery || parseDecimal(delivery.units) !== parseDecimal(exercise.units) ||
+          delivery.personId !== exercise.personId || delivery.legalEntityRef !== grant.legalEntityRef) {
+        throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_REQUIRED");
+      }
+      const settler = this.persons.get(input.settledBy);
+      if (!settler || settler.tenantId !== input.tenantId) notFound("Person", input.settledBy);
+      if (input.settledBy === exercise.requestedBy || input.settledBy === exercise.approvedBy ||
+          input.settledBy === delivery.verifiedBy) {
+        throw new ConflictError("EQUITY_EXERCISE_SETTLEMENT_SEPARATION_REQUIRED");
       }
       exercise.status = "SETTLED";
+      exercise.settledBy = input.settledBy;
       exercise.settledAt = now();
       exercise.updatedAt = exercise.settledAt;
       exercise.version += 1;
-      const settled = [...this.equityExercises.values()]
-        .filter(
-          (candidate) =>
-            candidate.tenantId === input.tenantId &&
-            candidate.grantId === grant.id &&
-            candidate.status !== "CANCELLED",
-        )
-        .reduce((sum, candidate) => sum + parseDecimal(candidate.units), 0n);
+      const settled = [...this.equityExercises.values()].filter((candidate) =>
+        candidate.tenantId === input.tenantId && candidate.grantId === grant.id && candidate.status !== "CANCELLED",
+      ).reduce((sum, candidate) => sum + parseDecimal(candidate.units), 0n);
       if (settled >= parseDecimal(grant.totalUnits)) {
-        grant.status = "EXHAUSTED";
-        grant.updatedAt = now();
-        grant.version += 1;
+        grant.status = "EXHAUSTED"; grant.updatedAt = now(); grant.version += 1;
       }
       return exercise;
     }
