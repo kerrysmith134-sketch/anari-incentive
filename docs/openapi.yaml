@@ -6750,12 +6750,48 @@ paths:
         "409":
           $ref: "#/components/responses/StateConflict"
 
+  /api/v1/equity-exercises/{id}/delivery-evidence:
+    post:
+      tags: [Equity]
+      summary: Record Legal-verified external share-register evidence
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEquityExerciseDeliveryEvidence"
+      responses:
+        "201":
+          description: Delivery evidence recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/StateConflict"
+
   /api/v1/equity-exercises/{id}/settle:
     post:
       tags: [Equity]
-      summary: Settle an approved equity exercise
+      summary: Settle an approved OPTION exercise after evidence checks
       parameters:
         - $ref: "#/components/parameters/IdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettleEquityExercise"
       responses:
         "200":
           description: Settled
@@ -16416,6 +16452,40 @@ components:
       required: [approvedBy]
       properties:
         approvedBy:
+          $ref: "#/components/schemas/Uuid"
+
+    CreateEquityExerciseDeliveryEvidence:
+      type: object
+      required: [units, registrySystem, registryReference, artifactRef, artifactSha256, issuedAt, verifiedBy]
+      properties:
+        units:
+          $ref: "#/components/schemas/Decimal"
+        registrySystem:
+          type: string
+          minLength: 1
+          maxLength: 128
+        registryReference:
+          type: string
+          minLength: 1
+          maxLength: 256
+        artifactRef:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        artifactSha256:
+          type: string
+          pattern: "^[a-fA-F0-9]{64}$"
+        issuedAt:
+          type: string
+          format: date-time
+        verifiedBy:
+          $ref: "#/components/schemas/Uuid"
+
+    SettleEquityExercise:
+      type: object
+      required: [settledBy]
+      properties:
+        settledBy:
           $ref: "#/components/schemas/Uuid"
 
     CreateBounty:
