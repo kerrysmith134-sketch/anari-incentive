@@ -983,6 +983,36 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       }
     }
 
+    async getEquityExerciseDeliveryEvidence(
+      tenantId: string,
+      exerciseId: string,
+    ): Promise<EquityExerciseDeliveryEvidence | undefined> {
+      return this.transactionFor(tenantId, async (client) => {
+        const { rows } = await client.query(
+          "SELECT * FROM equity_exercise_delivery_evidence WHERE tenant_id=$1 AND exercise_id=$2",
+          [tenantId, exerciseId],
+        );
+        const row = rows[0];
+        if (!row) return undefined;
+        return {
+          id: row.id,
+          tenantId: row.tenant_id,
+          exerciseId: row.exercise_id,
+          personId: row.person_id,
+          units: formatDecimal(parseDecimal(String(row.units))),
+          legalEntityRef: row.legal_entity_ref,
+          registrySystem: row.registry_system,
+          registryReference: row.registry_reference,
+          artifactRef: row.artifact_ref,
+          artifactSha256: row.artifact_sha256,
+          issuedAt: new Date(row.issued_at).toISOString(),
+          verifiedBy: row.verified_by,
+          verifiedAt: new Date(row.verified_at).toISOString(),
+          createdAt: new Date(row.created_at).toISOString(),
+        };
+      });
+    }
+
     async settleEquityExercise(input: {
       tenantId: string;
       exerciseId: string;
