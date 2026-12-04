@@ -827,10 +827,16 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
           throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
         }
         const matches =
+          existing.factType === input.factType &&
           parseDecimal(existing.amount) === parseDecimal(input.amount) &&
           existing.currency === input.currency &&
+          existing.qualityStatus === input.qualityStatus &&
+          existing.recognitionStatus === recognitionStatus &&
           existing.legalEntityId === input.legalEntityId &&
           existing.contractRef === input.contractRef &&
+          existing.instrumentType === input.instrumentType &&
+          existing.accountingPeriod === input.accountingPeriod &&
+          existing.sourceVersion === input.sourceVersion &&
           existing.documentType === input.documentType &&
           existing.documentId === input.documentId &&
           existing.equityPaymentSourceClientId === input.equityPaymentSourceClientId;

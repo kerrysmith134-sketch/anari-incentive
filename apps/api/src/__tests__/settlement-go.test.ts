@@ -251,6 +251,52 @@ describe("D-07 auditable settlement GO", () => {
         sourceVersion: "1",
       }),
     });
+    // A linked exercise-payment fact is immutable across source snapshots.
+    // Re-sign changed snapshots so this tests adapter immutability, not HMAC failure.
+    for (const changedSnapshot of [
+      { accountingPeriod: "2026-11", sourceVersion: "1" },
+      { accountingPeriod: "2026-12", sourceVersion: "2" },
+    ]) {
+      await expect(platformStore.createFinancialFact({
+        tenantId: tenant.id,
+        sourceSystem: "TEST_BANK_FEED",
+        sourceRecordId: `BANK-EQ-${cnExercise.id}`,
+        factType: "EQUITY_EXERCISE_PAYMENT",
+        amount: cnExercise.totalCost,
+        currency: cnExercise.currency,
+        qualityStatus: "VALID",
+        payload: { bankTransactionRef: `BANK-EQ-${cnExercise.id}` },
+        legalEntityId: "ANARI_CN",
+        contractRef: cnGrant.grantCode,
+        instrumentType: "PAYMENT",
+        recognitionStatus: "POSTED",
+        accountingPeriod: changedSnapshot.accountingPeriod,
+        sourceVersion: changedSnapshot.sourceVersion,
+        documentType: "PAYMENT",
+        documentId: `EQ-PAY-${cnExercise.id}`,
+        equityExerciseId: cnExercise.id,
+        equityPaymentSourceClientId: "d07-bank-client",
+        equityPaymentSourceAttestationHmac: computeEquityPaymentSourceAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, {
+          tenantId: tenant.id,
+          exerciseId: cnExercise.id,
+          sourceSystem: "TEST_BANK_FEED",
+          sourceRecordId: `BANK-EQ-${cnExercise.id}`,
+          sourceClientId: "d07-bank-client",
+          factType: "EQUITY_EXERCISE_PAYMENT",
+          amount: cnExercise.totalCost,
+          currency: cnExercise.currency,
+          qualityStatus: "VALID",
+          recognitionStatus: "POSTED",
+          legalEntityId: "ANARI_CN",
+          contractRef: cnGrant.grantCode,
+          instrumentType: "PAYMENT",
+          documentType: "PAYMENT",
+          documentId: `EQ-PAY-${cnExercise.id}`,
+          accountingPeriod: changedSnapshot.accountingPeriod,
+          sourceVersion: changedSnapshot.sourceVersion,
+        }),
+      })).rejects.toThrow("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+    }
     await platformStore.createJournalEntry({
       tenantId: tenant.id,
       documentType: "PAYMENT",

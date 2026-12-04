@@ -679,13 +679,21 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
             if (existing.equity_exercise_id !== input.equityExerciseId) {
               throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
             }
-            const matches = parseDecimal(String(existing.amount)) === parseDecimal(input.amount) &&
+            const matches = existing.fact_type === input.factType &&
+              parseDecimal(String(existing.amount)) === parseDecimal(input.amount) &&
               String(existing.currency).trim() === input.currency &&
+              existing.quality_status === input.qualityStatus &&
+              existing.recognition_status === recognitionStatus &&
               existing.legal_entity_id === input.legalEntityId &&
               existing.contract_ref === input.contractRef &&
+              existing.instrument_type === (input.instrumentType ?? null) &&
+              existing.accounting_period === (input.accountingPeriod ?? null) &&
+              existing.source_version === (input.sourceVersion ?? null) &&
               existing.document_type === input.documentType &&
               existing.document_id === input.documentId;
-            if (!matches || existing.equity_payment_source_client_id !== input.equityPaymentSourceClientId) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+            if (!matches || existing.equity_payment_source_client_id !== input.equityPaymentSourceClientId) {
+              throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+            }
             return this.mapSubledgerFact(existing);
           }
           if (input.equityExerciseId && existing) {

@@ -4103,6 +4103,52 @@ evidenceOpened: 1,rationale: "Self",
         sourceVersion: "1",
       }),
     });
+    // A re-signed payment snapshot must not be accepted as an idempotent replay
+    // when its accounting period or source version differs from the immutable fact.
+    for (const changedSnapshot of [
+      { accountingPeriod: "2026-11", sourceVersion: "1" },
+      { accountingPeriod: "2026-12", sourceVersion: "2" },
+    ]) {
+      await expect(platform.createFinancialFact({
+        tenantId: DEMO_TENANT_ID,
+        sourceSystem: "PG_BANK_FEED",
+        sourceRecordId: `PG-BANK-EQ-${exercise.id}`,
+        factType: "EQUITY_EXERCISE_PAYMENT",
+        amount: exercise.totalCost,
+        currency: exercise.currency,
+        qualityStatus: "VALID",
+        payload: { bankTransactionRef: `PG-BANK-EQ-${exercise.id}` },
+        legalEntityId: "ANARI_PG_TEST_ENTITY",
+        contractRef: grant.grantCode,
+        instrumentType: "PAYMENT",
+        recognitionStatus: "POSTED",
+        accountingPeriod: changedSnapshot.accountingPeriod,
+        sourceVersion: changedSnapshot.sourceVersion,
+        documentType: "PAYMENT",
+        documentId: `PG-EQ-PAY-${exercise.id}`,
+        equityExerciseId: exercise.id,
+        equityPaymentSourceClientId: "pg-bank-client",
+        equityPaymentSourceAttestationHmac: computeEquityPaymentSourceAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, {
+          tenantId: DEMO_TENANT_ID,
+          exerciseId: exercise.id,
+          sourceSystem: "PG_BANK_FEED",
+          sourceRecordId: `PG-BANK-EQ-${exercise.id}`,
+          sourceClientId: "pg-bank-client",
+          factType: "EQUITY_EXERCISE_PAYMENT",
+          amount: exercise.totalCost,
+          currency: exercise.currency,
+          qualityStatus: "VALID",
+          recognitionStatus: "POSTED",
+          legalEntityId: "ANARI_PG_TEST_ENTITY",
+          contractRef: grant.grantCode,
+          instrumentType: "PAYMENT",
+          documentType: "PAYMENT",
+          documentId: `PG-EQ-PAY-${exercise.id}`,
+          accountingPeriod: changedSnapshot.accountingPeriod,
+          sourceVersion: changedSnapshot.sourceVersion,
+        }),
+      })).rejects.toThrow("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+    }
     const paidIssuedAt = new Date().toISOString();
     const paidEvidenceFields = {
       tenantId: DEMO_TENANT_ID,
