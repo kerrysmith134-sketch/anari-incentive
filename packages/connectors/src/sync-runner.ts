@@ -762,7 +762,9 @@ export async function runSyncCycle(deps: {
             const retentionClass =
               mapping.targetType === "RAW_SOURCE_ONLY"
                 ? (mapping.config.rawRetentionClass as "DEFAULT" | "PII" | "FINANCIAL")
-                : mapping.targetType === "FINANCIAL_FACT"
+                : mapping.targetType === "FINANCIAL_FACT" ||
+                    (mapping.targetType === "EVIDENCE" &&
+                      textValue(event.evidenceType) === "EQUITY_SHARE_DELIVERY")
                   ? "FINANCIAL"
                   : mapping.sourceSystem === "feishu" ||
                       mapping.sourceSystem === "hr"
