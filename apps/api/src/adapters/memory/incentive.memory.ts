@@ -709,6 +709,11 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         input.tenantId,
         input.grantId,
       );
+      if (grant.grantType !== "OPTION") {
+        throw new ConflictError(
+          "EQ_EXERCISE_OPTION_ONLY: RSU and SAR require dedicated settlement workflows",
+        );
+      }
       if (grant.status !== "ACTIVE") {
         throw new ConflictError(`equity grant is ${grant.status}`);
       }
@@ -790,6 +795,15 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       if (!exercise || exercise.tenantId !== input.tenantId) {
         notFound("EquityExercise", input.exerciseId);
       }
+      const grant = await this.getEquityGrant(
+        input.tenantId,
+        exercise.grantId,
+      );
+      if (grant.grantType !== "OPTION") {
+        throw new ConflictError(
+          "EQ_EXERCISE_OPTION_ONLY: RSU and SAR require dedicated settlement workflows",
+        );
+      }
       if (exercise.status !== "PENDING") {
         throw new ConflictError(
           `equity exercise is ${exercise.status}`,
@@ -826,6 +840,11 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         input.tenantId,
         exercise.grantId,
       );
+      if (grant.grantType !== "OPTION") {
+        throw new ConflictError(
+          "EQ_EXERCISE_OPTION_ONLY: RSU and SAR require dedicated settlement workflows",
+        );
+      }
       if (
         exercise.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
         grant.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
