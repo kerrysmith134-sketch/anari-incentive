@@ -9,6 +9,8 @@ export interface AuthContext {
    * 以"代办"方式记录 body actor。普通用户令牌缺失 person 必须 fail-closed。
    */
   servicePrincipal?: boolean;
+  /** The verified OIDC azp client ID, exposed only for a globally allowlisted service principal. */
+  servicePrincipalClientId?: string;
   /** Original tenant claim from the signed token; tenantId is the effective request tenant after API scope validation. */
   authenticatedTenantId?: string;
   /** Additional tenant IDs explicitly authorized by a signed IdP claim for this service principal. */

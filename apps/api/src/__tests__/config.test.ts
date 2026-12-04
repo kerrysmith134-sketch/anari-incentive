@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assertRuntimeConfig,
+  resolveEquityPaymentSourceClientIds,
   validateRuntimeConfig,
 } from "../config.js";
 
@@ -28,6 +29,8 @@ const productionEnv = (): NodeJS.ProcessEnv => ({
   STORE: "postgres",
   DATABASE_URL: "postgres://x",
   RATE_LIMIT_PER_MINUTE: "120",
+  SERVICE_PRINCIPAL_CLIENT_IDS: "bank-connector-client",
+  EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON: '{"BANK_FEED":["bank-connector-client"]}',
   EQUITY_ARTIFACTS_ROOT: "/run/vault/equity-artifacts",
   MAX_EQUITY_ARTIFACT_BYTES: "20971520",
 });
@@ -98,6 +101,36 @@ describe("validateRuntimeConfig", () => {
     ).toEqual([]);
   });
 
+  it("validates sourceSystem bindings against the global service-principal allowlist", () => {
+    const env = productionEnv();
+    expect(resolveEquityPaymentSourceClientIds(env)).toEqual({
+      BANK_FEED: ["bank-connector-client"],
+    });
+    env.EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON = '{"BANK_FEED":["other-client"]}';
+    expect(validateRuntimeConfig(env).fatal).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("is not in SERVICE_PRINCIPAL_CLIENT_IDS"),
+      ]),
+    );
+    env.EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON = "{invalid";
+    expect(validateRuntimeConfig(env).fatal).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("must be valid JSON"),
+      ]),
+    );
+  });
+
+  it("warns and fails closed when production has no equity payment source binding", () => {
+    const env = productionEnv();
+    delete env.EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON;
+    expect(resolveEquityPaymentSourceClientIds(env)).toEqual({});
+    expect(validateRuntimeConfig(env).warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("linked equity payment facts remain fail-closed"),
+      ]),
+    );
+  });
+
   it("warns about a missing rate limit in production only", () => {
     const env = {
       ...baseEnv(),
@@ -108,6 +141,8 @@ describe("validateRuntimeConfig", () => {
       OIDC_JWKS_URL: "https://issuer/jwks",
       STORE: "postgres",
       DATABASE_URL: "postgres://x",
+      SERVICE_PRINCIPAL_CLIENT_IDS: "bank-connector-client",
+      EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON: '{"BANK_FEED":["bank-connector-client"]}',
     };
     expect(validateRuntimeConfig(env).warnings).toHaveLength(1);
     expect(

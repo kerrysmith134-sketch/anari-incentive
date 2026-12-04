@@ -29,8 +29,9 @@ import { registerFinancialSubledgerRoutes } from "./financial-subledger.routes.j
 export function registerBudgetRoutes(deps: {
   platformStore: BudgetPort;
   storeFor: (request: FastifyRequest) => IncentiveStore;
+  equityPaymentSourceClientIds?: Record<string, string[]>;
 }): FastifyPluginAsync {
-  const { platformStore, storeFor } = deps;
+  const { platformStore, storeFor, equityPaymentSourceClientIds } = deps;
   return async (app: FastifyInstance) => {
   type PeriodNotificationInput = {
     recipientPersonId?: string;
@@ -212,11 +213,15 @@ export function registerBudgetRoutes(deps: {
       // requireRoles intentionally grants the admin override used by human
       // operations; linked cash evidence is machine-originated and must carry
       // the integration role explicitly, even on a token that also has admin.
+      const clientId = request.authContext?.servicePrincipalClientId;
+      const sourceClients = equityPaymentSourceClientIds?.[body.sourceSystem] ?? [];
       if (
         request.authContext?.servicePrincipal !== true ||
-        !(request.authContext?.roles ?? []).includes("integration")
+        !(request.authContext?.roles ?? []).includes("integration") ||
+        !clientId ||
+        !sourceClients.includes(clientId)
       ) {
-        throw new ForbiddenError("equity exercise payment facts require an integration principal");
+        throw new ForbiddenError("equity exercise payment source is not bound to this integration client");
       }
     } else {
       requireRoles(request, "finance", "integration");

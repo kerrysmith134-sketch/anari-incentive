@@ -2744,7 +2744,7 @@ describe("equity ledger", () => {
       }),
     ).rejects.toThrow("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
   });
-  it("requires an explicit integration role for linked equity payment facts", async () => {
+  it("requires an explicit integration role and exact source/client binding for linked equity payment facts", async () => {
     const grant = await platformStore.createEquityGrant({
       tenantId: "tenant-demo",
       personId: OWNER,
@@ -2803,11 +2803,41 @@ describe("equity ledger", () => {
     } as never);
     expect(humanIntegrationResponse.statusCode).toBe(403);
 
+    const paymentSourceBindings = { TEST_BANK_FEED: ["test-bank-client"] };
     const integrationApp = buildApp(appStore, undefined, {
       async authenticate() {
-        return { tenantId: "tenant-demo", userId: "integration-test", roles: ["integration"], servicePrincipal: true };
+        return {
+          tenantId: "tenant-demo",
+          userId: "integration-test",
+          roles: ["integration"],
+          servicePrincipal: true,
+          servicePrincipalClientId: "test-bank-client",
+        };
       },
-    }, platformStore);
+    }, platformStore, { equityPaymentSourceClientIds: paymentSourceBindings });
+    const wrongSourceResponse = await integrationApp.inject({
+      method: "POST",
+      url: "/api/v1/financial-facts",
+      payload: { ...payload, sourceSystem: "OTHER_BANK_FEED" },
+    } as never);
+    expect(wrongSourceResponse.statusCode).toBe(403);
+
+    const wrongClientApp = buildApp(appStore, undefined, {
+      async authenticate() {
+        return {
+          tenantId: "tenant-demo",
+          userId: "other-integration-test",
+          roles: ["integration"],
+          servicePrincipal: true,
+          servicePrincipalClientId: "other-bank-client",
+        };
+      },
+    }, platformStore, { equityPaymentSourceClientIds: paymentSourceBindings });
+    const wrongClientResponse = await wrongClientApp.inject({
+      method: "POST", url: "/api/v1/financial-facts", payload,
+    } as never);
+    expect(wrongClientResponse.statusCode).toBe(403);
+
     const integrationResponse = await integrationApp.inject({
       method: "POST", url: "/api/v1/financial-facts", payload,
     } as never);
@@ -2815,6 +2845,7 @@ describe("equity ledger", () => {
     expect(integrationResponse.json().data.equityExerciseId).toBe(exercise.id);
     await adminOnlyApp.close();
     await humanIntegrationApp.close();
+    await wrongClientApp.close();
     await integrationApp.close();
   });
 

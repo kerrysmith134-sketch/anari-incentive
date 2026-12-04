@@ -457,6 +457,8 @@ export interface BuildAppOptions {
   equityArtifactVerifier?: EquityArtifactVerifier;
   /** HMAC key shared only with the migration/DBA-provisioned database verifier. */
   equityArtifactAttestationKey?: string;
+  /** Exact sourceSystem -> allowlisted OIDC azp clients for linked equity payment facts. */
+  equityPaymentSourceClientIds?: Record<string, string[]>;
   /** Action types that must carry a matching approvalRequestId. */
   requiredApprovals?: string[];
   /** HMAC secrets by webhook source name for POST /api/v1/webhooks/:source. */
@@ -1606,7 +1608,7 @@ export function buildApp(
       formalCoverageBlockers,
     }),
   );
-  app.register(registerBudgetRoutes({ platformStore, storeFor }));
+  app.register(registerBudgetRoutes({ platformStore, storeFor, equityPaymentSourceClientIds: options.equityPaymentSourceClientIds }));
   app.register(registerCommercialRoutes({ platformStore }));
   app.register(registerWorkItemRoutes({ platformStore }));
   app.register(

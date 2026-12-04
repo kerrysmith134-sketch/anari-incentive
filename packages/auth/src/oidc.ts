@@ -121,7 +121,7 @@ export class OidcJwtAuthenticator implements Authenticator {
         ...(typeof personId === "string" && personId.length > 0
           ? { personId }
           : {}),
-        ...(servicePrincipal ? { servicePrincipal: true } : {}),
+        ...(servicePrincipal ? { servicePrincipal: true, servicePrincipalClientId: azp! } : {}),
         ...(allowedTenantIds ? { allowedTenantIds } : {}),
       };
     } catch (error) {

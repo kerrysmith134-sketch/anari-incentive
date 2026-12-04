@@ -83,6 +83,7 @@ describe("OIDC authenticator", () => {
     ).resolves.toMatchObject({
       tenantId: "tenant-a",
       servicePrincipal: true,
+      servicePrincipalClientId: "worker-client",
       allowedTenantIds: ["tenant-b", "tenant-c"],
     });
 
