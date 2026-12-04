@@ -3961,13 +3961,70 @@ evidenceOpened: 1,rationale: "Self",
       (await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id)).status,
     ).toBe("APPROVED");
 
-    const settled = await platform.settleEquityExercise({
-      tenantId: DEMO_TENANT_ID,
-      exerciseId: exercise.id,
-      expectedCurrency: "CNY",
-      expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
-      settledBy: settler.id,
+    const { rows: linkedPaymentRows } = await withTenantContext(
+      DEMO_TENANT_ID,
+      (client) => client.query(
+        "SELECT id FROM financial_facts WHERE tenant_id=$1 AND equity_exercise_id=$2",
+        [DEMO_TENANT_ID, exercise.id],
+      ),
+    );
+    const linkedPaymentId = linkedPaymentRows[0]?.id as string | undefined;
+    expect(linkedPaymentId).toBeTruthy();
+
+    // Hold the exercise row exactly as settlement does, then race a bank
+    // reversal through the real FinancialFact adapter. The reversal trigger
+    // must wait on the exercise row and re-check the committed SETTLED state.
+    let signalExerciseLocked!: () => void;
+    let releaseSettlement!: () => void;
+    const exerciseLocked = new Promise<void>((resolve) => { signalExerciseLocked = resolve; });
+    const settlementRelease = new Promise<void>((resolve) => { releaseSettlement = resolve; });
+    const settlementTransaction = withTenantContext(DEMO_TENANT_ID, async (client) => {
+      await client.query(
+        "SELECT id FROM equity_exercises WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+        [DEMO_TENANT_ID, exercise.id],
+      );
+      signalExerciseLocked();
+      await settlementRelease;
+      await client.query(
+        `UPDATE equity_exercises
+            SET status='SETTLED', settled_by=$3, settled_at=now(),
+                updated_at=now(), version=version+1
+          WHERE tenant_id=$1 AND id=$2 AND status='APPROVED'`,
+        [DEMO_TENANT_ID, exercise.id, settler.id],
+      );
     });
+    await exerciseLocked;
+    const reversalAttempt = platform.createFinancialFact({
+      tenantId: DEMO_TENANT_ID,
+      sourceSystem: "PG_BANK_REVERSAL_FEED",
+      sourceRecordId: `PG-REV-${exercise.id}`,
+      factType: "EQUITY_EXERCISE_PAYMENT_REVERSAL",
+      amount: exercise.totalCost,
+      currency: exercise.currency,
+      qualityStatus: "VALID",
+      payload: { reversalRef: `PG-REV-${exercise.id}` },
+      legalEntityId: "ANARI_PG_TEST_ENTITY",
+      contractRef: grant.grantCode,
+      instrumentType: "PAYMENT",
+      recognitionStatus: "POSTED",
+      accountingPeriod: "2026-12",
+      sourceVersion: "1",
+      reversalOf: linkedPaymentId!,
+      relatedFactId: linkedPaymentId!,
+      documentType: "REVERSAL",
+      documentId: `PG-EQ-REV-${exercise.id}`,
+    });
+    const reversalWhileLocked = await Promise.race([
+      reversalAttempt.then(() => "completed" as const, () => "rejected" as const),
+      new Promise<"blocked">((resolve) => setTimeout(() => resolve("blocked"), 100)),
+    ]);
+    expect(reversalWhileLocked).toBe("blocked");
+    releaseSettlement();
+    await settlementTransaction;
+    await expect(reversalAttempt).rejects.toThrow(
+      /SETTLED_EQUITY_PAYMENT_REVERSAL_REQUIRES_RECOVERY/,
+    );
+    const settled = await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id);
     expect(settled.status).toBe("SETTLED");
     expect(settled.settledBy).toBe(settler.id);
 
