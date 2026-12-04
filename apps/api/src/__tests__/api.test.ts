@@ -2539,7 +2539,7 @@ describe("equity ledger", () => {
       "GET",
       `/api/v1/equity-grants?personId=${OWNER}`,
     );
-    expect(grants.body.data).toHaveLength(2);
+    expect(grants.body.data).toHaveLength(4);
     const exercises = await call(
       "GET",
       `/api/v1/equity-exercises?grantId=${grantId}`,
