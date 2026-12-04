@@ -1057,6 +1057,8 @@ export interface FinancialFact {
   sourceVersion?: string;
   reversalOf?: string;
   reopeningRef?: string;
+  /** Linked OPTION exercise payment. Immutable once set. */
+  equityExerciseId?: UUID;
   /**
    * 财务子账（迁移 111）：业务文档身份、关联事实与功能币金额。
    * 全部可选，既有事实保持原样。
@@ -1898,9 +1900,28 @@ export interface EquityExercise {
   approvedBy?: UUID;
   approvedAt?: string;
   settledAt?: string;
+  settledBy?: UUID;
   createdAt: string;
   updatedAt: string;
   version: number;
+}
+
+/** Immutable external share-register evidence, attested by an independent verifier. */
+export interface EquityExerciseDeliveryEvidence {
+  id: UUID;
+  tenantId: UUID;
+  exerciseId: UUID;
+  personId: UUID;
+  units: DecimalString;
+  legalEntityRef: string;
+  registrySystem: string;
+  registryReference: string;
+  artifactRef: string;
+  artifactSha256: string;
+  issuedAt: string;
+  verifiedBy: UUID;
+  verifiedAt: string;
+  createdAt: string;
 }
 
 export interface EquityVesting {
