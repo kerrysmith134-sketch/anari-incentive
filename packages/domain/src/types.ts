@@ -1158,6 +1158,7 @@ export const GL_ACCOUNT_SEED: ReadonlyArray<{
   // 既有租户由各 adapter 的 ensureGlAccounts 在首次记账时补齐，无需回填历史。
   { code: "INCENTIVE_EXPENSE", name: "Incentive Expense", accountType: "EXPENSE", normalBalance: "DEBIT" },
   { code: "PAYABLE", name: "Accounts Payable", accountType: "LIABILITY", normalBalance: "CREDIT" },
+  { code: "EQUITY_CAPITAL", name: "Contributed Equity Capital", accountType: "EQUITY", normalBalance: "CREDIT" },
 ];
 
 export const GL_ACCOUNT_CODES = {
@@ -1170,6 +1171,7 @@ export const GL_ACCOUNT_CODES = {
   ALLOWANCE: "ALLOWANCE",
   INCENTIVE_EXPENSE: "INCENTIVE_EXPENSE",
   PAYABLE: "PAYABLE",
+  EQUITY_CAPITAL: "EQUITY_CAPITAL",
 } as const;
 
 // ----------------------------------------------------------------------
@@ -1898,6 +1900,11 @@ export interface EquityExercise {
   approvedBy?: UUID;
   approvedAt?: string;
   settledAt?: string;
+  /** Immutable proof references populated only by the guarded settlement path. */
+  paymentFactId?: UUID;
+  shareDeliveryEvidenceId?: UUID;
+  settledBy?: UUID;
+  settlementProofHash?: string;
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -2821,6 +2828,11 @@ export interface EvidenceNode {
   qualityStatus: EvidenceQualityStatus;
   normalizedPayload: Record<string, unknown>;
   payloadHash: string;
+  /** Source event identity; absent on manually attached evidence. */
+  rawEventId?: UUID;
+  rawEventType?: string;
+  rawSourceRecordId?: string;
+  rawSourceEventVersion?: string;
   supersedesId?: UUID;
   /** Person who submitted the evidence, when it came from an employee. */
   submittedBy?: UUID;
