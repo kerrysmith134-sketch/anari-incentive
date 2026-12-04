@@ -4013,7 +4013,7 @@ evidenceOpened: 1,rationale: "Self",
       sourceFactId: linkedPaymentId!,
       lines: [
         { accountCode: "CASH", debit: exercise.totalCost },
-        { accountCode: "AR", credit: exercise.totalCost },
+        { accountCode: "EQUITY_CONTRIBUTION", credit: exercise.totalCost },
       ],
     });
     expect(paymentJournal.totalDebit).toBe(exercise.totalCost);
