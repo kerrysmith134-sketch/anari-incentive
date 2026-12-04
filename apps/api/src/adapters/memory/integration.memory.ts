@@ -989,7 +989,12 @@ export function MemoryIntegrationMixin(Base: abstract new (...args: ConstructorP
 
     async listRawSourceRecords(
       tenantId: string,
-      filter?: { sourceSystem?: string; replayedOnly?: boolean },
+      filter?: {
+        sourceSystem?: string;
+        externalRecordId?: string;
+        sourceVersion?: string;
+        replayedOnly?: boolean;
+      },
     ): Promise<RawSourceRecord[]> {
       if (!this.tenants.has(tenantId)) notFound("Tenant", tenantId);
       return [...this.rawSourceRecords.values()]
@@ -997,7 +1002,10 @@ export function MemoryIntegrationMixin(Base: abstract new (...args: ConstructorP
           (record) =>
             record.tenantId === tenantId &&
             (!filter?.sourceSystem || record.sourceSystem === filter.sourceSystem) &&
-            (!filter?.replayedOnly || record.replayedAt !== null),
+            (!filter?.externalRecordId ||
+              record.externalRecordId === filter.externalRecordId) &&
+            (!filter?.sourceVersion || record.sourceVersion === filter.sourceVersion) &&
+            (!filter?.replayedOnly || Boolean(record.replayedAt)),
         )
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
