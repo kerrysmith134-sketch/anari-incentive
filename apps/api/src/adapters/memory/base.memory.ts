@@ -59,6 +59,7 @@ import type {
   ESignEnvelope,
   EmploymentContractAmendment,
   EquityExercise,
+  EquityExerciseDeliveryEvidence,
   EquityGrant,
   EquityVesting,
   ExternalIdentity,
@@ -287,6 +288,10 @@ export class MemoryPlatformStoreBase {
     protected readonly syncSchedules = new Map<string, SyncSchedule>();
     protected readonly equityGrants = new Map<string, EquityGrant>();
     protected readonly equityExercises = new Map<string, EquityExercise>();
+    protected readonly equityExerciseDeliveryEvidence = new Map<
+      string,
+      EquityExerciseDeliveryEvidence
+    >();
     protected readonly bounties = new Map<string, Bounty>();
     protected readonly policyEngineRecords = new Map<string, PolicyEngineRecord>();
     protected readonly incentiveAwardBatches = new Map<string, IncentiveAwardBatch>();
