@@ -15223,6 +15223,8 @@ components:
           type: string
         relatedFactId:
           type: string
+        equityExerciseId:
+          $ref: "#/components/schemas/Uuid"
         fxRate:
           type: string
         functionalCurrency:
