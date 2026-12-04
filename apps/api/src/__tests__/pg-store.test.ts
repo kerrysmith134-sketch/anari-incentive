@@ -3729,7 +3729,7 @@ evidenceOpened: 1,rationale: "Self",
       grantCode: `PG-EQ-${Date.now()}`,
       grantType: "OPTION",
       totalUnits: "10000",
-      strikePrice: "1.5",
+      strikePrice: "1.234567",
       currency: "CNY",
       grantDate: "2025-01-01T00:00:00Z",
       vestingStart: "2025-01-01T00:00:00Z",
@@ -3871,13 +3871,43 @@ evidenceOpened: 1,rationale: "Self",
     );
     expect(vesting.vestedUnits).toBe("2500");
     expect(vesting.availableUnits).toBe("2500");
+    const precisionExercise = await platform.createEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      grantId: grant.id,
+      units: "1.234567",
+      requestedBy: OWNER,
+    });
+    expect(precisionExercise.totalCost).toBe("1.524156");
+
+    const halfUpGrant = await platform.createEquityGrant({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
+      grantCode: `PG-EQ-HALF-UP-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "10",
+      strikePrice: "0.5",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    const halfUpBoundaryExercise = await platform.createEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      grantId: halfUpGrant.id,
+      units: "1.000001",
+      requestedBy: OWNER,
+    });
+    expect(halfUpBoundaryExercise.totalCost).toBe("0.500001");
+
     const exercise = await platform.createEquityExercise({
       tenantId: DEMO_TENANT_ID,
       grantId: grant.id,
       units: "1000",
       requestedBy: OWNER,
     });
-    expect(exercise.totalCost).toBe("1500");
+    expect(exercise.totalCost).toBe("1234.567");
     await expect(
       platform.approveEquityExercise({
         tenantId: DEMO_TENANT_ID,
@@ -4142,11 +4172,14 @@ evidenceOpened: 1,rationale: "Self",
       ),
     ).rejects.toThrow(/SETTLED_EQUITY_EXERCISE_IMMUTABLE/);
 
-    expect(
-      (
-        await platform.listEquityExercises(DEMO_TENANT_ID, grant.id)
-      ).map((candidate) => candidate.id),
-    ).toEqual([exercise.id]);
+    const persistedExercises = await platform.listEquityExercises(
+      DEMO_TENANT_ID,
+      grant.id,
+    );
+    expect(persistedExercises.map((candidate) => candidate.id)).toEqual(
+      expect.arrayContaining([precisionExercise.id, exercise.id]),
+    );
+    expect(persistedExercises).toHaveLength(2);
   });
 
   it("persists and enforces immutable legal-entity ownership on award lines", async () => {
