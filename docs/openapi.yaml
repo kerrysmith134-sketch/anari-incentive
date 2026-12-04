@@ -3669,6 +3669,11 @@ paths:
           schema:
             type: string
             enum: [DRAFT, POSTED]
+        - name: equityExerciseId
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/Uuid"
       responses:
         "200":
           description: Financial facts
@@ -6751,6 +6756,24 @@ paths:
           $ref: "#/components/responses/StateConflict"
 
   /api/v1/equity-exercises/{id}/delivery-evidence:
+    get:
+      tags: [Equity]
+      summary: Read the immutable Legal-verified share-register evidence
+      parameters:
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "200":
+          description: Delivery evidence
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     post:
       tags: [Equity]
       summary: Record Legal-verified external share-register evidence
