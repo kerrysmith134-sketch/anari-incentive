@@ -2544,7 +2544,7 @@ describe("equity ledger", () => {
       sourceFactId: paymentFact.id,
       lines: [
         { accountCode: "CASH", debit: paymentFact.amount },
-        { accountCode: "AR", credit: paymentFact.amount },
+        { accountCode: "EQUITY_CONTRIBUTION", credit: paymentFact.amount },
       ],
     });
     const settled = await call(
