@@ -30,6 +30,7 @@ import {
 } from "../modules/governance/activity-monitoring.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
+import { computeEquityArtifactAttestationHmac } from "../equity-artifact-verifier.js";
 import { seedApprovedSettlementGoFixture, seedSettlementContracts } from "./settlement-go-fixture.js";
 import { REFERENCE_POLICY_ID } from "../policy-registry.js";
 import { CHARGING_POLICY_ID, EQUIPMENT_POLICY_ID } from "./pack-ids.js";
@@ -38,6 +39,8 @@ const OWNER = "00000000-0000-4000-8000-000000000001";
 const MEMBER = "00000000-0000-4000-8000-000000000002";
 const ADJUDICATOR = "00000000-0000-4000-8000-000000000003";
 const CYCLE = "00000000-0000-4000-8000-000000000020";
+const TEST_EQUITY_ARTIFACT_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+process.env.EQUITY_ARTIFACT_ATTESTATION_KEY = TEST_EQUITY_ARTIFACT_KEY;
 
 const TEST_APPLICABILITY = {
   legalEntity: "N-Perform Test Entity",
@@ -2653,16 +2656,40 @@ describe("equity ledger", () => {
       exerciseId: freeOptionExercise.id,
       approvedBy: ADJUDICATOR,
     });
-    await platformStore.createEquityExerciseDeliveryEvidence({
+    const freeIssuedAt = new Date().toISOString();
+    const freeEvidenceFields = {
       tenantId: "tenant-demo",
       exerciseId: freeOptionExercise.id,
+      personId: freeOptionExercise.personId,
       units: "1",
+      legalEntityRef: "ANARI_CN",
       registrySystem: "ANARI_CAP_TABLE",
       registryReference: `FREE-CERT-${freeOptionExercise.id}`,
       artifactRef: `vault://equity/${freeOptionExercise.id}/certificate.pdf`,
-      artifactSha256: "d".repeat(64), artifactVersion: "test-fs-version-d", artifactSizeBytes: 64, artifactVerifiedAt: "2026-12-04T00:00:00.000Z", artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1",
-      issuedAt: new Date().toISOString(),
+      artifactSha256: "d".repeat(64),
+      artifactVersion: "test-fs-version-d",
+      artifactSizeBytes: 64,
+      artifactVerifiedAt: "2026-12-04T00:00:00.000Z",
+      artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1" as const,
+      issuedAt: freeIssuedAt,
       verifiedBy: MEMBER,
+    };
+    const freeEvidenceHmac = computeEquityArtifactAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, freeEvidenceFields);
+    await platformStore.createEquityExerciseDeliveryEvidence({
+      tenantId: freeEvidenceFields.tenantId,
+      exerciseId: freeEvidenceFields.exerciseId,
+      units: freeEvidenceFields.units,
+      registrySystem: freeEvidenceFields.registrySystem,
+      registryReference: freeEvidenceFields.registryReference,
+      artifactRef: freeEvidenceFields.artifactRef,
+      artifactSha256: freeEvidenceFields.artifactSha256,
+      artifactVersion: freeEvidenceFields.artifactVersion,
+      artifactSizeBytes: freeEvidenceFields.artifactSizeBytes,
+      artifactVerifiedAt: freeEvidenceFields.artifactVerifiedAt,
+      artifactVerificationMethod: freeEvidenceFields.artifactVerificationMethod,
+      artifactAttestationHmac: freeEvidenceHmac,
+      issuedAt: freeEvidenceFields.issuedAt,
+      verifiedBy: freeEvidenceFields.verifiedBy,
     });
     const freeSettler = await platformStore.createPerson({
       tenantId: "tenant-demo",
