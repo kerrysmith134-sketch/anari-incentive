@@ -675,6 +675,11 @@
       "file": "135_equity_exercise_evidence.sql",
       "bytes": 17372,
       "sha256": "0914d15f94fdd0e9b9626a06c6dee7787f848d358fc6430cf43fdcff9ad0b11e"
+    },
+    {
+      "file": "136_equity_exercise_gl_journal_evidence.sql",
+      "bytes": 10810,
+      "sha256": "c7f8d91fffc2db5175aba812b7d079827cddfa1fe02d7edb669f96ac20c0a698"
     }
   ]
 }
