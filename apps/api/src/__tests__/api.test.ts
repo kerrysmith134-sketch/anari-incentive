@@ -2550,7 +2550,7 @@ describe("equity ledger", () => {
     );
     expect(exercises.body.data).toHaveLength(1);
   });
-  it("supports zero-cash RSU/free OPTION delivery and rejects unsupported SAR", async () => {
+  it("supports cashless OPTION delivery and rejects RSU/SAR until dedicated lifecycles", async () => {
     const rsuGrant = await platformStore.createEquityGrant({
       tenantId: "tenant-demo",
       personId: OWNER,
@@ -2565,13 +2565,14 @@ describe("equity ledger", () => {
       cliffMonths: 0,
       vestingMonths: 12,
     });
-    const rsuExercise = await platformStore.createEquityExercise({
-      tenantId: "tenant-demo",
-      grantId: rsuGrant.id,
-      units: "1",
-      requestedBy: OWNER,
-    });
-    expect(rsuExercise.totalCost).toBe("0");
+    await expect(
+      platformStore.createEquityExercise({
+        tenantId: "tenant-demo",
+        grantId: rsuGrant.id,
+        units: "1",
+        requestedBy: OWNER,
+      }),
+    ).rejects.toThrow("EQ_EXERCISE_OPTION_ONLY");
 
     const zeroStrikeGrant = await platformStore.createEquityGrant({
       tenantId: "tenant-demo",
@@ -2647,6 +2648,69 @@ describe("equity ledger", () => {
       }),
     ).rejects.toThrow("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
   });
+  it("requires an explicit integration role for linked equity payment facts", async () => {
+    const grant = await platformStore.createEquityGrant({
+      tenantId: "tenant-demo",
+      personId: OWNER,
+      legalEntityRef: "ANARI_CN",
+      grantCode: `INT-PAYMENT-ROLE-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "100",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    const exercise = await platformStore.createEquityExercise({
+      tenantId: "tenant-demo", grantId: grant.id, units: "1", requestedBy: OWNER,
+    });
+    await platformStore.approveEquityExercise({
+      tenantId: "tenant-demo", exerciseId: exercise.id, approvedBy: ADJUDICATOR,
+    });
+    const payload = {
+      sourceSystem: "TEST_BANK_FEED",
+      sourceRecordId: `BANK-${exercise.id}`,
+      factType: "EQUITY_EXERCISE_PAYMENT",
+      amount: exercise.totalCost,
+      currency: exercise.currency,
+      qualityStatus: "VALID",
+      payload: { bankTransactionRef: `BANK-${exercise.id}` },
+      legalEntityId: "ANARI_CN",
+      contractRef: grant.grantCode,
+      instrumentType: "PAYMENT",
+      recognitionStatus: "POSTED",
+      accountingPeriod: "2026-12",
+      sourceVersion: "1",
+      documentType: "PAYMENT",
+      documentId: `EQ-PAY-${exercise.id}`,
+      equityExerciseId: exercise.id,
+    };
+    const adminOnlyApp = buildApp(appStore, undefined, {
+      async authenticate() {
+        return { tenantId: "tenant-demo", userId: "admin-only-test", roles: ["admin"], personId: ADJUDICATOR };
+      },
+    }, platformStore);
+    const adminResponse = await adminOnlyApp.inject({
+      method: "POST", url: "/api/v1/financial-facts", payload,
+    } as never);
+    expect(adminResponse.statusCode).toBe(403);
+
+    const integrationApp = buildApp(appStore, undefined, {
+      async authenticate() {
+        return { tenantId: "tenant-demo", userId: "integration-test", roles: ["integration"], servicePrincipal: true };
+      },
+    }, platformStore);
+    const integrationResponse = await integrationApp.inject({
+      method: "POST", url: "/api/v1/financial-facts", payload,
+    } as never);
+    expect(integrationResponse.statusCode).toBe(201);
+    expect(integrationResponse.json().data.equityExerciseId).toBe(exercise.id);
+    await adminOnlyApp.close();
+    await integrationApp.close();
+  });
+
 });
 
 describe("bounty marketplace", () => {
