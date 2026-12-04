@@ -673,20 +673,21 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
             [input.tenantId, input.sourceSystem, input.sourceRecordId, input.factType],
           );
           const existing = current[0];
-          if (existing?.equity_exercise_id || input.equityExerciseId) {
-            if (existing?.equity_exercise_id !== input.equityExerciseId) {
+          if (existing?.equity_exercise_id) {
+            if (existing.equity_exercise_id !== input.equityExerciseId) {
               throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
             }
-            if (existing && input.equityExerciseId) {
-              const matches = parseDecimal(String(existing.amount)) === parseDecimal(input.amount) &&
-                String(existing.currency).trim() === input.currency &&
-                existing.legal_entity_id === input.legalEntityId &&
-                existing.contract_ref === input.contractRef &&
-                existing.document_type === input.documentType &&
-                existing.document_id === input.documentId;
-              if (!matches) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
-              return this.mapSubledgerFact(existing);
-            }
+            const matches = parseDecimal(String(existing.amount)) === parseDecimal(input.amount) &&
+              String(existing.currency).trim() === input.currency &&
+              existing.legal_entity_id === input.legalEntityId &&
+              existing.contract_ref === input.contractRef &&
+              existing.document_type === input.documentType &&
+              existing.document_id === input.documentId;
+            if (!matches) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+            return this.mapSubledgerFact(existing);
+          }
+          if (input.equityExerciseId && existing) {
+            throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
           }
           if (input.equityExerciseId) {
             const { rows: er } = await client.query(
