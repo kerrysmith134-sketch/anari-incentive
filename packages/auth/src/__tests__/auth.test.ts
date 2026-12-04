@@ -162,6 +162,21 @@ describe("OIDC authenticator", () => {
       auth.authenticate({ authorization: `Bearer ${emptyPersonToken}` }),
     ).rejects.toMatchObject({ code: "PERSON_CLAIM_INVALID" });
 
+    const nullPersonToken = await signTestToken(
+      privateKey,
+      {
+        sub: "worker-1",
+        tenant_id: "tenant-a",
+        person_id: null,
+        azp: "worker-client",
+        roles: ["integration"],
+      },
+      { issuer: "https://issuer.example", audience: "anari-incentive" },
+    );
+    await expect(
+      auth.authenticate({ authorization: `Bearer ${nullPersonToken}` }),
+    ).rejects.toMatchObject({ code: "PERSON_CLAIM_INVALID" });
+
     const blankTenantToken = await signTestToken(
       privateKey,
       {
