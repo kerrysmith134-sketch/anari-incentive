@@ -26,6 +26,8 @@ const productionEnv = (): NodeJS.ProcessEnv => ({
   STORE: "postgres",
   DATABASE_URL: "postgres://x",
   RATE_LIMIT_PER_MINUTE: "120",
+  EQUITY_ARTIFACTS_ROOT: "/run/vault/equity-artifacts",
+  MAX_EQUITY_ARTIFACT_BYTES: "20971520",
 });
 
 describe("validateRuntimeConfig", () => {
@@ -129,6 +131,15 @@ describe("validateRuntimeConfig", () => {
     ).toThrow(/unsafe configuration/);
   });
 
+  it("requires an absolute controlled Vault artifact mount in production", () => {
+    const env = productionEnv(); delete env.EQUITY_ARTIFACTS_ROOT;
+    expect(validateRuntimeConfig(env).fatal).toEqual(expect.arrayContaining([expect.stringContaining("EQUITY_ARTIFACTS_ROOT is required")]));
+    env.EQUITY_ARTIFACTS_ROOT = "relative/artifacts";
+    expect(validateRuntimeConfig(env).fatal).toEqual(expect.arrayContaining([expect.stringContaining("must be an absolute path")]));
+  });
+  it("rejects an unsafe maximum equity artifact size", () => {
+    expect(validateRuntimeConfig({ ...productionEnv(), MAX_EQUITY_ARTIFACT_BYTES: "999999999" }).fatal).toEqual(expect.arrayContaining([expect.stringContaining("MAX_EQUITY_ARTIFACT_BYTES")]));
+  });
   describe("integration webhook keys", () => {
     it("accepts a complete production configuration", () => {
       const issues = validateRuntimeConfig(productionEnv());

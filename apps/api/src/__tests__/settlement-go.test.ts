@@ -249,7 +249,7 @@ describe("D-07 auditable settlement GO", () => {
       registrySystem: "TEST_CAP_TABLE",
       registryReference: `CERT-${cnExercise.id}`,
       artifactRef: `vault://test/${cnExercise.id}/certificate.pdf`,
-      artifactSha256: "c".repeat(64),
+      artifactSha256: "c".repeat(64), artifactVersion: "test-fs-version-c", artifactSizeBytes: 64, artifactVerifiedAt: "2026-12-04T00:00:00.000Z", artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1",
       issuedAt: new Date().toISOString(),
       verifiedBy: people.legal.id,
     });

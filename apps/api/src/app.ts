@@ -402,6 +402,7 @@ import { registerEvidencePackageRoutes } from "./modules/evidence/evidence-packa
 import { registerApprovalRoutes } from "./modules/approvals/approval-requests.routes.js";
 import { registerPayrollRoutes } from "./modules/settlement/payroll.routes.js";
 import { registerRewardsRoutes } from "./modules/rewards/rewards.routes.js";
+import type { EquityArtifactVerifier } from "./equity-artifact-verifier.js";
 import { registerSettlementRoutes } from "./modules/settlement/settlement-budget.routes.js";
 import { registerWorkPackageRoutes } from "./modules/workpackages/work-packages.routes.js";
 import { registerDecisionRoutes } from "./modules/decisions/decision.routes.js";
@@ -452,6 +453,8 @@ export type AgentRuntimeFactory = (
 ) => AgentRuntime;
 
 export interface BuildAppOptions {
+  /** Controlled storage reader that hashes actual share-register artifact bytes. */
+  equityArtifactVerifier?: EquityArtifactVerifier;
   /** Action types that must carry a matching approvalRequestId. */
   requiredApprovals?: string[];
   /** HMAC secrets by webhook source name for POST /api/v1/webhooks/:source. */
@@ -1670,7 +1673,7 @@ export function buildApp(
         ),
     }),
   );
-  app.register(registerRewardsRoutes({ platformStore, storeFor, countEvent }));
+  app.register(registerRewardsRoutes({ platformStore, storeFor, countEvent, equityArtifactVerifier: options.equityArtifactVerifier }));
   app.register(
     registerSettlementRoutes({
       platformStore,

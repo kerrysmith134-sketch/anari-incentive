@@ -919,6 +919,10 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       registryReference: string;
       artifactRef: string;
       artifactSha256: string;
+      artifactVersion: string;
+      artifactSizeBytes: number;
+      artifactVerifiedAt: string;
+      artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1";
       issuedAt: string;
       verifiedBy: string;
     }): Promise<EquityExerciseDeliveryEvidence> {
@@ -946,7 +950,9 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
           }
           if (!grant.legalEntityRef || parseDecimal(input.units) !== parseDecimal(exercise.units) ||
-              !/^[a-f0-9]{64}$/i.test(input.artifactSha256) || !input.registrySystem.trim() ||
+              !/^[a-f0-9]{64}$/i.test(input.artifactSha256) || !input.artifactVersion.trim() ||
+              !Number.isSafeInteger(input.artifactSizeBytes) || input.artifactSizeBytes < 1 || !Number.isFinite(Date.parse(input.artifactVerifiedAt)) || input.artifactVerificationMethod !== "VAULT_MOUNT_SHA256_V1" ||
+              !input.registrySystem.trim() ||
               !input.registryReference.trim() || !input.artifactRef.trim()) {
             throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_MISMATCH");
           }
@@ -964,10 +970,10 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           );
           if (!verifierRows[0]) notFound("Person", input.verifiedBy);
           const { rows } = await client.query(
-            "INSERT INTO equity_exercise_delivery_evidence (id,tenant_id,exercise_id,person_id,units,legal_entity_ref,registry_system,registry_reference,artifact_ref,artifact_sha256,issued_at,verified_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *",
+            "INSERT INTO equity_exercise_delivery_evidence (id,tenant_id,exercise_id,person_id,units,legal_entity_ref,registry_system,registry_reference,artifact_ref,artifact_sha256,artifact_version,artifact_size_bytes,artifact_verified_at,artifact_verification_method,issued_at,verified_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *",
             [randomUUID(), input.tenantId, exercise.id, exercise.personId, formatDecimal(parseDecimal(input.units)),
-              grant.legalEntityRef.trim(), input.registrySystem.trim(), input.registryReference.trim(),
-              input.artifactRef.trim(), input.artifactSha256.toLowerCase(), new Date(issuedMs).toISOString(), input.verifiedBy],
+              grant.legalEntityRef.trim(), input.registrySystem.trim(), input.registryReference.trim(), input.artifactRef.trim(), input.artifactSha256.toLowerCase(),
+              input.artifactVersion, input.artifactSizeBytes, new Date(input.artifactVerifiedAt).toISOString(), input.artifactVerificationMethod, new Date(issuedMs).toISOString(), input.verifiedBy],
           );
           const row = rows[0];
           return {
@@ -975,6 +981,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             units: formatDecimal(parseDecimal(String(row.units))), legalEntityRef: row.legal_entity_ref,
             registrySystem: row.registry_system, registryReference: row.registry_reference,
             artifactRef: row.artifact_ref, artifactSha256: row.artifact_sha256,
+            artifactVersion: row.artifact_version, artifactSizeBytes: Number(row.artifact_size_bytes), artifactVerifiedAt: row.artifact_verified_at ? new Date(row.artifact_verified_at).toISOString() : "", artifactVerificationMethod: row.artifact_verification_method,
             issuedAt: new Date(row.issued_at).toISOString(), verifiedBy: row.verified_by,
             verifiedAt: new Date(row.verified_at).toISOString(), createdAt: new Date(row.created_at).toISOString(),
           };
@@ -1009,6 +1016,8 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           registryReference: row.registry_reference,
           artifactRef: row.artifact_ref,
           artifactSha256: row.artifact_sha256,
+          artifactVersion: row.artifact_version, artifactSizeBytes: Number(row.artifact_size_bytes),
+          artifactVerifiedAt: row.artifact_verified_at ? new Date(row.artifact_verified_at).toISOString() : "", artifactVerificationMethod: row.artifact_verification_method,
           issuedAt: new Date(row.issued_at).toISOString(),
           verifiedBy: row.verified_by,
           verifiedAt: new Date(row.verified_at).toISOString(),
@@ -1131,7 +1140,9 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         );
         const evidence = evidenceRows[0];
         if (!evidence || parseDecimal(String(evidence.units)) !== parseDecimal(exercise.units) ||
-            evidence.person_id !== exercise.personId || evidence.legal_entity_ref !== grant.legalEntityRef) {
+            evidence.person_id !== exercise.personId || evidence.legal_entity_ref !== grant.legalEntityRef ||
+            evidence.artifact_verification_method !== "VAULT_MOUNT_SHA256_V1" || !evidence.artifact_version ||
+            Number(evidence.artifact_size_bytes) < 1 || !evidence.artifact_verified_at) {
           throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_REQUIRED");
         }
         if (input.settledBy === exercise.requestedBy || input.settledBy === exercise.approvedBy || input.settledBy === evidence.verified_by) {

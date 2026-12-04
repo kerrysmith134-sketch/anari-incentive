@@ -825,6 +825,10 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       registryReference: string;
       artifactRef: string;
       artifactSha256: string;
+      artifactVersion: string;
+      artifactSizeBytes: number;
+      artifactVerifiedAt: string;
+      artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1";
       issuedAt: string;
       verifiedBy: string;
     }): Promise<EquityExerciseDeliveryEvidence> {
@@ -845,7 +849,9 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       if (
         parseDecimal(input.units) !== parseDecimal(exercise.units) ||
         !grant.legalEntityRef ||
-        !/^[a-f0-9]{64}$/i.test(input.artifactSha256) ||
+        !/^[a-f0-9]{64}$/i.test(input.artifactSha256) || !input.artifactVersion.trim() ||
+        !Number.isSafeInteger(input.artifactSizeBytes) || input.artifactSizeBytes < 1 ||
+        !Number.isFinite(Date.parse(input.artifactVerifiedAt)) || input.artifactVerificationMethod !== "VAULT_MOUNT_SHA256_V1" ||
         !input.registrySystem.trim() || !input.registryReference.trim() || !input.artifactRef.trim()
       ) {
         throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_MISMATCH");
@@ -867,6 +873,10 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         legalEntityRef: grant.legalEntityRef.trim(), registrySystem: input.registrySystem.trim(),
         registryReference: input.registryReference.trim(), artifactRef: input.artifactRef.trim(),
         artifactSha256: input.artifactSha256.toLowerCase(),
+        artifactVersion: input.artifactVersion,
+        artifactSizeBytes: input.artifactSizeBytes,
+        artifactVerifiedAt: new Date(input.artifactVerifiedAt).toISOString(),
+        artifactVerificationMethod: input.artifactVerificationMethod,
         issuedAt: new Date(issuedMs).toISOString(), verifiedBy: input.verifiedBy,
         verifiedAt: timestamp, createdAt: timestamp,
       };
@@ -974,7 +984,8 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       }
       const delivery = this.equityExerciseDeliveryEvidence.get(exercise.id);
       if (!delivery || parseDecimal(delivery.units) !== parseDecimal(exercise.units) ||
-          delivery.personId !== exercise.personId || delivery.legalEntityRef !== grant.legalEntityRef) {
+          delivery.personId !== exercise.personId || delivery.legalEntityRef !== grant.legalEntityRef ||
+          delivery.artifactVerificationMethod !== "VAULT_MOUNT_SHA256_V1" || !delivery.artifactVersion || delivery.artifactSizeBytes < 1 || !delivery.artifactVerifiedAt) {
         throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_REQUIRED");
       }
       const settler = this.persons.get(input.settledBy);

@@ -1922,6 +1922,10 @@ export interface EquityExerciseDeliveryEvidence {
   registryReference: string;
   artifactRef: string;
   artifactSha256: string;
+  artifactVersion: string;
+  artifactSizeBytes: number;
+  artifactVerifiedAt: string;
+  artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1" | "CALLER_ATTESTED_LEGACY";
   issuedAt: string;
   verifiedBy: UUID;
   verifiedAt: string;

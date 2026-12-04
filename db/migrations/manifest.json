@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T00:00:00.000Z",
+  "generatedAt": "2026-12-04T12:50:00.000Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -680,6 +680,11 @@
       "file": "136_equity_exercise_gl_journal_evidence.sql",
       "bytes": 11309,
       "sha256": "2fd93d40105923cf97cc518f0c620f16bb8412ae62e355de1364e4e3ee5bdf79"
+    },
+    {
+      "file": "137_equity_artifact_content_verification.sql",
+      "bytes": 2817,
+      "sha256": "ebf67d0f1dbfbbd29848e1f3cd312e0e3118be4b9031b4d8d0e84b853f66f8bb"
     }
   ]
 }

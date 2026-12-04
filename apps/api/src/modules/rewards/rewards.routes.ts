@@ -23,6 +23,8 @@ import {
 } from "@anari/contracts";
 import { ForbiddenError } from "@anari/auth";
 import { NotFoundError } from "../../store.js";
+import type { EquityArtifactVerifier } from "../../equity-artifact-verifier.js";
+import { EquityArtifactVerificationError } from "../../equity-artifact-verifier.js";
 
 /** 与 app.ts 中的 BadRequestError 同语义（协议层 400）。 */
 class BadRequestError extends Error {
@@ -54,8 +56,9 @@ export function registerRewardsRoutes(deps: {
   platformStore: IncentivePort & TenantPort;
   storeFor: (request: FastifyRequest) => IncentiveStore;
   countEvent: (event: string) => void;
+  equityArtifactVerifier?: EquityArtifactVerifier;
 }): FastifyPluginAsync {
-  const { platformStore, storeFor, countEvent } = deps;
+  const { platformStore, storeFor, countEvent, equityArtifactVerifier } = deps;
   return async (app: FastifyInstance) => {
     // AUD-017/D-04：股权为扩展域——子插件级 FeatureGuard 只罩股权路由，
     // 悬赏任务（P0 制度域）不受影响。
@@ -244,6 +247,8 @@ export function registerRewardsRoutes(deps: {
   equity.post("/api/v1/equity-exercises/:id/delivery-evidence", async (request, reply) => {
     requireRoles(request, "legal", "admin");
     const body = parse(createEquityExerciseDeliveryEvidenceSchema, request.body);
+    if (!equityArtifactVerifier) throw new EquityArtifactVerificationError("EQUITY_ARTIFACT_VERIFIER_NOT_CONFIGURED", "controlled equity artifact verification is not configured", 503);
+    const verifiedArtifact = await equityArtifactVerifier.verify({ artifactRef: body.artifactRef, expectedSha256: body.artifactSha256 });
     const evidence = await platformStore.createEquityExerciseDeliveryEvidence({
       tenantId: tenantOf(request),
       exerciseId: idOf(request),
@@ -251,7 +256,11 @@ export function registerRewardsRoutes(deps: {
       registrySystem: body.registrySystem,
       registryReference: body.registryReference,
       artifactRef: body.artifactRef,
-      artifactSha256: body.artifactSha256,
+      artifactSha256: verifiedArtifact.sha256,
+      artifactVersion: verifiedArtifact.objectVersion,
+      artifactSizeBytes: verifiedArtifact.sizeBytes,
+      artifactVerifiedAt: verifiedArtifact.verifiedAt,
+      artifactVerificationMethod: verifiedArtifact.method,
       issuedAt: body.issuedAt,
       verifiedBy: requireActorRequired(request, body.verifiedBy, "verify delivery"),
     });

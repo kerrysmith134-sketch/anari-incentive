@@ -1083,6 +1083,10 @@ export interface IncentivePort {
     registryReference: string;
     artifactRef: string;
     artifactSha256: string;
+    artifactVersion: string;
+    artifactSizeBytes: number;
+    artifactVerifiedAt: string;
+    artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1";
     issuedAt: string;
     verifiedBy: string;
   }): Promise<EquityExerciseDeliveryEvidence>;

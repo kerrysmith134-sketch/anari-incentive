@@ -269,7 +269,7 @@ beforeEach(() => {
       ],
     },
   });
-  app = buildApp(appStore, undefined, undefined, platformStore);
+  app = buildApp(appStore, undefined, undefined, platformStore, { equityArtifactVerifier: { async verify({ expectedSha256 }) { return { sha256: expectedSha256.toLowerCase(), objectVersion: "test-vault-version-1", sizeBytes: 1024, verifiedAt: "2026-12-04T00:00:00.000Z", method: "VAULT_MOUNT_SHA256_V1" }; } } });
 });
 
 describe("authentication", () => {
@@ -2660,7 +2660,7 @@ describe("equity ledger", () => {
       registrySystem: "ANARI_CAP_TABLE",
       registryReference: `FREE-CERT-${freeOptionExercise.id}`,
       artifactRef: `vault://equity/${freeOptionExercise.id}/certificate.pdf`,
-      artifactSha256: "d".repeat(64),
+      artifactSha256: "d".repeat(64), artifactVersion: "test-fs-version-d", artifactSizeBytes: 64, artifactVerifiedAt: "2026-12-04T00:00:00.000Z", artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1",
       issuedAt: new Date().toISOString(),
       verifiedBy: MEMBER,
     });

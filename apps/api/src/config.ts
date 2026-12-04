@@ -8,6 +8,7 @@
  * All rules are pure functions of the environment so they can be unit tested.
  */
 
+import { isAbsolute } from "node:path";
 import { MIN_INTEGRATION_KEY_LENGTH } from "./integration-crypto.js";
 
 export interface RuntimeConfigIssues {
@@ -74,6 +75,14 @@ export function validateRuntimeConfig(
 
   if (usePostgres && !env.DATABASE_URL) {
     fatal.push("STORE=postgres requires DATABASE_URL");
+  }
+  if (production) {
+    if (!hasText(env.EQUITY_ARTIFACTS_ROOT)) fatal.push("EQUITY_ARTIFACTS_ROOT is required in production for controlled share-register artifact verification");
+    else if (!isAbsolute(env.EQUITY_ARTIFACTS_ROOT)) fatal.push("EQUITY_ARTIFACTS_ROOT must be an absolute path to the read-only Vault artifact mount");
+  }
+  if (hasText(env.MAX_EQUITY_ARTIFACT_BYTES)) {
+    const n = Number(env.MAX_EQUITY_ARTIFACT_BYTES);
+    if (!Number.isSafeInteger(n) || n < 1 || n > 100 * 1024 * 1024) fatal.push("MAX_EQUITY_ARTIFACT_BYTES must be an integer between 1 and 104857600");
   }
 
   // NP-009 / 2026-11-21 audit: webhook signatures and raw-payload encryption
