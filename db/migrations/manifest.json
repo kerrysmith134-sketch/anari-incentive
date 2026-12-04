@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T21:00:18.241Z",
+  "generatedAt": "2026-12-04T21:03:42.403Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -703,8 +703,8 @@
     },
     {
       "file": "141_settlement_go_transition_event_guard.sql",
-      "bytes": 8226,
-      "sha256": "38d831271173cd50d042917e016f3860a96f904c700a5bf7cfcaff9e8637f69d"
+      "bytes": 8322,
+      "sha256": "4b0e9c48df1678f4ea438bd08533a1f27fa18d5bff44526e921cf3bb08f74f5a"
     }
   ]
 }
