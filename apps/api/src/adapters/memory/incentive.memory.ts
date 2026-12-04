@@ -729,7 +729,13 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
           `EQ_UNITS_EXCEED_AVAILABLE: ${vesting.availableUnits}`,
         );
       }
-      const totalCost = (units * parseDecimal(grant.strikePrice)) / 1_000_000n;
+      // Keep monetary precision deterministic: the product is scaled by 1e12,
+      // so divide by 1e6 using the same HALF_UP contract as other money paths.
+      const totalCost = divRound(
+        units * parseDecimal(grant.strikePrice),
+        1_000_000n,
+        "HALF_UP",
+      );
       const timestamp = now();
       const exercise: EquityExercise = {
         id: randomUUID(),
