@@ -231,6 +231,16 @@ export function registerRewardsRoutes(deps: {
     );
   });
 
+  equity.get("/api/v1/equity-exercises/:id/delivery-evidence", async (request) => {
+    requireRoles(request, "finance", "legal", "admin");
+    const evidence = await platformStore.getEquityExerciseDeliveryEvidence(
+      tenantOf(request),
+      idOf(request),
+    );
+    if (!evidence) throw new NotFoundError("EquityExerciseDeliveryEvidence");
+    return data(evidence, request);
+  });
+
   equity.post("/api/v1/equity-exercises/:id/delivery-evidence", async (request, reply) => {
     requireRoles(request, "legal", "admin");
     const body = parse(createEquityExerciseDeliveryEvidenceSchema, request.body);
