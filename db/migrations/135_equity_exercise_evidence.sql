@@ -1,7 +1,7 @@
--- 135: Option exercise settlement requires a linked posted payment and
--- an immutable Legal-verified share-register delivery record.
--- RSU and SAR exercises remain unsupported until their distinct settlement
--- economics (vesting/share release or cash-value calculation) are implemented.
+-- 135: OPTION/RSU settlement requires immutable Legal-verified share-register
+-- delivery evidence. Positive-cost OPTION also requires one exact linked POSTED
+-- payment; zero-cost OPTION and RSU settlement are cashless. SAR remains NO-GO
+-- until its fair-value cash-settlement model is implemented.
 
 BEGIN;
 
