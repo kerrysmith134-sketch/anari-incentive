@@ -1086,6 +1086,10 @@ export interface IncentivePort {
     issuedAt: string;
     verifiedBy: string;
   }): Promise<EquityExerciseDeliveryEvidence>;
+  getEquityExerciseDeliveryEvidence(
+    tenantId: string,
+    exerciseId: string,
+  ): Promise<EquityExerciseDeliveryEvidence | undefined>;
   settleEquityExercise(input: {
     tenantId: string;
     exerciseId: string;
