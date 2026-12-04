@@ -949,7 +949,7 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
           .filter((line) => line.accountCode === "CASH")
           .reduce((sum, line) => sum + parseDecimal(line.debit), 0n);
         const arCredit = paymentJournal.lines
-          .filter((line) => line.accountCode === "AR")
+          .filter((line) => line.accountCode === "EQUITY_CONTRIBUTION")
           .reduce((sum, line) => sum + parseDecimal(line.credit), 0n);
         const currencyMismatch = paymentJournal.lines.some((line) =>
           line.currency.trim().toUpperCase() !== payment.currency.trim().toUpperCase(),
