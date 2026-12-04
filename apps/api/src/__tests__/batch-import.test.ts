@@ -125,7 +125,7 @@ describe("equity grant manual adjustment", () => {
     const created = await call("POST", "/api/v1/equity-grants", {
       personId: OWNER,
       grantCode: `EQ-${Date.now()}`,
-      grantType: "RSU",
+      grantType: "OPTION",
       totalUnits: "10000",
       strikePrice: "1",
       currency: "CNY",
