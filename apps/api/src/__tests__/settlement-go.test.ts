@@ -206,9 +206,39 @@ describe("D-07 auditable settlement GO", () => {
       await platformStore.approveEquityExercise({
         tenantId: tenant.id,
         exerciseId: exercise.id,
-        approvedBy: people.finance.id,
+        approvedBy: people.management.id,
       });
     }
+    await platformStore.createFinancialFact({
+      tenantId: tenant.id,
+      sourceSystem: "TEST_BANK_FEED",
+      sourceRecordId: `BANK-EQ-${cnExercise.id}`,
+      factType: "EQUITY_EXERCISE_PAYMENT",
+      amount: cnExercise.totalCost,
+      currency: cnExercise.currency,
+      qualityStatus: "VALID",
+      payload: { bankTransactionRef: `BANK-EQ-${cnExercise.id}` },
+      legalEntityId: "ANARI_CN",
+      contractRef: cnGrant.grantCode,
+      instrumentType: "PAYMENT",
+      recognitionStatus: "POSTED",
+      accountingPeriod: "2026-12",
+      sourceVersion: "1",
+      documentType: "PAYMENT",
+      documentId: `EQ-PAY-${cnExercise.id}`,
+      equityExerciseId: cnExercise.id,
+    });
+    await platformStore.createEquityExerciseDeliveryEvidence({
+      tenantId: tenant.id,
+      exerciseId: cnExercise.id,
+      units: cnExercise.units,
+      registrySystem: "TEST_CAP_TABLE",
+      registryReference: `CERT-${cnExercise.id}`,
+      artifactRef: `vault://test/${cnExercise.id}/certificate.pdf`,
+      artifactSha256: "c".repeat(64),
+      issuedAt: new Date().toISOString(),
+      verifiedBy: people.legal.id,
+    });
 
     const pilot = await persistPassingPilotRun(platformStore, tenant.id, people.requester.id);
     const request = await requestGo(app, tenant.id, pilot.id, ["EQUITY_EXERCISE"]);
@@ -232,6 +262,7 @@ describe("D-07 auditable settlement GO", () => {
     const matching = await app.inject({
       method: "POST",
       url: `/api/v1/equity-exercises/${cnExercise.id}/settle`,
+      payload: { settledBy: people.finance.id },
     });
     expect(matching.statusCode).toBe(200);
     expect(matching.json().data.status).toBe("SETTLED");
@@ -239,6 +270,7 @@ describe("D-07 auditable settlement GO", () => {
     const wrongEntity = await app.inject({
       method: "POST",
       url: `/api/v1/equity-exercises/${hkExercise.id}/settle`,
+      payload: { settledBy: people.finance.id },
     });
     expect(wrongEntity.statusCode).toBe(403);
     expect(wrongEntity.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
@@ -300,6 +332,7 @@ describe("D-07 auditable settlement GO", () => {
     const blocked = await app.inject({
       method: "POST",
       url: `/api/v1/equity-exercises/${exercise.id}/settle`,
+      payload: { settledBy: people.finance.id },
     });
     expect(blocked.statusCode).toBe(403);
     expect(blocked.json().error.code).toBe("SETTLEMENT_GO_REQUIRED");
