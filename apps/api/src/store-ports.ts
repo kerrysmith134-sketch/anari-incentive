@@ -50,6 +50,7 @@ import type {
   ESignEnvelope,
   EmploymentContractAmendment,
   EquityExercise,
+  EquityExerciseDeliveryEvidence,
   EquityGrant,
   EquityVesting,
   ExternalIdentity,
@@ -421,6 +422,7 @@ export interface BudgetPort {
     /** 税额（迁移 112）：taxAmount = amount × taxRate / 100。 */
     taxRate?: string;
     taxAmount?: string;
+    equityExerciseId?: string;
   }): Promise<FinancialFact>;
   getFinancialFact(
     tenantId: string,
@@ -440,6 +442,7 @@ export interface BudgetPort {
       documentType?: FinancialFact["documentType"];
       documentId?: string;
       relatedFactId?: string;
+      equityExerciseId?: string;
     },
   ): Promise<FinancialFact[]>;
   // 迁移 112：复式记账（gl_accounts / gl_journals / gl_journal_lines）。
@@ -1072,11 +1075,23 @@ export interface IncentivePort {
     exerciseId: string;
     approvedBy: string;
   }): Promise<EquityExercise>;
+  createEquityExerciseDeliveryEvidence(input: {
+    tenantId: string;
+    exerciseId: string;
+    units: string;
+    registrySystem: string;
+    registryReference: string;
+    artifactRef: string;
+    artifactSha256: string;
+    issuedAt: string;
+    verifiedBy: string;
+  }): Promise<EquityExerciseDeliveryEvidence>;
   settleEquityExercise(input: {
     tenantId: string;
     exerciseId: string;
     expectedCurrency: string;
     expectedLegalEntityRef: string;
+    settledBy: string;
   }): Promise<EquityExercise>;
   createBounty(input: {
     tenantId: string;
