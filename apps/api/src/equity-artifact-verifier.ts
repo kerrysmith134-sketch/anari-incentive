@@ -92,7 +92,7 @@ export function isEquityArtifactRefScopedToExercise(
   tenantId: string,
   exerciseId: string,
 ): boolean {
-  const prefix = `vault://equity/${tenantId}/${exerciseId}/`;
+  const prefix = `vault://equity/${tenantId.toLowerCase()}/${exerciseId.toLowerCase()}/`;
   return artifactRef.startsWith(prefix) && artifactRef.length > prefix.length;
 }
 

@@ -2547,7 +2547,7 @@ describe("equity ledger", () => {
       },
     );
     expect(crossTenantArtifact.status).toBe(403);
-    expect(crossTenantArtifact.body.error.message).toContain("EQUITY_ARTIFACT_REFERENCE_SCOPE_MISMATCH");
+    expect(crossTenantArtifact.body.error.code).toBe("EQUITY_ARTIFACT_REFERENCE_SCOPE_MISMATCH");
 
     const delivery = await call(
       "POST",
