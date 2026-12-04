@@ -168,6 +168,94 @@ if [ "$SESSION_TZ" != "Pacific/Honolulu" ]; then
   exit 1
 fi
 
+# Apply through 134 first so the next migration can be exercised against
+# realistic legacy equity rows without changing the already-upgraded baseline.
+echo "== phase 1b: apply through migration 134 before equity legacy preflight tests =="
+DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migrate.ts --until 134
+
+LEGACY_EQUITY_TENANT="00000000-0000-4000-8000-000000000901"
+LEGACY_EQUITY_PERSON="00000000-0000-4000-8000-000000000902"
+LEGACY_OPTION_GRANT="00000000-0000-4000-8000-000000000903"
+LEGACY_SETTLED_EXERCISE="00000000-0000-4000-8000-000000000904"
+LEGACY_RSU_GRANT="00000000-0000-4000-8000-000000000905"
+LEGACY_RSU_EXERCISE="00000000-0000-4000-8000-000000000906"
+
+echo "== phase 1c: migration 135 refuses legacy SETTLED equity exercises =="
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
+INSERT INTO tenants (id,name,slug,default_currency)
+VALUES ('$LEGACY_EQUITY_TENANT','Equity Migration Guard Test','equity-migration-guard-test','CNY');
+INSERT INTO people (id,tenant_id,employee_code,display_name)
+VALUES ('$LEGACY_EQUITY_PERSON','$LEGACY_EQUITY_TENANT','EQ-GUARD-001','Equity Migration Guard');
+INSERT INTO equity_grants
+  (id,tenant_id,person_id,grant_code,grant_type,total_units,strike_price,currency,
+   grant_date,vesting_start,cliff_months,vesting_months,legal_entity_ref)
+VALUES
+  ('$LEGACY_OPTION_GRANT','$LEGACY_EQUITY_TENANT','$LEGACY_EQUITY_PERSON',
+   'EQ-GUARD-OPTION-SETTLED','OPTION',100,1,'CNY',now(),now(),0,12,'ANARI_CN');
+INSERT INTO equity_exercises
+  (id,tenant_id,grant_id,person_id,units,strike_price,total_cost,currency,status,requested_by)
+VALUES
+  ('$LEGACY_SETTLED_EXERCISE','$LEGACY_EQUITY_TENANT','$LEGACY_OPTION_GRANT',
+   '$LEGACY_EQUITY_PERSON',1,1,1,'CNY','SETTLED','$LEGACY_EQUITY_PERSON');
+SQL
+set +e
+DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migrate.ts > "$TEST_WORKDIR/migrate-legacy-settled.log" 2>&1
+LEGACY_SETTLED_STATUS=$?
+set -e
+if [ "$LEGACY_SETTLED_STATUS" -eq 0 ] || ! grep -q "LEGACY_SETTLED_EQUITY_EXERCISES_REQUIRE_RECONCILIATION" "$TEST_WORKDIR/migrate-legacy-settled.log"; then
+  cat "$TEST_WORKDIR/migrate-legacy-settled.log"
+  echo "migration 135 did not fail closed on a legacy SETTLED equity exercise" >&2
+  exit 1
+fi
+LEDGER_135="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc "SELECT count(*) FROM schema_migrations WHERE version='135_equity_exercise_evidence'")"
+DELIVERY_TABLE="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc "SELECT to_regclass('public.equity_exercise_delivery_evidence') IS NOT NULL")"
+PAYMENT_COLUMN="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='financial_facts' AND column_name='equity_exercise_id')")"
+if [ "$LEDGER_135" != "0" ] || [ "$DELIVERY_TABLE" != "f" ] || [ "$PAYMENT_COLUMN" != "f" ]; then
+  echo "failed migration 135 did not roll back all DDL and its migration ledger row" >&2
+  exit 1
+fi
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
+DELETE FROM equity_exercises WHERE tenant_id='$LEGACY_EQUITY_TENANT';
+DELETE FROM equity_grants WHERE tenant_id='$LEGACY_EQUITY_TENANT';
+SQL
+echo "legacy SETTLED guard OK: migration 135 rejected the row and rolled back its DDL"
+
+echo "== phase 1d: migration 135 refuses active RSU/SAR exercises =="
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
+INSERT INTO equity_grants
+  (id,tenant_id,person_id,grant_code,grant_type,total_units,strike_price,currency,
+   grant_date,vesting_start,cliff_months,vesting_months,legal_entity_ref)
+VALUES
+  ('$LEGACY_RSU_GRANT','$LEGACY_EQUITY_TENANT','$LEGACY_EQUITY_PERSON',
+   'EQ-GUARD-RSU-PENDING','RSU',100,0,'CNY',now(),now(),0,12,'ANARI_CN');
+INSERT INTO equity_exercises
+  (id,tenant_id,grant_id,person_id,units,strike_price,total_cost,currency,status,requested_by)
+VALUES
+  ('$LEGACY_RSU_EXERCISE','$LEGACY_EQUITY_TENANT','$LEGACY_RSU_GRANT',
+   '$LEGACY_EQUITY_PERSON',1,0,0,'CNY','PENDING','$LEGACY_EQUITY_PERSON');
+SQL
+set +e
+DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migrate.ts > "$TEST_WORKDIR/migrate-legacy-rsu.log" 2>&1
+LEGACY_RSU_STATUS=$?
+set -e
+if [ "$LEGACY_RSU_STATUS" -eq 0 ] || ! grep -q "LEGACY_NON_OPTION_EQUITY_EXERCISES_REQUIRE_RECONCILIATION" "$TEST_WORKDIR/migrate-legacy-rsu.log"; then
+  cat "$TEST_WORKDIR/migrate-legacy-rsu.log"
+  echo "migration 135 did not fail closed on a live legacy RSU/SAR exercise" >&2
+  exit 1
+fi
+LEDGER_135="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -tAc "SELECT count(*) FROM schema_migrations WHERE version='135_equity_exercise_evidence'")"
+if [ "$LEDGER_135" != "0" ]; then
+  echo "migration 135 ledger row unexpectedly persisted after the RSU/SAR preflight failure" >&2
+  exit 1
+fi
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
+DELETE FROM equity_exercises WHERE tenant_id='$LEGACY_EQUITY_TENANT';
+DELETE FROM equity_grants WHERE tenant_id='$LEGACY_EQUITY_TENANT';
+DELETE FROM people WHERE tenant_id='$LEGACY_EQUITY_TENANT';
+DELETE FROM tenants WHERE id='$LEGACY_EQUITY_TENANT';
+SQL
+echo "legacy RSU/SAR guard OK: migration 135 rejected the active exercise"
+
 echo "== phase 2: rolling upgrade (apply remainder, idempotent) =="
 DATABASE_URL="$MIGRATION_URL" npm run db:migrate
 # 二次幂等：全部 skip，checksum 必须一致（历史迁移不可变）
