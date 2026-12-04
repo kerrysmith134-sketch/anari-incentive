@@ -101,6 +101,14 @@ DECLARE
   v_exercise equity_exercises%ROWTYPE;
   v_grant equity_grants%ROWTYPE;
 BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.equity_exercise_id IS NOT NULL THEN
+      RAISE EXCEPTION 'EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE'
+        USING ERRCODE = '23514';
+    END IF;
+    RETURN OLD;
+  END IF;
+
   IF TG_OP = 'UPDATE' AND OLD.equity_exercise_id IS NOT NULL THEN
     RAISE EXCEPTION 'EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE'
       USING ERRCODE = '23514';
@@ -156,7 +164,7 @@ END;
 $$;
 
 CREATE TRIGGER equity_exercise_payment_fact_guard
-  BEFORE INSERT OR UPDATE ON financial_facts
+  BEFORE INSERT OR UPDATE OR DELETE ON financial_facts
   FOR EACH ROW EXECUTE FUNCTION guard_equity_exercise_payment_fact();
 
 -- An external payment linked to an already-settled exercise cannot be quietly
