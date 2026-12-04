@@ -258,7 +258,8 @@ CREATE TRIGGER equity_exercise_delivery_evidence_guard
   BEFORE INSERT OR UPDATE OR DELETE ON equity_exercise_delivery_evidence
   FOR EACH ROW EXECUTE FUNCTION guard_equity_exercise_delivery_evidence();
 
--- No direct SQL path may transition an exercise to SETTLED without both proofs.
+-- No direct SQL path may transition an exercise to SETTLED without the
+-- applicable payment (positive-cost OPTION only) and delivery evidence.
 -- The row remains locked while the API performs the status update.
 CREATE OR REPLACE FUNCTION guard_equity_exercise_settlement_evidence()
 RETURNS trigger
@@ -372,6 +373,6 @@ CREATE TRIGGER equity_exercise_settlement_evidence_guard
   FOR EACH ROW EXECUTE FUNCTION guard_equity_exercise_settlement_evidence();
 
 COMMENT ON TABLE equity_exercise_delivery_evidence IS
-  'Immutable Legal-verified external share-register evidence required before OPTION or RSU exercises can become SETTLED.';
+  'Immutable Legal-verified external share-register evidence required before OPTION or RSU exercises can become SETTLED. Positive-cost OPTION also requires a linked POSTED payment fact.';
 
 COMMIT;
