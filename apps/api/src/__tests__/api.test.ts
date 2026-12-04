@@ -2538,6 +2538,55 @@ describe("equity ledger", () => {
     );
     expect(exercises.body.data).toHaveLength(1);
   });
+  it("fails closed for RSU/SAR exercise and zero-strike OPTION", async () => {
+    for (const grantType of ["RSU", "SAR"] as const) {
+      const grant = await platformStore.createEquityGrant({
+        tenantId: "tenant-demo",
+        personId: OWNER,
+        legalEntityRef: "ANARI_CN",
+        grantCode: `UNSUPPORTED-${grantType}-${Date.now()}`,
+        grantType,
+        totalUnits: "100",
+        strikePrice: "1",
+        currency: "CNY",
+        grantDate: "2025-01-01T00:00:00Z",
+        vestingStart: "2025-01-01T00:00:00Z",
+        cliffMonths: 0,
+        vestingMonths: 12,
+      });
+      await expect(
+        platformStore.createEquityExercise({
+          tenantId: "tenant-demo",
+          grantId: grant.id,
+          units: "1",
+          requestedBy: OWNER,
+        }),
+      ).rejects.toThrow("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
+    }
+
+    const zeroStrikeGrant = await platformStore.createEquityGrant({
+      tenantId: "tenant-demo",
+      personId: OWNER,
+      legalEntityRef: "ANARI_CN",
+      grantCode: `ZERO-STRIKE-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "100",
+      strikePrice: "0",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    await expect(
+      platformStore.createEquityExercise({
+        tenantId: "tenant-demo",
+        grantId: zeroStrikeGrant.id,
+        units: "1",
+        requestedBy: OWNER,
+      }),
+    ).rejects.toThrow("EQUITY_EXERCISE_ZERO_STRIKE_NOT_SUPPORTED");
+  });
 });
 
 describe("bounty marketplace", () => {
