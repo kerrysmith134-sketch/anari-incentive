@@ -2385,7 +2385,7 @@ describe("equity ledger", () => {
       grantCode: "OPT-2026-001",
       grantType: "OPTION",
       totalUnits: "10000",
-      strikePrice: "1.5",
+      strikePrice: "1.234567",
       currency: "CNY",
       grantDate: "2025-01-01T00:00:00Z",
       vestingStart: "2025-01-01T00:00:00Z",
@@ -2431,8 +2431,39 @@ describe("equity ledger", () => {
       { units: "1000", requestedBy: OWNER },
     );
     expect(exercise.status).toBe(201);
-    expect(exercise.body.data.totalCost).toBe("1500");
+    expect(exercise.body.data.totalCost).toBe("1234.567");
     expect(exercise.body.data.status).toBe("PENDING");
+
+    const precisionExercise = await call(
+      "POST",
+      `/api/v1/equity-grants/${grantId}/exercises`,
+      { units: "1.234567", requestedBy: OWNER },
+    );
+    expect(precisionExercise.status).toBe(201);
+    expect(precisionExercise.body.data.totalCost).toBe("1.524156");
+
+    const halfUpGrant = await call("POST", "/api/v1/equity-grants", {
+      personId: OWNER,
+      legalEntityRef: "ANARI_CN",
+      grantCode: "OPT-HALF-UP-2026",
+      grantType: "OPTION",
+      totalUnits: "10",
+      strikePrice: "0.5",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    expect(halfUpGrant.status).toBe(201);
+    const halfUpBoundaryExercise = await call(
+      "POST",
+      `/api/v1/equity-grants/${halfUpGrant.body.data.id}/exercises`,
+      { units: "1.000001", requestedBy: OWNER },
+    );
+    expect(halfUpBoundaryExercise.status).toBe(201);
+    expect(halfUpBoundaryExercise.body.data.totalCost).toBe("0.500001");
+
     const excessive = await call(
       "POST",
       `/api/v1/equity-grants/${grantId}/exercises`,
@@ -2565,12 +2596,12 @@ describe("equity ledger", () => {
       "GET",
       `/api/v1/equity-grants?personId=${OWNER}`,
     );
-    expect(grants.body.data).toHaveLength(1);
+    expect(grants.body.data).toHaveLength(2);
     const exercises = await call(
       "GET",
       `/api/v1/equity-exercises?grantId=${grantId}`,
     );
-    expect(exercises.body.data).toHaveLength(1);
+    expect(exercises.body.data).toHaveLength(2);
   });
   it("supports cashless OPTION delivery and rejects RSU/SAR until dedicated lifecycles", async () => {
     const rsuGrant = await platformStore.createEquityGrant({
