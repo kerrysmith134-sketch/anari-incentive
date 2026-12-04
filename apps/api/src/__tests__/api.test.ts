@@ -2444,9 +2444,25 @@ describe("equity ledger", () => {
     expect(precisionExercise.body.data.totalCost).toBe("1.524156");
 
     // Exact half at the seventh decimal must round away from zero (HALF_UP).
+    // Use a dedicated 0.5 strike-price grant to exercise an exact
+    // half-at-the-seventh-decimal boundary independently of the prior case.
+    const halfUpGrant = await call("POST", "/api/v1/equity-grants", {
+      personId: OWNER,
+      legalEntityRef: "ANARI_CN",
+      grantCode: "OPT-HALF-UP-2026",
+      grantType: "OPTION",
+      totalUnits: "10",
+      strikePrice: "0.5",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    expect(halfUpGrant.status).toBe(201);
     const halfUpBoundaryExercise = await call(
       "POST",
-      `/api/v1/equity-grants/${grantId}/exercises`,
+      `/api/v1/equity-grants/${halfUpGrant.body.data.id}/exercises`,
       { units: "1.000001", requestedBy: OWNER },
     );
     expect(halfUpBoundaryExercise.status).toBe(201);
@@ -2502,7 +2518,7 @@ describe("equity ledger", () => {
       "GET",
       `/api/v1/equity-exercises?grantId=${grantId}`,
     );
-    expect(exercises.body.data).toHaveLength(3);
+    expect(exercises.body.data).toHaveLength(2);
   });
 });
 
