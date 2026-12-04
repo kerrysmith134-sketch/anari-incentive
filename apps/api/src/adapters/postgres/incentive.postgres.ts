@@ -782,8 +782,11 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         if (grant.status !== "ACTIVE") {
           throw new ConflictError(`equity grant is ${grant.status}`);
         }
-        if (grant.grantType !== "OPTION") {
+        if (grant.grantType === "RSU") {
           throw new ConflictError("EQ_EXERCISE_OPTION_ONLY");
+        }
+        if (grant.grantType !== "OPTION") {
+          throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
         }
         const { rows: personRows } = await client.query(
           "SELECT 1 FROM people WHERE tenant_id=$1 AND id=$2",
@@ -936,8 +939,11 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           if (exercise.status !== "APPROVED") {
             throw new ConflictError("EQUITY_EXERCISE_NOT_READY_FOR_DELIVERY_EVIDENCE");
           }
-          if (grant.grantType !== "OPTION") {
+          if (grant.grantType === "RSU") {
             throw new ConflictError("EQ_EXERCISE_OPTION_ONLY");
+          }
+          if (grant.grantType !== "OPTION") {
+            throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
           }
           if (!grant.legalEntityRef || parseDecimal(input.units) !== parseDecimal(exercise.units) ||
               !/^[a-f0-9]{64}$/i.test(input.artifactSha256) || !input.registrySystem.trim() ||
@@ -1036,8 +1042,11 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           throw new ConflictError("EQUITY_EXERCISE_SCOPE_CHANGED");
         }
         if (exercise.status !== "APPROVED") throw new ConflictError(`equity exercise is ${exercise.status}`);
-        if (grant.grantType !== "OPTION" || parseDecimal(exercise.totalCost) < 0n) {
+        if (grant.grantType === "RSU") {
           throw new ConflictError("EQ_EXERCISE_OPTION_ONLY");
+        }
+        if (grant.grantType !== "OPTION" || parseDecimal(exercise.totalCost) < 0n) {
+          throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
         }
         if (parseDecimal(exercise.totalCost) > 0n) {
           const { rows: paymentRows } = await client.query(
