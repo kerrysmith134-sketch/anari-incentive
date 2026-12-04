@@ -119,11 +119,17 @@ export class PgStoreEvidence extends PgStoreWorkPackage {
   ): Promise<EvidenceNode[]> {
     return this.tx(async (client) => {
       const { rows } = await client.query(
-        `SELECT * FROM evidence_nodes
-          WHERE tenant_id=$1
-            AND ($2::text IS NULL OR subject_type=$2)
-            AND ($3::uuid IS NULL OR subject_id=$3)
-          ORDER BY observed_at DESC`,
+        `SELECT e.*,
+                r.event_type AS raw_event_type,
+                r.source_record_id AS raw_source_record_id,
+                r.source_event_version AS raw_source_event_version
+           FROM evidence_nodes e
+           LEFT JOIN raw_events r
+             ON r.tenant_id=e.tenant_id AND r.id=e.raw_event_id
+          WHERE e.tenant_id=$1
+            AND ($2::text IS NULL OR e.subject_type=$2)
+            AND ($3::uuid IS NULL OR e.subject_id=$3)
+          ORDER BY e.observed_at DESC`,
         [this.tenantId, subjectType ?? null, subjectId ?? null],
       );
       return rows.map((row) => this.mapEvidence(row));
@@ -182,6 +188,10 @@ export class PgStoreEvidence extends PgStoreWorkPackage {
       qualityStatus: row.quality_status,
       normalizedPayload: asJson(row.normalized_payload, {}),
       payloadHash: row.payload_hash,
+      rawEventId: row.raw_event_id ?? undefined,
+      rawEventType: row.raw_event_type ?? undefined,
+      rawSourceRecordId: row.raw_source_record_id ?? undefined,
+      rawSourceEventVersion: row.raw_source_event_version ?? undefined,
       supersedesId: row.supersedes_id ?? undefined,
       submittedBy: row.submitted_by ?? undefined,
       createdAt: iso(row.created_at)!,
