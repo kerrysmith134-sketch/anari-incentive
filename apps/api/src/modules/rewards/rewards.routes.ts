@@ -16,6 +16,8 @@ import {
   claimBountySchema,
   createBountySchema,
   createEquityExerciseSchema,
+  createEquityExerciseDeliveryEvidenceSchema,
+  settleEquityExerciseSchema,
   createEquityGrantSchema,
   submitBountySchema,
 } from "@anari/contracts";
@@ -229,8 +231,27 @@ export function registerRewardsRoutes(deps: {
     );
   });
 
+  equity.post("/api/v1/equity-exercises/:id/delivery-evidence", async (request, reply) => {
+    requireRoles(request, "legal", "admin");
+    const body = parse(createEquityExerciseDeliveryEvidenceSchema, request.body);
+    const evidence = await platformStore.createEquityExerciseDeliveryEvidence({
+      tenantId: tenantOf(request),
+      exerciseId: idOf(request),
+      units: body.units,
+      registrySystem: body.registrySystem,
+      registryReference: body.registryReference,
+      artifactRef: body.artifactRef,
+      artifactSha256: body.artifactSha256,
+      issuedAt: body.issuedAt,
+      verifiedBy: requireActorRequired(request, body.verifiedBy, "verify delivery"),
+    });
+    return reply.status(201).send(data(evidence, request));
+  });
+
   equity.post("/api/v1/equity-exercises/:id/settle", async (request) => {
     requireRoles(request, "finance");
+    const body = parse(settleEquityExerciseSchema, request.body);
+    const settledBy = requireActorRequired(request, body.settledBy, "settle");
     const tenantId = tenantOf(request);
     let approvedCurrency: string | undefined;
     let approvedLegalEntityRef: string | undefined;
@@ -245,6 +266,7 @@ export function registerRewardsRoutes(deps: {
             exerciseId: idOf(request),
             expectedCurrency: approvedCurrency!,
             expectedLegalEntityRef: approvedLegalEntityRef!,
+            settledBy,
           }),
         async () => {
           const exercise = await platformStore.getEquityExercise(
