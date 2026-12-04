@@ -2410,6 +2410,32 @@ describe("equity ledger", () => {
     });
     expect(duplicate.status).toBe(409);
 
+    for (const grantType of ["RSU", "SAR"] as const) {
+      const nonOptionGrant = await call("POST", "/api/v1/equity-grants", {
+        personId: OWNER,
+        legalEntityRef: "ANARI_CN",
+        grantCode: `${grantType}-NO-OPTION-EXERCISE-2026`,
+        grantType,
+        totalUnits: "1000",
+        strikePrice: grantType === "RSU" ? "0" : "1.5",
+        currency: "CNY",
+        grantDate: "2025-01-01T00:00:00Z",
+        vestingStart: "2025-01-01T00:00:00Z",
+        cliffMonths: 0,
+        vestingMonths: 12,
+      });
+      expect(nonOptionGrant.status).toBe(201);
+      const rejectedExercise = await call(
+        "POST",
+        `/api/v1/equity-grants/${nonOptionGrant.body.data.id}/exercises`,
+        { units: "1", requestedBy: OWNER },
+      );
+      expect(rejectedExercise.status).toBe(409);
+      expect(rejectedExercise.body.error.message).toContain(
+        "EQ_EXERCISE_OPTION_ONLY",
+      );
+    }
+
     const beforeCliff = await call(
       "GET",
       `/api/v1/equity-grants/${grantId}/vesting?asOf=2025-06-01T00:00:00Z`,
