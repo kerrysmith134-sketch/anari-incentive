@@ -236,7 +236,7 @@ BEGIN
   END IF;
 
   IF v_exercise.status <> 'APPROVED'
-     OR v_grant.grant_type <> 'OPTION'
+     OR v_grant.grant_type NOT IN ('OPTION','RSU')
      OR NEW.person_id <> v_exercise.person_id
      OR NEW.units <> v_exercise.units
      OR btrim(NEW.legal_entity_ref) <>
@@ -298,42 +298,52 @@ BEGIN
     FROM equity_grants
    WHERE tenant_id = NEW.tenant_id
      AND id = NEW.grant_id;
-  IF NOT FOUND OR v_grant.grant_type <> 'OPTION' OR NEW.total_cost <= 0 THEN
+  IF NOT FOUND OR v_grant.grant_type NOT IN ('OPTION','RSU') OR NEW.total_cost < 0 THEN
     RAISE EXCEPTION 'EQUITY_EXERCISE_TYPE_NOT_SUPPORTED'
       USING ERRCODE = '23514';
   END IF;
 
-  SELECT * INTO v_payment
-    FROM financial_facts
-   WHERE tenant_id = NEW.tenant_id
-     AND equity_exercise_id = NEW.id
-   FOR SHARE;
-  IF NOT FOUND
-     OR v_payment.fact_type <> 'EQUITY_EXERCISE_PAYMENT'
-     OR v_payment.recognition_status <> 'POSTED'
-     OR v_payment.quality_status <> 'VALID'
-     OR v_payment.instrument_type <> 'PAYMENT'
-     OR v_payment.document_type <> 'PAYMENT'
-     OR v_payment.amount <> NEW.total_cost
-     OR upper(btrim(v_payment.currency)) <> upper(btrim(NEW.currency))
-     OR btrim(coalesce(v_payment.legal_entity_id, '')) <>
-        btrim(coalesce(v_grant.legal_entity_ref, ''))
-     OR btrim(coalesce(v_payment.contract_ref, '')) <> btrim(v_grant.grant_code)
-  THEN
-    RAISE EXCEPTION 'EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED'
-      USING ERRCODE = '23514';
-  END IF;
+  IF NEW.total_cost > 0 THEN
+    SELECT * INTO v_payment
+      FROM financial_facts
+     WHERE tenant_id = NEW.tenant_id
+       AND equity_exercise_id = NEW.id
+     FOR SHARE;
+    IF NOT FOUND
+       OR v_grant.grant_type <> 'OPTION'
+       OR v_payment.fact_type <> 'EQUITY_EXERCISE_PAYMENT'
+       OR v_payment.recognition_status <> 'POSTED'
+       OR v_payment.quality_status <> 'VALID'
+       OR v_payment.instrument_type <> 'PAYMENT'
+       OR v_payment.document_type <> 'PAYMENT'
+       OR v_payment.amount <> NEW.total_cost
+       OR upper(btrim(v_payment.currency)) <> upper(btrim(NEW.currency))
+       OR btrim(coalesce(v_payment.legal_entity_id, '')) <>
+          btrim(coalesce(v_grant.legal_entity_ref, ''))
+       OR btrim(coalesce(v_payment.contract_ref, '')) <> btrim(v_grant.grant_code)
+    THEN
+      RAISE EXCEPTION 'EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED'
+        USING ERRCODE = '23514';
+    END IF;
 
-  IF EXISTS (
-    SELECT 1 FROM financial_facts reversal
-     WHERE reversal.tenant_id = NEW.tenant_id
-       AND reversal.document_type = 'REVERSAL'
-       AND (
-         reversal.reversal_of = v_payment.id::text
-         OR reversal.related_fact_id = v_payment.id::text
-       )
+    IF EXISTS (
+      SELECT 1 FROM financial_facts reversal
+       WHERE reversal.tenant_id = NEW.tenant_id
+         AND reversal.document_type = 'REVERSAL'
+         AND (
+           reversal.reversal_of = v_payment.id::text
+           OR reversal.related_fact_id = v_payment.id::text
+         )
+    ) THEN
+      RAISE EXCEPTION 'EQUITY_EXERCISE_PAYMENT_REVERSED'
+        USING ERRCODE = '23514';
+    END IF;
+  ELSIF EXISTS (
+    SELECT 1 FROM financial_facts
+     WHERE tenant_id = NEW.tenant_id
+       AND equity_exercise_id = NEW.id
   ) THEN
-    RAISE EXCEPTION 'EQUITY_EXERCISE_PAYMENT_REVERSED'
+    RAISE EXCEPTION 'EQUITY_EXERCISE_ZERO_COST_MUST_NOT_HAVE_PAYMENT_FACT'
       USING ERRCODE = '23514';
   END IF;
 
@@ -362,6 +372,6 @@ CREATE TRIGGER equity_exercise_settlement_evidence_guard
   FOR EACH ROW EXECUTE FUNCTION guard_equity_exercise_settlement_evidence();
 
 COMMENT ON TABLE equity_exercise_delivery_evidence IS
-  'Immutable Legal-verified external share-register evidence required before an OPTION exercise can become SETTLED.';
+  'Immutable Legal-verified external share-register evidence required before OPTION or RSU exercises can become SETTLED.';
 
 COMMIT;
