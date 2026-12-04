@@ -716,6 +716,9 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       if (grant.grantType !== "OPTION") {
         throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
       }
+      if (parseDecimal(grant.strikePrice) <= 0n) {
+        throw new ConflictError("EQUITY_EXERCISE_ZERO_STRIKE_NOT_SUPPORTED");
+      }
       const requester = this.persons.get(input.requestedBy);
       if (!requester || requester.tenantId !== input.tenantId) {
         notFound("Person", input.requestedBy);
