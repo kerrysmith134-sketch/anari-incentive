@@ -1081,14 +1081,27 @@ export function PgIntegrationMixin(Base: abstract new (...args: ConstructorParam
 
     async listRawSourceRecords(
       tenantId: string,
-      filter?: { sourceSystem?: string; replayedOnly?: boolean },
+      filter?: {
+        sourceSystem?: string;
+        externalRecordId?: string;
+        sourceVersion?: string;
+        replayedOnly?: boolean;
+      },
     ): Promise<RawSourceRecord[]> {
       await this.assertTenant(tenantId);
       const params: string[] = [tenantId];
       let sql = "SELECT * FROM raw_source_records WHERE tenant_id=$1";
       if (filter?.sourceSystem) {
         params.push(filter.sourceSystem);
-        sql += ` AND source_system=$${params.length}`;
+        sql += ` AND source_system=${params.length}`;
+      }
+      if (filter?.externalRecordId) {
+        params.push(filter.externalRecordId);
+        sql += ` AND external_record_id=${params.length}`;
+      }
+      if (filter?.sourceVersion) {
+        params.push(filter.sourceVersion);
+        sql += ` AND source_version=${params.length}`;
       }
       if (filter?.replayedOnly) {
         sql += " AND replayed_at IS NOT NULL";
