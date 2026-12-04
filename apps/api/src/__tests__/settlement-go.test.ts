@@ -209,7 +209,7 @@ describe("D-07 auditable settlement GO", () => {
         approvedBy: people.management.id,
       });
     }
-    await platformStore.createFinancialFact({
+    const paymentFact = await platformStore.createFinancialFact({
       tenantId: tenant.id,
       sourceSystem: "TEST_BANK_FEED",
       sourceRecordId: `BANK-EQ-${cnExercise.id}`,
@@ -228,6 +228,20 @@ describe("D-07 auditable settlement GO", () => {
       documentId: `EQ-PAY-${cnExercise.id}`,
       equityExerciseId: cnExercise.id,
     });
+    await platformStore.createJournalEntry({
+      tenantId: tenant.id,
+      documentType: "PAYMENT",
+      documentId: paymentFact.documentId!,
+      legalEntityId: "ANARI_CN",
+      accountingPeriod: "2026-12",
+      currency: "CNY",
+      sourceFactId: paymentFact.id,
+      lines: [
+        { accountCode: "CASH", debit: cnExercise.totalCost },
+        { accountCode: "EQUITY_CONTRIBUTION", credit: cnExercise.totalCost },
+      ],
+    });
+
     await platformStore.createEquityExerciseDeliveryEvidence({
       tenantId: tenant.id,
       exerciseId: cnExercise.id,
