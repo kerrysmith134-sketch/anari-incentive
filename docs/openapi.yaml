@@ -6783,7 +6783,7 @@ paths:
   /api/v1/equity-exercises/{id}/settle:
     post:
       tags: [Equity]
-      summary: Settle an approved OPTION exercise after evidence checks
+      summary: Settle an approved OPTION or RSU exercise after the required delivery and payment evidence checks
       parameters:
         - $ref: "#/components/parameters/IdPath"
       requestBody:
