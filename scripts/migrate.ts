@@ -241,13 +241,34 @@ try {
   }
 
   if (attestationSelected) {
-    await client.query(
+    // Provision once. A normal deploy/re-run must never rotate the HMAC key:
+    // old and new API replicas may overlap, and an unversioned key change
+    // would make the database accept only one replica's attestations.
+    const provisioned = await client.query(
       `INSERT INTO equity_artifact_attestation_keyring (singleton, hmac_key)
        VALUES (true, decode($1, 'hex'))
-       ON CONFLICT (singleton) DO UPDATE SET hmac_key=EXCLUDED.hmac_key, updated_at=now()`,
+       ON CONFLICT (singleton) DO NOTHING
+       RETURNING singleton`,
       [attestationKey],
     );
-    console.log("equity artifact attestation key provisioned (key material not logged)");
+    if (provisioned.rowCount === 1) {
+      console.log("equity artifact attestation keyring initialized (key material not logged)");
+    } else {
+      // Compare inside PostgreSQL so the migrator never needs to return the
+      // existing key bytes to application code or logs.
+      const { rows: keyringRows } = await client.query<{ key_matches: boolean }>(
+        `SELECT hmac_key = decode($1, 'hex') AS key_matches
+           FROM equity_artifact_attestation_keyring
+          WHERE singleton = true`,
+        [attestationKey],
+      );
+      if (keyringRows[0]?.key_matches !== true) {
+        throw new Error(
+          "EQUITY_ARTIFACT_ATTESTATION_KEY does not match the provisioned database keyring; automatic rotation is forbidden. Use a separately reviewed, versioned re-attestation procedure.",
+        );
+      }
+      console.log("equity artifact attestation keyring verified unchanged (no rotation)");
+    }
   }
   console.log(
     `migrations complete (applied ${pending.length}; database at ${Math.max(highestAppliedOrdinal, ...pending.map((migration) => migration.ordinal))})`,
