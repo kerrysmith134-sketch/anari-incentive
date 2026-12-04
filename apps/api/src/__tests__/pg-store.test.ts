@@ -3795,6 +3795,11 @@ evidenceOpened: 1,rationale: "Self",
       issuedAt: new Date().toISOString(),
       verifiedBy: MEMBER,
     });
+    const freeDeliveryRead = await platform.getEquityExerciseDeliveryEvidence(
+      DEMO_TENANT_ID,
+      freeOptionExercise.id,
+    );
+    expect(freeDeliveryRead?.units).toBe("1");
     const freeSettler = await platform.createPerson({
       tenantId: DEMO_TENANT_ID,
       employeeCode: `PG-FREE-SETTLE-${Date.now()}`,
