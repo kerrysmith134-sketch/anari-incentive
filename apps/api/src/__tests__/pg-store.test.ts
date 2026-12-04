@@ -4049,7 +4049,7 @@ evidenceOpened: 1,rationale: "Self",
          exercise.totalCost, exercise.currency, JSON.stringify({ bankTransactionRef: "direct-sql" }),
          "ANARI_PG_TEST_ENTITY", grant.grantCode, "2026-12", "1", "PG-DIRECT-PAYMENT", exercise.id],
       ),
-    ))).rejects.toThrow("EQUITY_PAYMENT_SOURCE_ATTESTATION_REQUIRED");
+    )).rejects.toThrow("EQUITY_PAYMENT_SOURCE_ATTESTATION_REQUIRED");
     await expect(withTenantContext(DEMO_TENANT_ID, (client) =>
       client.query(
         `INSERT INTO financial_facts
@@ -4063,7 +4063,7 @@ evidenceOpened: 1,rationale: "Self",
          "ANARI_PG_TEST_ENTITY", grant.grantCode, "2026-12", "1", "PG-FORGED-PAYMENT", exercise.id,
          "forged-bank-client", "0".repeat(64)],
       ),
-    ))).rejects.toThrow("EQUITY_PAYMENT_SOURCE_ATTESTATION_INVALID");
+    )).rejects.toThrow("EQUITY_PAYMENT_SOURCE_ATTESTATION_INVALID");
     await platform.createFinancialFact({
       tenantId: DEMO_TENANT_ID,
       sourceSystem: "PG_BANK_FEED",
