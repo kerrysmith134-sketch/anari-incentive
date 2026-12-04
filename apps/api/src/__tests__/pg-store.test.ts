@@ -3736,6 +3736,60 @@ evidenceOpened: 1,rationale: "Self",
       cliffMonths: 12,
       vestingMonths: 48,
     });
+    const nonOptionGrants = [];
+    for (const grantType of ["RSU", "SAR"] as const) {
+      const nonOptionGrant = await platform.createEquityGrant({
+        tenantId: DEMO_TENANT_ID,
+        personId: OWNER,
+        legalEntityRef: "ANARI_PG_TEST_ENTITY",
+        grantCode: `PG-EQ-${grantType}-NO-EXERCISE-${Date.now()}`,
+        grantType,
+        totalUnits: "1000",
+        strikePrice: grantType === "RSU" ? "0" : "1.5",
+        currency: "CNY",
+        grantDate: "2025-01-01T00:00:00Z",
+        vestingStart: "2025-01-01T00:00:00Z",
+        cliffMonths: 0,
+        vestingMonths: 12,
+      });
+      nonOptionGrants.push(nonOptionGrant);
+      await expect(
+        platform.createEquityExercise({
+          tenantId: DEMO_TENANT_ID,
+          grantId: nonOptionGrant.id,
+          units: "1",
+          requestedBy: OWNER,
+        }),
+      ).rejects.toThrow("EQ_EXERCISE_OPTION_ONLY");
+    }
+
+    // Verify the database trigger independently of adapter validation.
+    const triggerClient = await platformPool.connect();
+    try {
+      await triggerClient.query("BEGIN");
+      await triggerClient.query(
+        "SELECT set_config('app.tenant_id', $1, true)",
+        [DEMO_TENANT_ID],
+      );
+      await expect(
+        triggerClient.query(
+          `INSERT INTO equity_exercises
+            (id, tenant_id, grant_id, person_id, units, strike_price,
+             total_cost, currency, status, requested_by, version)
+           VALUES ($1,$2,$3,$4,1,0,0,'CNY','PENDING',$4,1)`,
+          [
+            randomUUID(),
+            DEMO_TENANT_ID,
+            nonOptionGrants[0]!.id,
+            OWNER,
+          ],
+        ),
+      ).rejects.toThrow("EQ_EXERCISE_OPTION_ONLY");
+    } finally {
+      await triggerClient.query("ROLLBACK").catch(() => undefined);
+      triggerClient.release();
+    }
+
     const vesting = await platform.getEquityVesting(
       DEMO_TENANT_ID,
       grant.id,
