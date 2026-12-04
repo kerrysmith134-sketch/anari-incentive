@@ -2462,15 +2462,68 @@ describe("equity ledger", () => {
       currencies: ["CNY"],
       payoutScopes: ["EQUITY_EXERCISE"],
     });
+    const settler = await platformStore.createPerson({
+      tenantId: "tenant-demo",
+      employeeCode: "E004-EQ-SETTLER",
+      displayName: "Independent Equity Settlement Operator",
+    });
+    const blockedWithoutEvidence = await call(
+      "POST",
+      `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
+      { settledBy: settler.id },
+    );
+    expect(blockedWithoutEvidence.status).toBe(409);
+    expect(blockedWithoutEvidence.body.error.message).toContain(
+      "EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED",
+    );
+    expect(
+      (await platformStore.getEquityExercise("tenant-demo", exercise.body.data.id)).status,
+    ).toBe("APPROVED");
+
+    await platformStore.createFinancialFact({
+      tenantId: "tenant-demo",
+      sourceSystem: "BANK_FEED",
+      sourceRecordId: `BANK-EQ-${exercise.body.data.id}`,
+      factType: "EQUITY_EXERCISE_PAYMENT",
+      amount: exercise.body.data.totalCost,
+      currency: "CNY",
+      qualityStatus: "VALID",
+      payload: { bankTransactionRef: `BANK-EQ-${exercise.body.data.id}` },
+      legalEntityId: "ANARI_CN",
+      contractRef: "OPT-2026-001",
+      instrumentType: "PAYMENT",
+      recognitionStatus: "POSTED",
+      accountingPeriod: "2026-12",
+      sourceVersion: "1",
+      documentType: "PAYMENT",
+      documentId: `EQ-PAY-${exercise.body.data.id}`,
+      equityExerciseId: exercise.body.data.id,
+    });
+    const delivery = await call(
+      "POST",
+      `/api/v1/equity-exercises/${exercise.body.data.id}/delivery-evidence`,
+      {
+        units: "1000",
+        registrySystem: "ANARI_CAP_TABLE",
+        registryReference: `CERT-${exercise.body.data.id}`,
+        artifactRef: `vault://equity/${exercise.body.data.id}/certificate.pdf`,
+        artifactSha256: "a".repeat(64),
+        issuedAt: new Date().toISOString(),
+        verifiedBy: MEMBER,
+      },
+    );
+    expect(delivery.status).toBe(201);
     const settled = await call(
       "POST",
       `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
+      { settledBy: settler.id },
     );
     expect(settled.status).toBe(200);
     expect(settled.body.data.status).toBe("SETTLED");
     const reSettle = await call(
       "POST",
       `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
+      { settledBy: settler.id },
     );
     expect(reSettle.status).toBe(409);
 
