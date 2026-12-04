@@ -111,8 +111,8 @@ docker run -d --name anari-api \
   -e NODE_ENV=production -e STORE=postgres \
   -e DATABASE_URL=... -e AUTH_MODE=oidc \
   -e OIDC_ISSUER=... -e OIDC_JWKS_URL=... -e OIDC_AUDIENCE=... \
-  -e SERVICE_PRINCIPAL_CLIENT_IDS="${SERVICE_PRINCIPAL_CLIENT_IDS:?include only approved machine azp IDs}" \
-  -e EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON="${EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON:?exact sourceSystem to bank connector azp map}" \
+  -e SERVICE_PRINCIPAL_CLIENT_IDS="${SERVICE_PRINCIPAL_CLIENT_IDS:-anari-worker}" \
+  -e EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON="${EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON:-}" \
   -e EQUITY_ARTIFACTS_ROOT=/run/vault/equity-artifacts \
   -e MAX_EQUITY_ARTIFACT_BYTES=20971520 \
   -e EQUITY_ARTIFACT_ATTESTATION_KEY=... \
