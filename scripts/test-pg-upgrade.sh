@@ -181,7 +181,7 @@ LEGACY_RSU_GRANT="00000000-0000-4000-8000-000000000905"
 LEGACY_RSU_EXERCISE="00000000-0000-4000-8000-000000000906"
 
 echo "== phase 1c: migration 135 refuses legacy SETTLED equity exercises =="
-docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
+docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
 INSERT INTO tenants (id,name,slug,default_currency)
 VALUES ('$LEGACY_EQUITY_TENANT','Equity Migration Guard Test','equity-migration-guard-test','CNY');
 INSERT INTO people (id,tenant_id,employee_code,display_name)
@@ -214,14 +214,14 @@ if [ "$LEDGER_135" != "0" ] || [ "$DELIVERY_TABLE" != "f" ] || [ "$PAYMENT_COLUM
   echo "failed migration 135 did not roll back all DDL and its migration ledger row" >&2
   exit 1
 fi
-docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
+docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
 DELETE FROM equity_exercises WHERE tenant_id='$LEGACY_EQUITY_TENANT';
 DELETE FROM equity_grants WHERE tenant_id='$LEGACY_EQUITY_TENANT';
 SQL
 echo "legacy SETTLED guard OK: migration 135 rejected the row and rolled back its DDL"
 
 echo "== phase 1d: migration 135 refuses active RSU/SAR exercises =="
-docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
+docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
 INSERT INTO equity_grants
   (id,tenant_id,person_id,grant_code,grant_type,total_units,strike_price,currency,
    grant_date,vesting_start,cliff_months,vesting_months,legal_entity_ref)
@@ -248,7 +248,7 @@ if [ "$LEDGER_135" != "0" ]; then
   echo "migration 135 ledger row unexpectedly persisted after the RSU/SAR preflight failure" >&2
   exit 1
 fi
-docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
+docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 <<SQL
 DELETE FROM equity_exercises WHERE tenant_id='$LEGACY_EQUITY_TENANT';
 DELETE FROM equity_grants WHERE tenant_id='$LEGACY_EQUITY_TENANT';
 DELETE FROM people WHERE tenant_id='$LEGACY_EQUITY_TENANT';
