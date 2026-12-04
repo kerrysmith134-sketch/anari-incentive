@@ -3993,6 +3993,31 @@ evidenceOpened: 1,rationale: "Self",
     );
     const linkedPaymentId = linkedPaymentRows[0]?.id as string | undefined;
     expect(linkedPaymentId).toBeTruthy();
+    await expect(
+      platform.settleEquityExercise({
+        tenantId: DEMO_TENANT_ID,
+        exerciseId: exercise.id,
+        expectedCurrency: "CNY",
+        expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+        settledBy: settler.id,
+      }),
+    ).rejects.toThrow("EQUITY_EXERCISE_GL_JOURNAL_REQUIRED");
+
+    const paymentJournal = await platform.createJournalEntry({
+      tenantId: DEMO_TENANT_ID,
+      documentType: "PAYMENT",
+      documentId: `PG-EQ-PAY-${exercise.id}`,
+      legalEntityId: "ANARI_PG_TEST_ENTITY",
+      accountingPeriod: "2026-12",
+      currency: "CNY",
+      sourceFactId: linkedPaymentId!,
+      lines: [
+        { accountCode: "CASH", debit: exercise.totalCost },
+        { accountCode: "AR", credit: exercise.totalCost },
+      ],
+    });
+    expect(paymentJournal.totalDebit).toBe(exercise.totalCost);
+    expect(paymentJournal.totalCredit).toBe(exercise.totalCost);
 
     // Hold the exercise row exactly as settlement does, then race a bank
     // reversal through the real FinancialFact adapter. The reversal trigger
@@ -4050,6 +4075,22 @@ evidenceOpened: 1,rationale: "Self",
     const settled = await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id);
     expect(settled.status).toBe("SETTLED");
     expect(settled.settledBy).toBe(settler.id);
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          "UPDATE gl_journals SET description=description WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, paymentJournal.id],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLED_EQUITY_EXERCISE_GL_JOURNAL_IMMUTABLE/);
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          "DELETE FROM gl_journal_lines WHERE tenant_id=$1 AND journal_id=$2",
+          [DEMO_TENANT_ID, paymentJournal.id],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLED_EQUITY_EXERCISE_GL_JOURNAL_IMMUTABLE/);
 
     // Direct SQL must not be able to rewrite or remove the payment assertion.
     await expect(
