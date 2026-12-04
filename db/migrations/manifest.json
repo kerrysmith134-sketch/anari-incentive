@@ -670,6 +670,11 @@
       "file": "134_notification_read_receipts.sql",
       "bytes": 1078,
       "sha256": "fb8da9ba99d371d5a8630ba9a8117edfc8474119b32c0b12cf692bc82c2755dd"
+    },
+    {
+      "file": "135_equity_exercise_option_only.sql",
+      "bytes": 1378,
+      "sha256": "81c7281160d3bf5d643bf193b7c90607ed37a5652d95c19b58adc60773f1f7e1"
     }
   ]
 }
