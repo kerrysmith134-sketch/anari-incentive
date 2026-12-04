@@ -2582,6 +2582,35 @@ describe("equity ledger", () => {
       requestedBy: OWNER,
     });
     expect(freeOptionExercise.totalCost).toBe("0");
+    await platformStore.approveEquityExercise({
+      tenantId: "tenant-demo",
+      exerciseId: freeOptionExercise.id,
+      approvedBy: ADJUDICATOR,
+    });
+    await platformStore.createEquityExerciseDeliveryEvidence({
+      tenantId: "tenant-demo",
+      exerciseId: freeOptionExercise.id,
+      units: "1",
+      registrySystem: "ANARI_CAP_TABLE",
+      registryReference: `FREE-CERT-${freeOptionExercise.id}`,
+      artifactRef: `vault://equity/${freeOptionExercise.id}/certificate.pdf`,
+      artifactSha256: "d".repeat(64),
+      issuedAt: new Date().toISOString(),
+      verifiedBy: MEMBER,
+    });
+    const freeSettler = await platformStore.createPerson({
+      tenantId: "tenant-demo",
+      employeeCode: `E-FREE-SETTLE-${Date.now()}`,
+      displayName: "Free Option Settlement Operator",
+    });
+    const freeSettled = await platformStore.settleEquityExercise({
+      tenantId: "tenant-demo",
+      exerciseId: freeOptionExercise.id,
+      expectedCurrency: "CNY",
+      expectedLegalEntityRef: "ANARI_CN",
+      settledBy: freeSettler.id,
+    });
+    expect(freeSettled.status).toBe("SETTLED");
 
     const sarGrant = await platformStore.createEquityGrant({
       tenantId: "tenant-demo",
