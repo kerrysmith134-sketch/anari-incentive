@@ -419,6 +419,7 @@ export function registerBudgetRoutes(deps: {
       legalEntityId?: string;
       accountingPeriod?: string;
       recognitionStatus?: string;
+      equityExerciseId?: string;
     };
     const recognitionStatus =
       query.recognitionStatus === "POSTED" || query.recognitionStatus === "DRAFT"
@@ -431,6 +432,7 @@ export function registerBudgetRoutes(deps: {
         legalEntityId: query.legalEntityId,
         accountingPeriod: query.accountingPeriod,
         recognitionStatus,
+        equityExerciseId: query.equityExerciseId,
       }),
       request,
     );
