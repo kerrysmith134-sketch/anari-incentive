@@ -958,8 +958,8 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         if (
           paymentJournal.documentType !== "PAYMENT" ||
           paymentJournal.documentId !== payment.documentId ||
-          paymentJournal.totalDebit !== payment.amount ||
-          paymentJournal.totalCredit !== payment.amount ||
+          parseDecimal(paymentJournal.totalDebit) !== paymentAmount ||
+          parseDecimal(paymentJournal.totalCredit) !== paymentAmount ||
           paymentJournal.lines.length < 2 ||
           journalDebit !== paymentAmount ||
           journalCredit !== paymentAmount ||
