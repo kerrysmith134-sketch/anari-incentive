@@ -3866,7 +3866,7 @@ evidenceOpened: 1,rationale: "Self",
        "ANARI_PG_CAP_TABLE", `FORGED-${freeOptionExercise.id}`, freeEvidenceFields.artifactRef,
        "d".repeat(64), "forged-version", 64, freeEvidenceFields.artifactVerifiedAt,
        "VAULT_MOUNT_SHA256_V1", "0".repeat(64), freeEvidenceFields.issuedAt, MEMBER],
-    )))).rejects.toThrow("EQUITY_ARTIFACT_ATTESTATION_INVALID");
+    ))).rejects.toThrow("EQUITY_ARTIFACT_ATTESTATION_INVALID");
     const freeSettler = await platform.createPerson({
       tenantId: DEMO_TENANT_ID,
       employeeCode: `PG-FREE-SETTLE-${Date.now()}`,
