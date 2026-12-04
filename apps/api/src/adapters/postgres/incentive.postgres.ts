@@ -778,6 +778,11 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         );
         if (!grantRows[0]) notFound("EquityGrant", input.grantId);
         const grant = this.mapEquityGrant(grantRows[0]);
+        if (grant.grantType !== "OPTION") {
+          throw new ConflictError(
+            "EQ_EXERCISE_OPTION_ONLY: RSU and SAR require dedicated settlement workflows",
+          );
+        }
         if (grant.status !== "ACTIVE") {
           throw new ConflictError(`equity grant is ${grant.status}`);
         }
@@ -877,6 +882,18 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         );
         if (!rows[0]) notFound("EquityExercise", input.exerciseId);
         const exercise = this.mapEquityExercise(rows[0]);
+        const { rows: grantRows } = await client.query(
+          `SELECT grant_type FROM equity_grants
+            WHERE tenant_id=$1 AND id=$2
+            FOR SHARE`,
+          [input.tenantId, exercise.grantId],
+        );
+        if (!grantRows[0]) notFound("EquityGrant", exercise.grantId);
+        if (grantRows[0].grant_type !== "OPTION") {
+          throw new ConflictError(
+            "EQ_EXERCISE_OPTION_ONLY: RSU and SAR require dedicated settlement workflows",
+          );
+        }
         if (exercise.status !== "PENDING") {
           throw new ConflictError(
             `equity exercise is ${exercise.status}`,
@@ -932,6 +949,11 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         );
         if (!grantRows[0]) notFound("EquityGrant", exercise.grantId);
         const grant = this.mapEquityGrant(grantRows[0]);
+        if (grant.grantType !== "OPTION") {
+          throw new ConflictError(
+            "EQ_EXERCISE_OPTION_ONLY: RSU and SAR require dedicated settlement workflows",
+          );
+        }
         if (
           exercise.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
           grant.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
