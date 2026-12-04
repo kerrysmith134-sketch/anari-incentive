@@ -3763,14 +3763,59 @@ evidenceOpened: 1,rationale: "Self",
       approvedBy: ADJUDICATOR,
     });
     expect(approved.status).toBe("APPROVED");
+    const settler = await platform.createPerson({
+      tenantId: DEMO_TENANT_ID,
+      employeeCode: `PG-EQ-SETTLER-${Date.now()}`,
+      displayName: "Independent Equity Settlement Operator",
+    });
     await expect(
       platform.settleEquityExercise({
         tenantId: DEMO_TENANT_ID,
         exerciseId: exercise.id,
         expectedCurrency: "EUR",
         expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+        settledBy: settler.id,
       }),
     ).rejects.toThrow("EQUITY_EXERCISE_SCOPE_CHANGED");
+    await expect(
+      platform.settleEquityExercise({
+        tenantId: DEMO_TENANT_ID,
+        exerciseId: exercise.id,
+        expectedCurrency: "CNY",
+        expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+        settledBy: settler.id,
+      }),
+    ).rejects.toThrow("EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED");
+    await platform.createFinancialFact({
+      tenantId: DEMO_TENANT_ID,
+      sourceSystem: "PG_BANK_FEED",
+      sourceRecordId: `PG-BANK-EQ-${exercise.id}`,
+      factType: "EQUITY_EXERCISE_PAYMENT",
+      amount: exercise.totalCost,
+      currency: exercise.currency,
+      qualityStatus: "VALID",
+      payload: { bankTransactionRef: `PG-BANK-EQ-${exercise.id}` },
+      legalEntityId: "ANARI_PG_TEST_ENTITY",
+      contractRef: grant.grantCode,
+      instrumentType: "PAYMENT",
+      recognitionStatus: "POSTED",
+      accountingPeriod: "2026-12",
+      sourceVersion: "1",
+      documentType: "PAYMENT",
+      documentId: `PG-EQ-PAY-${exercise.id}`,
+      equityExerciseId: exercise.id,
+    });
+    await platform.createEquityExerciseDeliveryEvidence({
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: exercise.id,
+      units: exercise.units,
+      registrySystem: "ANARI_PG_CAP_TABLE",
+      registryReference: `PG-CERT-${exercise.id}`,
+      artifactRef: `vault://pg-equity/${exercise.id}/certificate.pdf`,
+      artifactSha256: "b".repeat(64),
+      issuedAt: new Date().toISOString(),
+      verifiedBy: MEMBER,
+    });
     expect(
       (await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id)).status,
     ).toBe("APPROVED");
@@ -3780,8 +3825,10 @@ evidenceOpened: 1,rationale: "Self",
       exerciseId: exercise.id,
       expectedCurrency: "CNY",
       expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+      settledBy: settler.id,
     });
     expect(settled.status).toBe("SETTLED");
+    expect(settled.settledBy).toBe(settler.id);
     expect(
       (
         await platform.listEquityExercises(DEMO_TENANT_ID, grant.id)
