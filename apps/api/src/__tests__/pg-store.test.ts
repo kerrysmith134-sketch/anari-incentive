@@ -3887,6 +3887,19 @@ evidenceOpened: 1,rationale: "Self",
         settledBy: settler.id,
       }),
     ).rejects.toThrow("EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED");
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE equity_exercises
+              SET status = 'SETTLED', settled_by = $3, settled_at = now()
+            WHERE tenant_id = $1 AND id = $2`,
+          [DEMO_TENANT_ID, exercise.id, settler.id],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED/);
+    expect(
+      (await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id)).status,
+    ).toBe("APPROVED");
     await platform.createFinancialFact({
       tenantId: DEMO_TENANT_ID,
       sourceSystem: "PG_BANK_FEED",
