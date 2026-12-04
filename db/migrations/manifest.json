@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T19:10:01.924Z",
+  "generatedAt": "2026-12-04T00:00:00.000Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -670,6 +670,11 @@
       "file": "134_notification_read_receipts.sql",
       "bytes": 1078,
       "sha256": "fb8da9ba99d371d5a8630ba9a8117edfc8474119b32c0b12cf692bc82c2755dd"
+    },
+    {
+      "file": "135_equity_exercise_evidence.sql",
+      "bytes": 11900,
+      "sha256": "ebdfdc751ec4db69e269a427dcfc74f996dac039641b4a216b95e4500354bd4a"
     }
   ]
 }
