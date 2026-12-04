@@ -2230,6 +2230,15 @@ export type ApproveEquityExerciseBody = z.infer<
   typeof approveEquityExerciseSchema
 >;
 
+export const settleEquityExerciseSchema = z.object({
+  paymentFactId: uuidSchema,
+  shareDeliveryEvidenceId: uuidSchema,
+  settledBy: uuidSchema,
+});
+export type SettleEquityExerciseBody = z.infer<
+  typeof settleEquityExerciseSchema
+>;
+
 export const createBountySchema = z.object({
   title: z.string().min(1),
   description: z.string().min(1),
