@@ -713,8 +713,11 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       if (grant.status !== "ACTIVE") {
         throw new ConflictError(`equity grant is ${grant.status}`);
       }
-      if (grant.grantType !== "OPTION") {
+      if (grant.grantType === "RSU") {
         throw new ConflictError("EQ_EXERCISE_OPTION_ONLY");
+      }
+      if (grant.grantType !== "OPTION") {
+        throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
       }
       const requester = this.persons.get(input.requestedBy);
       if (!requester || requester.tenantId !== input.tenantId) {
@@ -830,8 +833,11 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
       if (exercise.status !== "APPROVED") {
         throw new ConflictError("EQUITY_EXERCISE_NOT_READY_FOR_DELIVERY_EVIDENCE");
       }
-      if (grant.grantType !== "OPTION") {
+      if (grant.grantType === "RSU") {
         throw new ConflictError("EQ_EXERCISE_OPTION_ONLY");
+      }
+      if (grant.grantType !== "OPTION") {
+        throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
       }
       if (this.equityExerciseDeliveryEvidence.has(exercise.id)) {
         throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_ALREADY_EXISTS");
@@ -894,8 +900,11 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
         throw new ConflictError("EQUITY_EXERCISE_SCOPE_CHANGED");
       }
       if (exercise.status !== "APPROVED") throw new ConflictError(`equity exercise is ${exercise.status}`);
-      if (grant.grantType !== "OPTION" || parseDecimal(exercise.totalCost) < 0n) {
+      if (grant.grantType === "RSU") {
         throw new ConflictError("EQ_EXERCISE_OPTION_ONLY");
+      }
+      if (grant.grantType !== "OPTION" || parseDecimal(exercise.totalCost) < 0n) {
+        throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
       }
       const payment = [...this.financialFacts.values()].find((fact) =>
         fact.tenantId === input.tenantId && fact.equityExerciseId === exercise.id,
