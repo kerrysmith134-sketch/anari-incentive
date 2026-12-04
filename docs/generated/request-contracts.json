@@ -356,6 +356,7 @@
         "contractRef",
         "documentId",
         "documentType",
+        "equityExerciseId",
         "functionalAmount",
         "functionalCurrency",
         "fxRate",
@@ -374,8 +375,7 @@
         "sourceUpdatedAt",
         "sourceVersion",
         "taxAmount",
-        "taxRate",
-        "equityExerciseId"
+        "taxRate"
       ]
     },
     "CreateFinancialInvoice": {
