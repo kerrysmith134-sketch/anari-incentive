@@ -1095,7 +1095,7 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
                 AND (SELECT coalesce(sum(line.credit),0) FROM gl_journal_lines line
                       WHERE line.tenant_id=journal.tenant_id
                         AND line.journal_id=journal.id
-                        AND line.account_code='AR') = $7
+                        AND line.account_code='EQUITY_CONTRIBUTION') = $7
                 AND NOT EXISTS (
                   SELECT 1 FROM gl_journal_lines line
                    WHERE line.tenant_id=journal.tenant_id
