@@ -698,8 +698,8 @@
     },
     {
       "file": "140_equity_payment_source_attestation.sql",
-      "bytes": 4600,
-      "sha256": "aa5f0e974b6a6c12e8719912fbbf44751e21c1d121d7c709bc8067d71ede9e80"
+      "bytes": 4684,
+      "sha256": "983a7110dfa72439fe8bf8fceb029494522c26b42c5609b79e82a09c60fefdd6"
     }
   ]
 }
