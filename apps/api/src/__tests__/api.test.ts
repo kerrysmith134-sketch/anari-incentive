@@ -2513,6 +2513,18 @@ describe("equity ledger", () => {
       },
     );
     expect(delivery.status).toBe(201);
+    const deliveryRead = await call(
+      "GET",
+      `/api/v1/equity-exercises/${exercise.body.data.id}/delivery-evidence`,
+    );
+    expect(deliveryRead.status).toBe(200);
+    expect(deliveryRead.body.data.units).toBe("1000");
+    const paymentFactRead = await call(
+      "GET",
+      `/api/v1/financial-facts?equityExerciseId=${exercise.body.data.id}`,
+    );
+    expect(paymentFactRead.status).toBe(200);
+    expect(paymentFactRead.body.data).toHaveLength(1);
     const settled = await call(
       "POST",
       `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
