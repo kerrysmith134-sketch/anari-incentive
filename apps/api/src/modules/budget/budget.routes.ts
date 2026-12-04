@@ -3,6 +3,7 @@
  */
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
 import type { AccountingPeriodChangeRequest } from "@anari/domain";
+import { ForbiddenError } from "@anari/auth";
 import type { BudgetPort } from "../../store-ports.js";
 import type { IncentiveStore } from "../../store-interface.js";
 import {
@@ -208,7 +209,12 @@ export function registerBudgetRoutes(deps: {
     const body = parse(createFinancialFactSchema, request.body);
     // Exercise-payment facts may only be sourced by a configured integration principal.
     if (body.equityExerciseId) {
-      requireRoles(request, "integration");
+      // requireRoles intentionally grants the admin override used by human
+      // operations; linked cash evidence is machine-originated and must carry
+      // the integration role explicitly, even on a token that also has admin.
+      if (!(request.authContext?.roles ?? []).includes("integration")) {
+        throw new ForbiddenError("equity exercise payment facts require an integration principal");
+      }
     } else {
       requireRoles(request, "finance", "integration");
     }
