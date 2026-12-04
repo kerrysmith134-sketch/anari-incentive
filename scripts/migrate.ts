@@ -212,6 +212,42 @@ try {
   if (attestationSelected && (!attestationKey || !/^[a-f0-9]{64}$/i.test(attestationKey))) {
     throw new Error("EQUITY_ARTIFACT_ATTESTATION_KEY must be provisioned as a 32-byte key encoded in 64 hex characters before applying migration 138");
   }
+
+  // Validate an existing keyring BEFORE running any pending migrations. A bad
+  // release secret must not let later DDL commit and only fail at process exit.
+  // Also fail closed when migration 138 and its keyring table/row disagree:
+  // silently creating a replacement key would invalidate every prior HMAC.
+  if (attestationSelected && attestationMigration) {
+    const { rows: tableRows } = await client.query<{ present: boolean }>(
+      "SELECT to_regclass('public.equity_artifact_attestation_keyring') IS NOT NULL AS present",
+    );
+    const keyringExists = tableRows[0]?.present === true;
+    const migrationAlreadyApplied = applied.has(attestationMigration.version);
+    if (keyringExists !== migrationAlreadyApplied) {
+      throw new Error(
+        "equity artifact attestation keyring state does not match migration 138; refusing automatic repair",
+      );
+    }
+    if (keyringExists) {
+      const { rows: keyringRows } = await client.query<{
+        row_count: number;
+        key_matches: boolean;
+      }>(
+        "SELECT count(*)::int AS row_count, coalesce(bool_and(hmac_key = decode($1, 'hex')), false) AS key_matches FROM public.equity_artifact_attestation_keyring",
+        [attestationKey!],
+      );
+      if (keyringRows[0]?.row_count !== 1) {
+        throw new Error(
+          "equity artifact attestation keyring row is missing or ambiguous; automatic re-provisioning is forbidden",
+        );
+      }
+      if (keyringRows[0]?.key_matches !== true) {
+        throw new Error(
+          "EQUITY_ARTIFACT_ATTESTATION_KEY does not match the provisioned database keyring; automatic rotation is forbidden. Use a separately reviewed, versioned re-attestation procedure.",
+        );
+      }
+    }
+  }
   if (until !== undefined) {
     const selected = migrations.filter((migration) => migration.ordinal <= until);
     console.log(
@@ -227,6 +263,16 @@ try {
         migration.file,
       );
       await client.query(executableSql);
+      if (attestationSelected && migration.ordinal === 138) {
+        // Schema, migration ledger and initial signing key commit atomically.
+        const { rowCount } = await client.query(
+          "INSERT INTO public.equity_artifact_attestation_keyring (singleton, hmac_key) VALUES (true, decode($1, 'hex'))",
+          [attestationKey!],
+        );
+        if (rowCount !== 1) {
+          throw new Error("equity artifact attestation keyring was not initialized atomically");
+        }
+      }
       await client.query(
         `INSERT INTO schema_migrations (version, filename, checksum)
          VALUES ($1,$2,$3)`,
@@ -241,33 +287,12 @@ try {
   }
 
   if (attestationSelected) {
-    // Provision once. A normal deploy/re-run must never rotate the HMAC key:
-    // old and new API replicas may overlap, and an unversioned key change
-    // would make the database accept only one replica's attestations.
-    const provisioned = await client.query(
-      `INSERT INTO equity_artifact_attestation_keyring (singleton, hmac_key)
-       VALUES (true, decode($1, 'hex'))
-       ON CONFLICT (singleton) DO NOTHING
-       RETURNING singleton`,
-      [attestationKey],
+    const { rows: keyringRows } = await client.query<{ row_count: number; key_matches: boolean }>(
+      "SELECT count(*)::int AS row_count, coalesce(bool_and(hmac_key = decode($1, 'hex')), false) AS key_matches FROM public.equity_artifact_attestation_keyring",
+      [attestationKey!],
     );
-    if (provisioned.rowCount === 1) {
-      console.log("equity artifact attestation keyring initialized (key material not logged)");
-    } else {
-      // Compare inside PostgreSQL so the migrator never needs to return the
-      // existing key bytes to application code or logs.
-      const { rows: keyringRows } = await client.query<{ key_matches: boolean }>(
-        `SELECT hmac_key = decode($1, 'hex') AS key_matches
-           FROM equity_artifact_attestation_keyring
-          WHERE singleton = true`,
-        [attestationKey],
-      );
-      if (keyringRows[0]?.key_matches !== true) {
-        throw new Error(
-          "EQUITY_ARTIFACT_ATTESTATION_KEY does not match the provisioned database keyring; automatic rotation is forbidden. Use a separately reviewed, versioned re-attestation procedure.",
-        );
-      }
-      console.log("equity artifact attestation keyring verified unchanged (no rotation)");
+    if (keyringRows[0]?.row_count !== 1 || keyringRows[0]?.key_matches !== true) {
+      throw new Error("equity artifact attestation keyring failed post-migration verification");
     }
   }
   console.log(
