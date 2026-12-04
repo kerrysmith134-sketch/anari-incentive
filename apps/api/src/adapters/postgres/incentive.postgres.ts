@@ -782,11 +782,8 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         if (grant.status !== "ACTIVE") {
           throw new ConflictError(`equity grant is ${grant.status}`);
         }
-        if (grant.grantType !== "OPTION") {
+        if (grant.grantType !== "OPTION" && grant.grantType !== "RSU") {
           throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
-        }
-        if (parseDecimal(grant.strikePrice) <= 0n) {
-          throw new ConflictError("EQUITY_EXERCISE_ZERO_STRIKE_NOT_SUPPORTED");
         }
         const { rows: personRows } = await client.query(
           "SELECT 1 FROM people WHERE tenant_id=$1 AND id=$2",
@@ -812,11 +809,13 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             `EQ_UNITS_EXCEED_AVAILABLE: ${vesting.availableUnits}`,
           );
         }
-        const totalCost = divRound(
-          units * parseDecimal(grant.strikePrice),
-          1_000_000n,
-          "HALF_UP",
-        );
+        const totalCost = grant.grantType === "RSU"
+          ? 0n
+          : divRound(
+              units * parseDecimal(grant.strikePrice),
+              1_000_000n,
+              "HALF_UP",
+            );
         const { rows } = await client.query(
           `INSERT INTO equity_exercises
             (id, tenant_id, grant_id, person_id, units, strike_price,
@@ -936,7 +935,10 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           );
           if (!grantRows[0]) notFound("EquityGrant", exercise.grantId);
           const grant = this.mapEquityGrant(grantRows[0]);
-          if (exercise.status !== "APPROVED" || grant.grantType !== "OPTION") {
+          if (
+            exercise.status !== "APPROVED" ||
+            (grant.grantType !== "OPTION" && grant.grantType !== "RSU")
+          ) {
             throw new ConflictError("EQUITY_EXERCISE_NOT_READY_FOR_DELIVERY_EVIDENCE");
           }
           if (!grant.legalEntityRef || parseDecimal(input.units) !== parseDecimal(exercise.units) ||
@@ -1006,26 +1008,39 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
           throw new ConflictError("EQUITY_EXERCISE_SCOPE_CHANGED");
         }
         if (exercise.status !== "APPROVED") throw new ConflictError(`equity exercise is ${exercise.status}`);
-        if (grant.grantType !== "OPTION" || parseDecimal(exercise.totalCost) <= 0n) {
+        if (
+          (grant.grantType !== "OPTION" && grant.grantType !== "RSU") ||
+          parseDecimal(exercise.totalCost) < 0n
+        ) {
           throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
         }
-        const { rows: paymentRows } = await client.query(
-          "SELECT * FROM financial_facts WHERE tenant_id=$1 AND equity_exercise_id=$2 FOR SHARE",
-          [input.tenantId, exercise.id],
-        );
-        const payment = paymentRows[0];
-        if (!payment || payment.fact_type !== "EQUITY_EXERCISE_PAYMENT" || payment.recognition_status !== "POSTED" ||
-            payment.quality_status !== "VALID" || payment.instrument_type !== "PAYMENT" ||
-            payment.document_type !== "PAYMENT" || parseDecimal(String(payment.amount)) !== parseDecimal(exercise.totalCost) ||
-            String(payment.currency).trim().toUpperCase() !== exercise.currency.trim().toUpperCase() ||
-            payment.legal_entity_id !== grant.legalEntityRef || payment.contract_ref !== grant.grantCode) {
-          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED");
+        if (parseDecimal(exercise.totalCost) > 0n) {
+          const { rows: paymentRows } = await client.query(
+            "SELECT * FROM financial_facts WHERE tenant_id=$1 AND equity_exercise_id=$2 FOR SHARE",
+            [input.tenantId, exercise.id],
+          );
+          const payment = paymentRows[0];
+          if (!payment || payment.fact_type !== "EQUITY_EXERCISE_PAYMENT" || payment.recognition_status !== "POSTED" ||
+              payment.quality_status !== "VALID" || payment.instrument_type !== "PAYMENT" ||
+              payment.document_type !== "PAYMENT" || parseDecimal(String(payment.amount)) !== parseDecimal(exercise.totalCost) ||
+              String(payment.currency).trim().toUpperCase() !== exercise.currency.trim().toUpperCase() ||
+              payment.legal_entity_id !== grant.legalEntityRef || payment.contract_ref !== grant.grantCode) {
+            throw new ConflictError("EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED");
+          }
+          const { rows: reversalRows } = await client.query(
+            "SELECT 1 FROM financial_facts WHERE tenant_id=$1 AND document_type='REVERSAL' AND (reversal_of=$2 OR related_fact_id=$2) LIMIT 1",
+            [input.tenantId, payment.id],
+          );
+          if (reversalRows[0]) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_REVERSED");
+        } else {
+          const { rows: unexpectedPayments } = await client.query(
+            "SELECT 1 FROM financial_facts WHERE tenant_id=$1 AND equity_exercise_id=$2 LIMIT 1",
+            [input.tenantId, exercise.id],
+          );
+          if (unexpectedPayments[0]) {
+            throw new ConflictError("EQUITY_EXERCISE_ZERO_COST_MUST_NOT_HAVE_PAYMENT_FACT");
+          }
         }
-        const { rows: reversalRows } = await client.query(
-          "SELECT 1 FROM financial_facts WHERE tenant_id=$1 AND document_type='REVERSAL' AND (reversal_of=$2 OR related_fact_id=$2) LIMIT 1",
-          [input.tenantId, payment.id],
-        );
-        if (reversalRows[0]) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_REVERSED");
         const { rows: evidenceRows } = await client.query(
           "SELECT * FROM equity_exercise_delivery_evidence WHERE tenant_id=$1 AND exercise_id=$2 FOR SHARE",
           [input.tenantId, exercise.id],
