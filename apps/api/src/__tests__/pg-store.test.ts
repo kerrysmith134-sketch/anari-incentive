@@ -3736,30 +3736,27 @@ evidenceOpened: 1,rationale: "Self",
       cliffMonths: 12,
       vestingMonths: 48,
     });
-    for (const grantType of ["RSU", "SAR"] as const) {
-      const unsupportedGrant = await platform.createEquityGrant({
-        tenantId: DEMO_TENANT_ID,
-        personId: OWNER,
-        legalEntityRef: "ANARI_PG_TEST_ENTITY",
-        grantCode: `PG-UNSUPPORTED-${grantType}-${Date.now()}`,
-        grantType,
-        totalUnits: "100",
-        strikePrice: "1",
-        currency: "CNY",
-        grantDate: "2025-01-01T00:00:00Z",
-        vestingStart: "2025-01-01T00:00:00Z",
-        cliffMonths: 0,
-        vestingMonths: 12,
-      });
-      await expect(
-        platform.createEquityExercise({
-          tenantId: DEMO_TENANT_ID,
-          grantId: unsupportedGrant.id,
-          units: "1",
-          requestedBy: OWNER,
-        }),
-      ).rejects.toThrow("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
-    }
+    const rsuGrant = await platform.createEquityGrant({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
+      grantCode: `PG-RSU-ZERO-CASH-${Date.now()}`,
+      grantType: "RSU",
+      totalUnits: "100",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    const rsuExercise = await platform.createEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      grantId: rsuGrant.id,
+      units: "1",
+      requestedBy: OWNER,
+    });
+    expect(rsuExercise.totalCost).toBe("0");
 
     const zeroStrikeGrant = await platform.createEquityGrant({
       tenantId: DEMO_TENANT_ID,
@@ -3775,14 +3772,36 @@ evidenceOpened: 1,rationale: "Self",
       cliffMonths: 0,
       vestingMonths: 12,
     });
+    const freeOptionExercise = await platform.createEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      grantId: zeroStrikeGrant.id,
+      units: "1",
+      requestedBy: OWNER,
+    });
+    expect(freeOptionExercise.totalCost).toBe("0");
+
+    const sarGrant = await platform.createEquityGrant({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
+      grantCode: `PG-SAR-UNSUPPORTED-${Date.now()}`,
+      grantType: "SAR",
+      totalUnits: "100",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
     await expect(
       platform.createEquityExercise({
         tenantId: DEMO_TENANT_ID,
-        grantId: zeroStrikeGrant.id,
+        grantId: sarGrant.id,
         units: "1",
         requestedBy: OWNER,
       }),
-    ).rejects.toThrow("EQUITY_EXERCISE_ZERO_STRIKE_NOT_SUPPORTED");
+    ).rejects.toThrow("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
 
     const vesting = await platform.getEquityVesting(
       DEMO_TENANT_ID,
