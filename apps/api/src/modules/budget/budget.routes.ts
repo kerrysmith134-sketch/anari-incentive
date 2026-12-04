@@ -412,7 +412,7 @@ export function registerBudgetRoutes(deps: {
   });
 
   app.get("/api/v1/financial-facts", async (request) => {
-    requireRoles(request, "manager", "finance");
+    requireRoles(request, "manager", "finance", "admin");
     const query = request.query as {
       factType?: string;
       sourceSystem?: string;
