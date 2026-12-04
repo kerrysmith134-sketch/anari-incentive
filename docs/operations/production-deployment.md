@@ -215,4 +215,4 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 - [ ] 告警接通,`/metrics` 被采集;
 - [ ] 法务门禁材料(民主程序、告知签收、DPIA)按 PRD LG-01..10 落档。
 
-> 股权行权的 135–139 迁移是证据链升级，不是单纯 schema 扩列：135 拒绝无法证明的历史 SETTLED/非 OPTION 行权；136 固化付款事实与平衡 GL journal 的关系；137 将旧的调用方自报摘要证据标为不可结算；138 以受保护 keyring 和数据库 HMAC trigger 约束交付证据直写；139 将 Vault artifactRef 绑定租户和具体行权；140 对已验证 OIDC sourceSystem/azp 的付款来源声明执行数据库 HMAC 验证。不要通过关闭 trigger、手工补 keyring 或伪造 VALID/POSTED 来源绕过任何门禁。
+> 股权行权的 135–140 迁移是证据链升级，不是单纯 schema 扩列：135 拒绝无法证明的历史 SETTLED/非 OPTION 行权；136 固化付款事实与平衡 GL journal 的关系；137 将旧的调用方自报摘要证据标为不可结算；138 以受保护 keyring 和数据库 HMAC trigger 约束交付证据直写；139 将 Vault artifactRef 绑定租户和具体行权；140 对已验证 OIDC sourceSystem/azp 的付款来源声明执行数据库 HMAC 验证。不要通过关闭 trigger、手工补 keyring 或伪造 VALID/POSTED 来源绕过任何门禁。

@@ -1,6 +1,6 @@
--- Anari Incentive: read-only preflight for equity exercise migrations 135/136.
+-- Anari Incentive: read-only preflight for equity exercise migrations 135–140.
 --
--- Run BEFORE applying migrations 135/136 against the target database, using
+-- Run BEFORE applying migrations 135–140 against the target database, using
 -- an explicitly approved read-only operator role that can see every tenant
 -- (for example, a controlled BYPASSRLS reporting role). row_security=off is
 -- intentional: if the role cannot bypass RLS, PostgreSQL must fail rather
@@ -10,11 +10,11 @@
 -- historical rows. Save the output as deployment evidence and reconcile any
 -- blockers under a separately approved process before retrying the migration.
 --
--- Migration 135 aborts on:
+-- Migrations 135 and 140 abort on:
 --   1. ANY existing equity_exercises row with status = 'SETTLED'.
 --   2. ANY PENDING / APPROVED exercise whose grant_type is not OPTION.
 --
--- Additional readiness reports below (missing legal entity / incompatible
+-- Additional readiness reports below (missing linked-payment attestation, missing legal entity / incompatible
 -- equity control-account definition) are release blockers to investigate,
 -- but are intentionally reported separately from migration 135's exact
 -- abort predicates.
@@ -111,5 +111,38 @@ WHERE account.code = 'EQUITY_CONTRIBUTION'
     OR account.normal_balance <> 'CREDIT'
   )
 ORDER BY account.tenant_id;
+
+-- 5. Migration-140 blocker report: linked FinancialFacts created before 140
+-- have no API-issued OIDC source attestation. This JSON-based column probe
+-- works both before migration 135 (column absent) and after it (column present).
+-- Any returned row must be independently reconciled; migration 140 refuses
+-- to infer its source client identity or backfill signatures.
+SELECT
+  count(*)::bigint AS legacy_linked_equity_payment_facts_without_attestation
+FROM financial_facts AS fact
+WHERE coalesce(to_jsonb(fact) ? 'equity_exercise_id', false)
+  AND nullif(to_jsonb(fact)->>'equity_exercise_id', '') IS NOT NULL;
+
+SELECT
+  fact.tenant_id,
+  fact.id AS financial_fact_id,
+  fact.source_system,
+  fact.source_record_id,
+  fact.fact_type,
+  fact.amount,
+  fact.currency,
+  fact.quality_status,
+  fact.recognition_status,
+  to_jsonb(fact)->>'equity_exercise_id' AS equity_exercise_id,
+  fact.legal_entity_id,
+  fact.contract_ref,
+  fact.document_type,
+  fact.document_id,
+  fact.accounting_period,
+  fact.source_version
+FROM financial_facts AS fact
+WHERE coalesce(to_jsonb(fact) ? 'equity_exercise_id', false)
+  AND nullif(to_jsonb(fact)->>'equity_exercise_id', '') IS NOT NULL
+ORDER BY fact.tenant_id, fact.created_at, fact.id;
 
 COMMIT;

@@ -4,6 +4,15 @@
 -- SQL writer using anari_app cannot fabricate a linked VALID/POSTED payment fact.
 BEGIN;
 
+DO $migration_140_guard$
+BEGIN
+  IF EXISTS (SELECT 1 FROM financial_facts WHERE equity_exercise_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'EQUITY_PAYMENT_SOURCE_LEGACY_FACTS_REQUIRE_RECONCILIATION'
+      USING ERRCODE = '23514';
+  END IF;
+END
+$migration_140_guard$;
+
 ALTER TABLE financial_facts
   ADD COLUMN equity_payment_source_client_id text,
   ADD COLUMN equity_payment_source_attestation_hmac char(64),
@@ -15,6 +24,7 @@ ALTER TABLE financial_facts
       OR
       (equity_exercise_id IS NOT NULL
        AND length(btrim(coalesce(equity_payment_source_client_id, ''))) BETWEEN 1 AND 256
+       AND equity_payment_source_attestation_hmac IS NOT NULL
        AND equity_payment_source_attestation_hmac ~ '^[a-f0-9]{64}$')
     );
 
