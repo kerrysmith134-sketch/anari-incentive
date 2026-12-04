@@ -785,6 +785,9 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         if (grant.grantType !== "OPTION") {
           throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
         }
+        if (parseDecimal(grant.strikePrice) <= 0n) {
+          throw new ConflictError("EQUITY_EXERCISE_ZERO_STRIKE_NOT_SUPPORTED");
+        }
         const { rows: personRows } = await client.query(
           "SELECT 1 FROM people WHERE tenant_id=$1 AND id=$2",
           [input.tenantId, input.requestedBy],
