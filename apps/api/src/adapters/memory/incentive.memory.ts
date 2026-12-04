@@ -923,6 +923,52 @@ export function MemoryIncentiveMixin(Base: abstract new (...args: ConstructorPar
           (fact.reversalOf === payment!.id || fact.relatedFactId === payment!.id),
         );
         if (reversed) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_REVERSED");
+
+        const paymentJournals = payment.documentId
+          ? await this.listJournals(input.tenantId, {
+              documentType: "PAYMENT",
+              documentId: payment.documentId,
+            })
+          : [];
+        const paymentJournal = paymentJournals.find((journal) =>
+          journal.sourceFactId === payment.id &&
+          journal.legalEntityId === grant.legalEntityRef &&
+          journal.accountingPeriod === payment.accountingPeriod &&
+          journal.currency.trim().toUpperCase() === payment.currency.trim().toUpperCase(),
+        );
+        if (!paymentJournal) {
+          throw new ConflictError("EQUITY_EXERCISE_GL_JOURNAL_REQUIRED");
+        }
+        const journalDebit = paymentJournal.lines.reduce(
+          (sum, line) => sum + parseDecimal(line.debit), 0n,
+        );
+        const journalCredit = paymentJournal.lines.reduce(
+          (sum, line) => sum + parseDecimal(line.credit), 0n,
+        );
+        const cashDebit = paymentJournal.lines
+          .filter((line) => line.accountCode === "CASH")
+          .reduce((sum, line) => sum + parseDecimal(line.debit), 0n);
+        const arCredit = paymentJournal.lines
+          .filter((line) => line.accountCode === "AR")
+          .reduce((sum, line) => sum + parseDecimal(line.credit), 0n);
+        const currencyMismatch = paymentJournal.lines.some((line) =>
+          line.currency.trim().toUpperCase() !== payment.currency.trim().toUpperCase(),
+        );
+        const paymentAmount = parseDecimal(payment.amount);
+        if (
+          paymentJournal.documentType !== "PAYMENT" ||
+          paymentJournal.documentId !== payment.documentId ||
+          paymentJournal.totalDebit !== payment.amount ||
+          paymentJournal.totalCredit !== payment.amount ||
+          paymentJournal.lines.length < 2 ||
+          journalDebit !== paymentAmount ||
+          journalCredit !== paymentAmount ||
+          cashDebit !== paymentAmount ||
+          arCredit !== paymentAmount ||
+          currencyMismatch
+        ) {
+          throw new ConflictError("EQUITY_EXERCISE_GL_JOURNAL_MISMATCH");
+        }
       } else if (payment) {
         throw new ConflictError("EQUITY_EXERCISE_ZERO_COST_MUST_NOT_HAVE_PAYMENT_FACT");
       }
