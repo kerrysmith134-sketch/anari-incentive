@@ -43,6 +43,7 @@ import type {
   ESignEnvelope,
   EmploymentContractAmendment,
   EquityExercise,
+  EquityExerciseDeliveryEvidence,
   EquityGrant,
   EquityVesting,
   ExternalIdentity,
@@ -781,6 +782,9 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
         if (grant.status !== "ACTIVE") {
           throw new ConflictError(`equity grant is ${grant.status}`);
         }
+        if (grant.grantType !== "OPTION") {
+          throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
+        }
         const { rows: personRows } = await client.query(
           "SELECT 1 FROM people WHERE tenant_id=$1 AND id=$2",
           [input.tenantId, input.requestedBy],
@@ -805,8 +809,11 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
             `EQ_UNITS_EXCEED_AVAILABLE: ${vesting.availableUnits}`,
           );
         }
-        const totalCost =
-          (units * parseDecimal(grant.strikePrice)) / 1_000_000n;
+        const totalCost = divRound(
+          units * parseDecimal(grant.strikePrice),
+          1_000_000n,
+          "HALF_UP",
+        );
         const { rows } = await client.query(
           `INSERT INTO equity_exercises
             (id, tenant_id, grant_id, person_id, units, strike_price,
@@ -901,70 +908,147 @@ export function PgIncentiveMixin(Base: abstract new (...args: ConstructorParamet
       });
     }
 
+    async createEquityExerciseDeliveryEvidence(input: {
+      tenantId: string;
+      exerciseId: string;
+      units: string;
+      registrySystem: string;
+      registryReference: string;
+      artifactRef: string;
+      artifactSha256: string;
+      issuedAt: string;
+      verifiedBy: string;
+    }): Promise<EquityExerciseDeliveryEvidence> {
+      try {
+        return await this.transactionFor(input.tenantId, async (client) => {
+          const { rows: exerciseRows } = await client.query(
+            "SELECT * FROM equity_exercises WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+            [input.tenantId, input.exerciseId],
+          );
+          if (!exerciseRows[0]) notFound("EquityExercise", input.exerciseId);
+          const exercise = this.mapEquityExercise(exerciseRows[0]);
+          const { rows: grantRows } = await client.query(
+            "SELECT * FROM equity_grants WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+            [input.tenantId, exercise.grantId],
+          );
+          if (!grantRows[0]) notFound("EquityGrant", exercise.grantId);
+          const grant = this.mapEquityGrant(grantRows[0]);
+          if (exercise.status !== "APPROVED" || grant.grantType !== "OPTION") {
+            throw new ConflictError("EQUITY_EXERCISE_NOT_READY_FOR_DELIVERY_EVIDENCE");
+          }
+          if (!grant.legalEntityRef || parseDecimal(input.units) !== parseDecimal(exercise.units) ||
+              !/^[a-f0-9]{64}$/i.test(input.artifactSha256) || !input.registrySystem.trim() ||
+              !input.registryReference.trim() || !input.artifactRef.trim()) {
+            throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_MISMATCH");
+          }
+          const issuedMs = Date.parse(input.issuedAt);
+          const approvedMs = Date.parse(exercise.approvedAt ?? "");
+          if (!Number.isFinite(issuedMs) || !Number.isFinite(approvedMs) || issuedMs < approvedMs || issuedMs > Date.now()) {
+            throw new ConflictError("EQUITY_EXERCISE_DELIVERY_DATE_INVALID");
+          }
+          if (input.verifiedBy === exercise.requestedBy || input.verifiedBy === exercise.approvedBy) {
+            throw new ConflictError("EQUITY_EXERCISE_DELIVERY_SEPARATION_REQUIRED");
+          }
+          const { rows: verifierRows } = await client.query(
+            "SELECT 1 FROM people WHERE tenant_id=$1 AND id=$2",
+            [input.tenantId, input.verifiedBy],
+          );
+          if (!verifierRows[0]) notFound("Person", input.verifiedBy);
+          const { rows } = await client.query(
+            "INSERT INTO equity_exercise_delivery_evidence (id,tenant_id,exercise_id,person_id,units,legal_entity_ref,registry_system,registry_reference,artifact_ref,artifact_sha256,issued_at,verified_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *",
+            [randomUUID(), input.tenantId, exercise.id, exercise.personId, formatDecimal(parseDecimal(input.units)),
+              grant.legalEntityRef.trim(), input.registrySystem.trim(), input.registryReference.trim(),
+              input.artifactRef.trim(), input.artifactSha256.toLowerCase(), new Date(issuedMs).toISOString(), input.verifiedBy],
+          );
+          const row = rows[0];
+          return {
+            id: row.id, tenantId: row.tenant_id, exerciseId: row.exercise_id, personId: row.person_id,
+            units: formatDecimal(parseDecimal(String(row.units))), legalEntityRef: row.legal_entity_ref,
+            registrySystem: row.registry_system, registryReference: row.registry_reference,
+            artifactRef: row.artifact_ref, artifactSha256: row.artifact_sha256,
+            issuedAt: new Date(row.issued_at).toISOString(), verifiedBy: row.verified_by,
+            verifiedAt: new Date(row.verified_at).toISOString(), createdAt: new Date(row.created_at).toISOString(),
+          };
+        });
+      } catch (error) {
+        if (error && typeof error === "object" && (error as { code?: string }).code === "23505") {
+          throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_ALREADY_EXISTS");
+        }
+        throw error;
+      }
+    }
+
     async settleEquityExercise(input: {
       tenantId: string;
       exerciseId: string;
       expectedCurrency: string;
       expectedLegalEntityRef: string;
+      settledBy: string;
     }): Promise<EquityExercise> {
       return this.transactionFor(input.tenantId, async (client) => {
         const { rows: exerciseRows } = await client.query(
-          `SELECT * FROM equity_exercises
-            WHERE tenant_id=$1 AND id=$2
-            FOR UPDATE`,
+          `SELECT * FROM equity_exercises WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
           [input.tenantId, input.exerciseId],
         );
         if (!exerciseRows[0]) notFound("EquityExercise", input.exerciseId);
         const exercise = this.mapEquityExercise(exerciseRows[0]);
-
-        // Lock the grant before the final currency/entity check. A grant
-        // mutation cannot slip between the GO scope resolution and settlement.
         const { rows: grantRows } = await client.query(
-          `SELECT * FROM equity_grants
-            WHERE tenant_id=$1 AND id=$2
-            FOR UPDATE`,
+          `SELECT * FROM equity_grants WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
           [input.tenantId, exercise.grantId],
         );
         if (!grantRows[0]) notFound("EquityGrant", exercise.grantId);
         const grant = this.mapEquityGrant(grantRows[0]);
-        if (
-          exercise.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
-          grant.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()
-        ) {
+        if (exercise.currency.trim().toUpperCase() !== input.expectedCurrency.trim().toUpperCase() ||
+            grant.legalEntityRef?.trim() !== input.expectedLegalEntityRef.trim()) {
           throw new ConflictError("EQUITY_EXERCISE_SCOPE_CHANGED");
         }
-        if (exercise.status !== "APPROVED") {
-          throw new ConflictError(
-            `equity exercise is ${exercise.status}`,
-          );
+        if (exercise.status !== "APPROVED") throw new ConflictError(`equity exercise is ${exercise.status}`);
+        if (grant.grantType !== "OPTION" || parseDecimal(exercise.totalCost) <= 0n) {
+          throw new ConflictError("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
         }
-
-        const { rows: updated } = await client.query(
-          `UPDATE equity_exercises
-              SET status='SETTLED', settled_at=now(), updated_at=now(),
-                  version=version+1
-            WHERE tenant_id=$1 AND id=$2 AND status='APPROVED'
-            RETURNING *`,
-          [input.tenantId, input.exerciseId],
+        const { rows: paymentRows } = await client.query(
+          "SELECT * FROM financial_facts WHERE tenant_id=$1 AND equity_exercise_id=$2 FOR SHARE",
+          [input.tenantId, exercise.id],
         );
-        if (!updated[0]) {
-          throw new ConflictError("EQUITY_EXERCISE_NOT_APPROVED");
+        const payment = paymentRows[0];
+        if (!payment || payment.fact_type !== "EQUITY_EXERCISE_PAYMENT" || payment.recognition_status !== "POSTED" ||
+            payment.quality_status !== "VALID" || payment.instrument_type !== "PAYMENT" ||
+            payment.document_type !== "PAYMENT" || parseDecimal(String(payment.amount)) !== parseDecimal(exercise.totalCost) ||
+            String(payment.currency).trim().toUpperCase() !== exercise.currency.trim().toUpperCase() ||
+            payment.legal_entity_id !== grant.legalEntityRef || payment.contract_ref !== grant.grantCode) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED");
         }
+        const { rows: reversalRows } = await client.query(
+          "SELECT 1 FROM financial_facts WHERE tenant_id=$1 AND document_type='REVERSAL' AND (reversal_of=$2 OR related_fact_id=$2) LIMIT 1",
+          [input.tenantId, payment.id],
+        );
+        if (reversalRows[0]) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_REVERSED");
+        const { rows: evidenceRows } = await client.query(
+          "SELECT * FROM equity_exercise_delivery_evidence WHERE tenant_id=$1 AND exercise_id=$2 FOR SHARE",
+          [input.tenantId, exercise.id],
+        );
+        const evidence = evidenceRows[0];
+        if (!evidence || parseDecimal(String(evidence.units)) !== parseDecimal(exercise.units) ||
+            evidence.person_id !== exercise.personId || evidence.legal_entity_ref !== grant.legalEntityRef) {
+          throw new ConflictError("EQUITY_EXERCISE_DELIVERY_EVIDENCE_REQUIRED");
+        }
+        if (input.settledBy === exercise.requestedBy || input.settledBy === exercise.approvedBy || input.settledBy === evidence.verified_by) {
+          throw new ConflictError("EQUITY_EXERCISE_SETTLEMENT_SEPARATION_REQUIRED");
+        }
+        const { rows: settlerRows } = await client.query("SELECT 1 FROM people WHERE tenant_id=$1 AND id=$2", [input.tenantId, input.settledBy]);
+        if (!settlerRows[0]) notFound("Person", input.settledBy);
+        const { rows: updated } = await client.query(
+          `UPDATE equity_exercises SET status='SETTLED', settled_by=$3, settled_at=now(), updated_at=now(), version=version+1 WHERE tenant_id=$1 AND id=$2 AND status='APPROVED' RETURNING *`,
+          [input.tenantId, input.exerciseId, input.settledBy],
+        );
+        if (!updated[0]) throw new ConflictError("EQUITY_EXERCISE_NOT_APPROVED");
         const { rows: settledExerciseRows } = await client.query(
           "SELECT units FROM equity_exercises WHERE tenant_id=$1 AND grant_id=$2 AND status<>'CANCELLED'",
           [input.tenantId, exercise.grantId],
         );
-        const settled = settledExerciseRows.reduce(
-          (sum, row) => sum + parseDecimal(row.units),
-          0n,
-        );
+        const settled = settledExerciseRows.reduce((sum, row) => sum + parseDecimal(row.units), 0n);
         if (settled >= parseDecimal(grant.totalUnits)) {
-          await client.query(
-            `UPDATE equity_grants
-                SET status='EXHAUSTED', updated_at=now(), version=version+1
-              WHERE tenant_id=$1 AND id=$2`,
-            [input.tenantId, exercise.grantId],
-          );
+          await client.query("UPDATE equity_grants SET status='EXHAUSTED', updated_at=now(), version=version+1 WHERE tenant_id=$1 AND id=$2", [input.tenantId, exercise.grantId]);
         }
         return this.mapEquityExercise(updated[0]);
       });
