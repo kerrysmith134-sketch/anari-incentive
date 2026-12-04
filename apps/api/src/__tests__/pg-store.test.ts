@@ -3750,13 +3750,27 @@ evidenceOpened: 1,rationale: "Self",
       cliffMonths: 0,
       vestingMonths: 12,
     });
-    const rsuExercise = await platform.createEquityExercise({
-      tenantId: DEMO_TENANT_ID,
-      grantId: rsuGrant.id,
-      units: "1",
-      requestedBy: OWNER,
-    });
-    expect(rsuExercise.totalCost).toBe("0");
+    await expect(
+      platform.createEquityExercise({
+        tenantId: DEMO_TENANT_ID,
+        grantId: rsuGrant.id,
+        units: "1",
+        requestedBy: OWNER,
+      }),
+    ).rejects.toThrow("EQ_EXERCISE_OPTION_ONLY");
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `INSERT INTO equity_exercises
+             (tenant_id, grant_id, person_id, units, strike_price, total_cost,
+              currency, status, requested_by, version)
+           SELECT tenant_id, id, person_id, '1', strike_price, '1',
+                  currency, 'PENDING', $3, 1
+             FROM equity_grants WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, rsuGrant.id, OWNER],
+        ),
+      ),
+    ).rejects.toThrow(/EQ_EXERCISE_OPTION_ONLY/);
 
     const zeroStrikeGrant = await platform.createEquityGrant({
       tenantId: DEMO_TENANT_ID,
@@ -3779,6 +3793,19 @@ evidenceOpened: 1,rationale: "Self",
       requestedBy: OWNER,
     });
     expect(freeOptionExercise.totalCost).toBe("0");
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `INSERT INTO equity_exercises
+             (tenant_id, grant_id, person_id, units, strike_price, total_cost,
+              currency, status, requested_by, settled_by, settled_at, version)
+           SELECT tenant_id, id, person_id, '1', strike_price, '0',
+                  currency, 'SETTLED', $3, $4, now(), 1
+             FROM equity_grants WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, zeroStrikeGrant.id, OWNER, MEMBER],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_INITIAL_STATE_INVALID/);
     await platform.approveEquityExercise({
       tenantId: DEMO_TENANT_ID,
       exerciseId: freeOptionExercise.id,
