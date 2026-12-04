@@ -390,24 +390,6 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
-  IF NEW.settled_by IN (NEW.requested_by, NEW.approved_by)
-  THEN
-    RAISE EXCEPTION 'EQUITY_EXERCISE_SETTLEMENT_ACTOR_OR_STATE_INVALID'
-      USING ERRCODE = '23514';
-  END IF;
-
-  IF NEW.status <> 'SETTLED' THEN
-    RETURN NEW;
-  END IF;
-
-  IF OLD.status <> 'APPROVED'
-     OR NEW.settled_by IS NULL
-     OR NEW.settled_by IN (NEW.requested_by, NEW.approved_by)
-  THEN
-    RAISE EXCEPTION 'EQUITY_EXERCISE_SETTLEMENT_ACTOR_OR_STATE_INVALID'
-      USING ERRCODE = '23514';
-  END IF;
-
   RETURN NEW;
 END;
 $$;
