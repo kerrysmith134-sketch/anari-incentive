@@ -404,6 +404,74 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
+  SELECT * INTO v_grant
+    FROM equity_grants
+   WHERE tenant_id = NEW.tenant_id
+     AND id = NEW.grant_id;
+  IF NOT FOUND OR v_grant.grant_type <> 'OPTION' OR NEW.total_cost < 0 THEN
+    RAISE EXCEPTION 'EQUITY_EXERCISE_TYPE_NOT_SUPPORTED'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF NEW.total_cost > 0 THEN
+    SELECT * INTO v_payment
+      FROM financial_facts
+     WHERE tenant_id = NEW.tenant_id
+       AND equity_exercise_id = NEW.id
+     FOR SHARE;
+    IF NOT FOUND
+       OR v_payment.fact_type <> 'EQUITY_EXERCISE_PAYMENT'
+       OR v_payment.recognition_status <> 'POSTED'
+       OR v_payment.quality_status <> 'VALID'
+       OR v_payment.instrument_type <> 'PAYMENT'
+       OR v_payment.document_type <> 'PAYMENT'
+       OR v_payment.amount <> NEW.total_cost
+       OR upper(btrim(v_payment.currency)) <> upper(btrim(NEW.currency))
+       OR btrim(coalesce(v_payment.legal_entity_id, '')) <>
+          btrim(coalesce(v_grant.legal_entity_ref, ''))
+       OR btrim(coalesce(v_payment.contract_ref, '')) <> btrim(v_grant.grant_code)
+    THEN
+      RAISE EXCEPTION 'EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED'
+        USING ERRCODE = '23514';
+    END IF;
+
+    IF EXISTS (
+      SELECT 1 FROM financial_facts reversal
+       WHERE reversal.tenant_id = NEW.tenant_id
+         AND reversal.document_type = 'REVERSAL'
+         AND (
+           reversal.reversal_of = v_payment.id::text
+           OR reversal.related_fact_id = v_payment.id::text
+         )
+    ) THEN
+      RAISE EXCEPTION 'EQUITY_EXERCISE_PAYMENT_REVERSED'
+        USING ERRCODE = '23514';
+    END IF;
+  ELSIF EXISTS (
+    SELECT 1 FROM financial_facts
+     WHERE tenant_id = NEW.tenant_id
+       AND equity_exercise_id = NEW.id
+  ) THEN
+    RAISE EXCEPTION 'EQUITY_EXERCISE_ZERO_COST_MUST_NOT_HAVE_PAYMENT_FACT'
+      USING ERRCODE = '23514';
+  END IF;
+
+  SELECT * INTO v_delivery
+    FROM equity_exercise_delivery_evidence
+   WHERE tenant_id = NEW.tenant_id
+     AND exercise_id = NEW.id
+   FOR SHARE;
+  IF NOT FOUND
+     OR v_delivery.person_id <> NEW.person_id
+     OR v_delivery.units <> NEW.units
+     OR btrim(v_delivery.legal_entity_ref) <>
+        btrim(coalesce(v_grant.legal_entity_ref, ''))
+     OR v_delivery.verified_by IN (NEW.requested_by, NEW.approved_by, NEW.settled_by)
+  THEN
+    RAISE EXCEPTION 'EQUITY_EXERCISE_DELIVERY_EVIDENCE_REQUIRED'
+      USING ERRCODE = '23514';
+  END IF;
+
   RETURN NEW;
 END;
 $$;
