@@ -792,28 +792,30 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
         input.factType,
       ].join(":");
       const existing = this.financialFacts.get(key);
-      if (existing?.equityExerciseId || input.equityExerciseId) {
-        if (existing?.equityExerciseId !== input.equityExerciseId) {
+      if (existing?.equityExerciseId) {
+        if (existing.equityExerciseId !== input.equityExerciseId) {
           throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
         }
-        if (existing && input.equityExerciseId) {
-          const matches =
-            parseDecimal(existing.amount) === parseDecimal(input.amount) &&
-            existing.currency === input.currency &&
-            existing.legalEntityId === input.legalEntityId &&
-            existing.contractRef === input.contractRef &&
-            existing.documentType === input.documentType &&
-            existing.documentId === input.documentId;
-          if (!matches) {
-            throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
-          }
-          return existing;
+        const matches =
+          parseDecimal(existing.amount) === parseDecimal(input.amount) &&
+          existing.currency === input.currency &&
+          existing.legalEntityId === input.legalEntityId &&
+          existing.contractRef === input.contractRef &&
+          existing.documentType === input.documentType &&
+          existing.documentId === input.documentId;
+        if (!matches) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+        }
+        return existing;
+      }
+      if (input.equityExerciseId) {
+        if (existing) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
         }
         const alreadyLinked = [...this.financialFacts.values()].find(
           (fact) =>
             fact.tenantId === input.tenantId &&
-            fact.equityExerciseId === input.equityExerciseId &&
-            fact.id !== existing?.id,
+            fact.equityExerciseId === input.equityExerciseId,
         );
         if (alreadyLinked) {
           throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_ALREADY_EXISTS");
