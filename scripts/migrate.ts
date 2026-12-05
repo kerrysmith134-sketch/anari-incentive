@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { Pool, type PoolClient } from "pg";
+import { assertSettlementGoHistoryIntegrity } from "./settlement-go-history.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -248,6 +249,32 @@ try {
       }
     }
   }
+  // Migration 142 re-attests legacy append-only D-07 events with the DBA
+  // key. Recompute each old SHA-256 chain and bind actors/scopes/states before
+  // granting legacy rows the new trusted HMAC status.
+  if (pending.some((migration) => migration.ordinal === 142)) {
+    const { rows: decisions } = await client.query(
+      `SELECT id, tenant_id, version, status, pilot_acceptance_run_id,
+              cycle_id, report_hash, source_snapshot_hash, evidence_manifest_hash,
+              legal_entity_refs, currencies, payout_scopes, effective_from,
+              expires_at, requested_by, requested_at, finance_approved_by,
+              management_approved_by, legal_approved_by, rejected_by,
+              rejected_stage, rejection_reason, revoked_by, revoke_reason, created_at
+         FROM settlement_go_decisions
+        ORDER BY tenant_id, id`,
+    );
+    const { rows: events } = await client.query(
+      `SELECT tenant_id, decision_id, sequence, event_type, actor_person_id,
+              actor_role, payload, previous_hash, event_hash, created_at
+         FROM settlement_go_events
+        ORDER BY tenant_id, decision_id, sequence`,
+    );
+    assertSettlementGoHistoryIntegrity(decisions, events);
+    console.log(
+      `D-07 migration preflight OK (${decisions.length} decisions / ${events.length} events; hashes, actors, scopes and states verified)`,
+    );
+  }
+
   if (until !== undefined) {
     const selected = migrations.filter((migration) => migration.ordinal <= until);
     console.log(
