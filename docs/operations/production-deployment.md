@@ -18,7 +18,7 @@
 | 变量 | 必填 | 说明 |
 |---|---|---|
 | `NODE_ENV=production` | ✅ | 触发启动安全校验(见 §3) |
-| `SEED_MODE=verify-only` | seed runner 必填 | 生产/Staging 核验 `anari_app` 最小权限并刷新当前业务表 ACL，不执行 Demo seed SQL；`SEED_MODE=demo` 仅允许本地 `NODE_ENV=development` |
+| `SEED_MODE=verify-only` | seed runner 必填 | 生产/Staging 核验 `anari_app` 最小权限，刷新当前业务表/序列 ACL，并拒绝其访问 `schema_migrations` 和股权 HMAC keyring；不执行 Demo seed SQL。每批迁移后重跑；不创建未来对象的宽泛默认授权 |
 | `STORE=postgres` | ✅ | 生产禁用内存 store |
 | `DATABASE_URL` | ✅ | API/Worker 运行时连接串(使用 secret manager 中的 `anari_app` 强密码,非 superuser) |
 | `MIGRATOR_DATABASE_URL` | 迁移/seed 任务必填 | 一次性迁移任务使用的独立 DDL/migration 角色连接串；不得注入 API/Worker 运行时容器 |
@@ -99,8 +99,9 @@ SEED_MODE=verify-only NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:
 
 # 仅本地开发数据库可执行固定 ID 的 Demo fixtures：
 # SEED_MODE=demo NODE_ENV=development DATABASE_URL="$DATABASE_URL" npm run db:seed
-# verify-only 会授予当前业务表/序列 DML 权限，撤销 schema_migrations 与股权 HMAC keyring 权限；
-# 直接通过 psql 执行而未显式设置该值会被拒绝。生产租户/法人/政策数据应通过
+# verify-only 只授予当前业务表/序列 DML 权限，撤销 schema_migrations 与股权 HMAC keyring 权限；
+# 不创建默认对象授权。每次新迁移完成后重跑 verify-only。Demo SQL 直接通过 psql 执行时
+# 必须显式设置 app.seed_mode=demo，否则会被拒绝。生产租户/法人/政策数据应通过
 # 受审批、租户范围约束的正式配置流程建立，不得复制 Demo seed。
 
 # 2) (可选)导入策略包
