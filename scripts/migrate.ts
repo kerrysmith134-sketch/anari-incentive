@@ -264,6 +264,24 @@ try {
       // rolling-upgrade window in which an old API instance could append an
       // unchecked event after preflight but before migration 142 acquires DDL locks.
       if (migration.ordinal === 142) {
+        // Freeze the signing key after re-validating it. An out-of-band DBA
+        // rotation between the runner's initial key check and this migration
+        // would otherwise backfill with a different key than the API holds.
+        await client.query(
+          "LOCK TABLE public.equity_artifact_attestation_keyring IN SHARE MODE",
+        );
+        const { rows: lockedKeyring } = await client.query<{
+          row_count: number;
+          key_matches: boolean;
+        }>(
+          "SELECT count(*)::int AS row_count, coalesce(bool_and(hmac_key = decode($1, 'hex')), false) AS key_matches FROM public.equity_artifact_attestation_keyring",
+          [attestationKey!],
+        );
+        if (lockedKeyring[0]?.row_count !== 1 || lockedKeyring[0]?.key_matches !== true) {
+          throw new Error(
+            "EQUITY_ARTIFACT_ATTESTATION_KEY does not match the DBA keyring at migration 142 cutover; refusing HMAC backfill",
+          );
+        }
         await client.query(
           "LOCK TABLE public.settlement_go_decisions, public.settlement_go_events IN SHARE MODE",
         );
