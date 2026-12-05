@@ -470,8 +470,8 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
         `INSERT INTO settlement_go_events
           (id, tenant_id, decision_id, sequence, event_type,
            actor_person_id, actor_role, payload, previous_hash,
-           event_hash, event_attestation_hmac, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12)
+           event_hash, event_attestation_method, event_attestation_hmac, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13)
          RETURNING *`,
         [
           randomUUID(),
@@ -484,6 +484,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
           JSON.stringify(input.payload),
           eventCore.previousHash ?? null,
           eventHash,
+          "API_HMAC_V1",
           eventAttestationHmac,
           eventCore.createdAt,
         ],

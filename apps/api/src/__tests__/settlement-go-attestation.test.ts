@@ -19,6 +19,11 @@ describe("Settlement GO event attestation", () => {
     const baseline = computeSettlementGoEventAttestationHmac(KEY, EVENT);
     expect(baseline).toMatch(/^[a-f0-9]{64}$/);
     expect(computeSettlementGoEventAttestationHmac(KEY, EVENT)).toBe(baseline);
+    const migrationBackfill = computeSettlementGoEventAttestationHmac(
+      KEY, EVENT, "MIGRATION_BACKFILL_V1",
+    );
+    expect(migrationBackfill).toMatch(/^[a-f0-9]{64}$/);
+    expect(migrationBackfill).not.toBe(baseline);
     const variants = [
       { tenantId: "00000000-0000-4000-8000-000000000009" },
       { decisionId: "00000000-0000-4000-8000-000000000009" },

@@ -501,10 +501,12 @@ BEGIN
     SELECT 1 FROM information_schema.columns
      WHERE table_schema='public'
        AND table_name='settlement_go_events'
-       AND column_name='event_attestation_hmac'
+       AND column_name IN ('event_attestation_method','event_attestation_hmac')
        AND is_nullable='NO'
+     GROUP BY table_name
+     HAVING count(*)=2
   ) THEN
-    RAISE EXCEPTION 'settlement_go_events.event_attestation_hmac missing or nullable';
+    RAISE EXCEPTION 'settlement_go_events attestation method/HMAC missing or nullable';
   END IF;
 
   IF NOT EXISTS (

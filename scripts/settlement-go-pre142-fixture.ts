@@ -127,7 +127,7 @@ try {
   } else {
     const { rows } = await pool.query(
       `SELECT tenant_id, decision_id, sequence, event_type, actor_person_id,
-              actor_role, previous_hash, event_hash, event_attestation_hmac, created_at
+              actor_role, previous_hash, event_hash, event_attestation_method, event_attestation_hmac, created_at
          FROM settlement_go_events
         WHERE tenant_id=$1 AND decision_id=$2 AND sequence=1`,
       [ids.tenantId, ids.decisionId],
@@ -135,8 +135,9 @@ try {
     const event = rows[0];
     if (!event) throw new Error("migration 142 dropped the historical D-07 event");
     const actual = String(event.event_attestation_hmac ?? "").trim();
-    if (!/^[a-f0-9]{64}$/.test(actual)) {
-      throw new Error("migration 142 did not backfill a valid event_attestation_hmac");
+    if (String(event.event_attestation_method) !== "MIGRATION_BACKFILL_V1" ||
+        !/^[a-f0-9]{64}$/.test(actual)) {
+      throw new Error("migration 142 did not mark a valid MIGRATION_BACKFILL_V1 attestation");
     }
     const expected = computeSettlementGoEventAttestationHmac(
       process.env.EQUITY_ARTIFACT_ATTESTATION_KEY ?? "",
@@ -153,6 +154,7 @@ try {
           ? event.created_at.toISOString()
           : new Date(event.created_at).toISOString(),
       },
+      "MIGRATION_BACKFILL_V1",
     );
     if (actual !== expected) throw new Error("migration 142 backfilled an HMAC that does not match the API canonical payload");
     console.log("migration 142 historical D-07 HMAC backfill verified against API canonical HMAC");
