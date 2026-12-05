@@ -515,7 +515,7 @@ pass "disposable source anari_app role provisioned for RLS verification"
 CURRENT_STEP="seed reference data"
 section "3/8 seed reference data"
 SEED_START_MS=$(now_ms)
-DATABASE_URL="$SRC_URL" "$TSX" scripts/seed.ts > "$WORKDIR/seed.log" 2>&1
+SEED_MODE=demo NODE_ENV=development DATABASE_URL="$SRC_URL" "$TSX" scripts/seed.ts > "$WORKDIR/seed.log" 2>&1
 SEED_MS=$(($(now_ms) - SEED_START_MS))
 say "seed: $(tail -1 "$WORKDIR/seed.log")"
 pass "reference seed loaded (tenants/people/policies/metrics)"

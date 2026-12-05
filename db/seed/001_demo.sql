@@ -1,3 +1,13 @@
+-- These files contain fixed-ID demo tenants/policies and require an explicit
+-- session opt-in set only by scripts/seed.ts in SEED_MODE=demo development mode.
+DO $demo_seed_guard$
+BEGIN
+  IF current_setting('app.seed_mode', true) IS DISTINCT FROM 'demo' THEN
+    RAISE EXCEPTION 'DEMO_SEED_REQUIRES_EXPLICIT_APP_SEED_MODE';
+  END IF;
+END
+$demo_seed_guard$;
+
 -- Demo seed for the first PostgreSQL-backed vertical slice.
 -- Fixed UUIDs match apps/api/src/policy-registry.ts and the test fixtures.
 
@@ -157,3 +167,13 @@ COMMIT;
 
 GRANT USAGE ON SCHEMA public TO anari_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anari_app;
+-- Operational migration metadata and attestation secrets are not application data.
+REVOKE ALL ON TABLE public.schema_migrations FROM anari_app;
+DO $protect_equity_keyring$
+BEGIN
+  IF to_regclass('public.equity_artifact_attestation_keyring') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.equity_artifact_attestation_keyring FROM PUBLIC;
+    REVOKE ALL ON TABLE public.equity_artifact_attestation_keyring FROM anari_app;
+  END IF;
+END
+$protect_equity_keyring$;

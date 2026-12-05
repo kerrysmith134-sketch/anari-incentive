@@ -46,7 +46,7 @@ rm -f "$ROOT/.seed-role-bootstrap-rejected.log"
 echo "production seed rejected ALLOW_DEV_APP_ROLE_BOOTSTRAP=true"
 
 # The runner must refuse a missing app role in production (no implicit default password).
-if NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-role-missing.log" 2>&1; then
+if SEED_MODE=verify-only NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-role-missing.log" 2>&1; then
   echo "production seed unexpectedly accepted a missing anari_app role" >&2
   cat "$ROOT/.seed-role-missing.log" >&2
   rm -f "$ROOT/.seed-role-missing.log"
@@ -66,8 +66,37 @@ if [ "$ROLE_COUNT" != "0" ]; then
 fi
 echo "production seed rejected missing anari_app without creating a default-password role"
 
+# A safe pre-provisioned app role plus verify-only mode must not create demo rows.
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
+  "CREATE ROLE anari_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'anari_app'"
+SEED_MODE=verify-only NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed
+DEMO_TENANTS="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
+  "SELECT count(*) FROM tenants WHERE slug='anari-energy-demo'")"
+METRIC_ROWS="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
+  "SELECT count(*) FROM metric_definitions")"
+if [ "$DEMO_TENANTS" != "0" ] || [ "$METRIC_ROWS" != "0" ]; then
+  echo "production verify-only seed mutated demo/business rows (demo_tenants=$DEMO_TENANTS metric_rows=$METRIC_ROWS)" >&2
+  exit 1
+fi
+echo "production verify-only validated anari_app without creating demo tenant or metric definitions"
+RUNTIME_ACL="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
+  "SELECT CASE WHEN has_schema_privilege('anari_app','public','USAGE') AND has_table_privilege('anari_app','public.people','SELECT') AND has_table_privilege('anari_app','public.people','INSERT') AND has_table_privilege('anari_app','public.people','UPDATE') AND has_table_privilege('anari_app','public.people','DELETE') AND NOT has_table_privilege('anari_app','public.schema_migrations','SELECT') THEN 'SAFE' ELSE 'MISSING_OR_OVERBROAD' END")"
+if [ "$RUNTIME_ACL" != "SAFE" ]; then
+  echo "production verify-only did not provision the intended business-table ACLs or exposed schema_migrations" >&2
+  exit 1
+fi
+KEYRING_ACL="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
+  "SELECT CASE WHEN to_regclass('public.equity_artifact_attestation_keyring') IS NULL THEN 'SAFE' WHEN NOT has_table_privilege('anari_app','public.equity_artifact_attestation_keyring','SELECT') AND NOT has_table_privilege('anari_app','public.equity_artifact_attestation_keyring','INSERT') THEN 'SAFE' ELSE 'EXPOSED' END")"
+if [ "$KEYRING_ACL" != "SAFE" ]; then
+  echo "production verify-only exposed the DBA-only equity artifact keyring" >&2
+  exit 1
+fi
+echo "production verify-only provisioned current business-table ACLs while protecting migration metadata and the keyring"
+docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
+  "DROP OWNED BY anari_app; DROP ROLE anari_app"
+
 # Local development bootstrap is permitted only through an explicit opt-in.
-ALLOW_DEV_APP_ROLE_BOOTSTRAP=true NODE_ENV=development DATABASE_URL="$MIGRATION_URL" npm run db:seed
+SEED_MODE=demo ALLOW_DEV_APP_ROLE_BOOTSTRAP=true NODE_ENV=development DATABASE_URL="$MIGRATION_URL" npm run db:seed
 APP_ROLE_FLAGS="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
   "SELECT CASE WHEN NOT r.rolsuper AND r.rolcanlogin AND r.rolinherit AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid) AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s CROSS JOIN LATERAL unnest(s.setconfig) AS setting WHERE s.setrole=r.oid AND (setting LIKE 'app.platform_admin=%' OR setting LIKE 'app.tenant_id=%')) THEN 'SAFE' ELSE 'UNSAFE' END FROM pg_roles r WHERE r.rolname='anari_app'")"
 if [ "$APP_ROLE_FLAGS" != "SAFE" ]; then
@@ -85,7 +114,7 @@ docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c 
   "CREATE ROLE anari_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'anari_app'"
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "ALTER DATABASE anari_incentive SET app.platform_admin = 'on'"
-if NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-db-guc-rejection.log" 2>&1; then
+if SEED_MODE=verify-only NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-db-guc-rejection.log" 2>&1; then
   echo "seed unexpectedly accepted a database-level RLS elevation default" >&2
   cat "$ROOT/.seed-db-guc-rejection.log" >&2
   rm -f "$ROOT/.seed-db-guc-rejection.log"
@@ -98,8 +127,24 @@ if ! grep -q "persistent app.platform_admin/app.tenant_id defaults" "$ROOT/.seed
   exit 1
 fi
 rm -f "$ROOT/.seed-db-guc-rejection.log"
+# Direct execution of demo SQL must also fail without the session opt-in.
 if docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
-  < "$ROOT/db/seed/001_demo.sql" >"$ROOT/.seed-sql-db-guc-rejection.log" 2>&1; then
+  < "$ROOT/db/seed/001_demo.sql" >"$ROOT/.seed-sql-opt-in-rejection.log" 2>&1; then
+  echo "direct demo SQL unexpectedly ran without app.seed_mode=demo" >&2
+  cat "$ROOT/.seed-sql-opt-in-rejection.log" >&2
+  rm -f "$ROOT/.seed-sql-opt-in-rejection.log"
+  exit 1
+fi
+if ! grep -q "DEMO_SEED_REQUIRES_EXPLICIT_APP_SEED_MODE" "$ROOT/.seed-sql-opt-in-rejection.log"; then
+  echo "direct demo SQL failed without opt-in for an unexpected reason" >&2
+  cat "$ROOT/.seed-sql-opt-in-rejection.log" >&2
+  rm -f "$ROOT/.seed-sql-opt-in-rejection.log"
+  exit 1
+fi
+rm -f "$ROOT/.seed-sql-opt-in-rejection.log"
+if { printf '%s\n' "SET app.seed_mode = 'demo';"; cat "$ROOT/db/seed/001_demo.sql"; } | \
+  docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
+  >"$ROOT/.seed-sql-db-guc-rejection.log" 2>&1; then
   echo "direct SQL seed unexpectedly accepted a database-level RLS elevation default" >&2
   cat "$ROOT/.seed-sql-db-guc-rejection.log" >&2
   rm -f "$ROOT/.seed-sql-db-guc-rejection.log"
@@ -122,7 +167,7 @@ docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c 
   "CREATE ROLE anari_app LOGIN INHERIT SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS PASSWORD 'anari_app'"
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "ALTER ROLE anari_app SET app.platform_admin = 'on'; ALTER ROLE anari_app SET app.tenant_id = '00000000-0000-4000-8000-0000000000ff'"
-if NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-role-rejection.log" 2>&1; then
+if SEED_MODE=verify-only NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-role-rejection.log" 2>&1; then
   echo "seed unexpectedly accepted an over-privileged anari_app role" >&2
   cat "$ROOT/.seed-role-rejection.log" >&2
   rm -f "$ROOT/.seed-role-rejection.log"
@@ -141,7 +186,7 @@ echo "unsafe anari_app role was rejected as expected"
 # role defaults. The production seed then accepts the explicitly safe role.
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "ALTER ROLE anari_app WITH LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; ALTER ROLE anari_app RESET app.platform_admin; ALTER ROLE anari_app RESET app.tenant_id"
-NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed
+SEED_MODE=verify-only NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed
 APP_ROLE_FLAGS="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
   "SELECT CASE WHEN NOT r.rolsuper AND r.rolcanlogin AND r.rolinherit AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid) AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s CROSS JOIN LATERAL unnest(s.setconfig) AS setting WHERE s.setrole=r.oid AND (setting LIKE 'app.platform_admin=%' OR setting LIKE 'app.tenant_id=%')) THEN 'SAFE' ELSE 'UNSAFE' END FROM pg_roles r WHERE r.rolname='anari_app'")"
 if [ "$APP_ROLE_FLAGS" != "SAFE" ]; then
