@@ -129,7 +129,7 @@ if ! grep -q "DEMO_SEED_REQUIRES_EXPLICIT_APP_SEED_MODE" "$ROOT/.seed-sql-opt-in
   exit 1
 fi
 rm -f "$ROOT/.seed-sql-opt-in-rejection.log"
-if { printf "SET app.seed_mode = 'demo';\\n"; cat "$ROOT/db/seed/001_demo.sql"; } | \
+if { printf '%s\n' "SET app.seed_mode = 'demo';"; cat "$ROOT/db/seed/001_demo.sql"; } | \
   docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
   >"$ROOT/.seed-sql-db-guc-rejection.log" 2>&1; then
   echo "direct SQL seed unexpectedly accepted a database-level RLS elevation default" >&2
