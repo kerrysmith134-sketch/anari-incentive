@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Pool } from "pg";
+import { resolveSeedMode } from "./seed-mode.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -20,6 +21,10 @@ if (
     "ALLOW_DEV_APP_ROLE_BOOTSTRAP is allowed only when NODE_ENV=development",
   );
 }
+
+// Resolve this before opening a connection or reading any SQL file. Unknown or
+// implicit production modes must fail before any database mutation is possible.
+const seedMode = resolveSeedMode(process.env);
 
 type AppRoleState = {
   rolsuper: boolean;
@@ -114,19 +119,37 @@ async function assertAppRole(): Promise<void> {
   }
 }
 
-const seedDir = join(process.cwd(), "db", "seed");
-
 try {
-  // Validate the application role before any seed SQL mutates demo/business data.
+  // Verify the least-privilege runtime role in every mode, including production.
   await assertAppRole();
 
-  for (const file of readdirSync(seedDir)
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    console.log(`seeding ${file}`);
-    await pool.query(readFileSync(join(seedDir, file), "utf8"));
+  if (seedMode === "verify-only") {
+    // Migrations own system-level schema/control-account bootstrap. Tenant
+    // policies, people and business data must be provisioned through approved
+    // tenant-scoped workflows, never through the fixed-ID demo SQL files.
+    console.log(
+      "production seed verification complete; no seed SQL files were executed",
+    );
+  } else {
+    const seedDir = join(process.cwd(), "db", "seed");
+    const files = readdirSync(seedDir)
+      .filter((name) => name.endsWith(".sql"))
+      .sort();
+
+    // Use one session for the full demo seed set. Each demo SQL file checks
+    // this explicit session flag, preventing accidental direct execution.
+    const client = await pool.connect();
+    try {
+      await client.query("SELECT set_config('app.seed_mode', 'demo', false)");
+      for (const file of files) {
+        console.log(`seeding demo fixture ${file}`);
+        await client.query(readFileSync(join(seedDir, file), "utf8"));
+      }
+    } finally {
+      client.release();
+    }
+    console.log("demo seed complete");
   }
-  console.log("seed complete");
 } finally {
   await pool.end();
 }
