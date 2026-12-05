@@ -469,6 +469,69 @@ BEGIN
     RAISE EXCEPTION 'enforce_settlement_go_decision_integrity function missing';
   END IF;
 
+  -- 141：每次 D-07 状态跃迁必须有同事务事件，事件 actor/state/hash link 要匹配。
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger tg
+      JOIN pg_class c ON c.oid = tg.tgrelid
+     WHERE c.relname = 'settlement_go_events'
+       AND NOT tg.tgisinternal
+       AND tg.tgname = 'settlement_go_event_decision_guard'
+  ) THEN
+    RAISE EXCEPTION 'settlement_go_event_decision_guard trigger missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger tg
+      JOIN pg_class c ON c.oid = tg.tgrelid
+     WHERE c.relname = 'settlement_go_decisions'
+       AND NOT tg.tgisinternal
+       AND tg.tgname = 'settlement_go_transition_event_required'
+       AND tg.tgdeferrable AND tg.tginitdeferred
+  ) THEN
+    RAISE EXCEPTION 'deferred settlement_go_transition_event_required trigger missing';
+  END IF;
+
+  -- 142：DB 必须要求签名字段、验证 HMAC，并继续保护事件 append-only。
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+     WHERE table_schema='public'
+       AND table_name='settlement_go_events'
+       AND column_name='event_attestation_hmac'
+       AND is_nullable='NO'
+  ) THEN
+    RAISE EXCEPTION 'settlement_go_events.event_attestation_hmac missing or nullable';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger tg
+      JOIN pg_class c ON c.oid = tg.tgrelid
+     WHERE c.relname = 'settlement_go_events'
+       AND NOT tg.tgisinternal
+       AND tg.tgname = 'settlement_go_event_attestation_guard'
+  ) THEN
+    RAISE EXCEPTION 'settlement_go_event_attestation_guard trigger missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger tg
+      JOIN pg_class c ON c.oid = tg.tgrelid
+     WHERE c.relname = 'settlement_go_events'
+       AND NOT tg.tgisinternal
+       AND tg.tgname = 'settlement_go_events_immutable'
+  ) THEN
+    RAISE EXCEPTION 'settlement_go_events_immutable trigger missing after HMAC backfill';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.proname = 'verify_settlement_go_event_attestation'
+       AND p.prosecdef
+  ) THEN
+    RAISE EXCEPTION 'SECURITY DEFINER verify_settlement_go_event_attestation function missing';
+  END IF;
+
   -- 127：工资合同与股权授予的来源法人绑定在入库后不可漂移。
   IF NOT EXISTS (
     SELECT 1 FROM pg_trigger tg
