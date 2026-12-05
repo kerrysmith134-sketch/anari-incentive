@@ -117,6 +117,7 @@ import type {
   WorkflowRun,
 } from "@anari/domain";
 import { adverseActionTransitions, assertTransition } from "@anari/domain";
+import { computeSettlementGoEventAttestationHmac } from "../../settlement-go-attestation.js";
 import { ConflictError, NotFoundError } from "../../store.js";
 import type { PlatformStore } from "../../platform-store.js";
 import { formatInvoiceAmount, now, notFound, surveyAverage, aggregateSurveyReport, iso, isoDate, decimalText, addUtcMonths, computeEquityVesting, money } from "../shared.js";
@@ -451,12 +452,26 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
         createdAt: now(),
       };
       const eventHash = sha256Hex(eventCore);
+      const eventAttestationHmac = computeSettlementGoEventAttestationHmac(
+        process.env.EQUITY_ARTIFACT_ATTESTATION_KEY ?? "",
+        {
+          tenantId: eventCore.tenantId,
+          decisionId: eventCore.decisionId,
+          sequence: eventCore.sequence,
+          eventType: eventCore.eventType,
+          actorPersonId: eventCore.actorPersonId,
+          actorRole: eventCore.actorRole,
+          previousHash: eventCore.previousHash,
+          eventHash,
+          createdAt: eventCore.createdAt,
+        },
+      );
       const { rows } = await client.query(
         `INSERT INTO settlement_go_events
           (id, tenant_id, decision_id, sequence, event_type,
            actor_person_id, actor_role, payload, previous_hash,
-           event_hash, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11)
+           event_hash, event_attestation_hmac, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12)
          RETURNING *`,
         [
           randomUUID(),
@@ -469,6 +484,7 @@ export function PgTenantMixin(Base: abstract new (...args: ConstructorParameters
           JSON.stringify(input.payload),
           eventCore.previousHash ?? null,
           eventHash,
+          eventAttestationHmac,
           eventCore.createdAt,
         ],
       );
