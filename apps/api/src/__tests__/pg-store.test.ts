@@ -6892,6 +6892,23 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
       ),
     ).rejects.toThrow(/SETTLEMENT_GO_EVENT_ATTESTATION_INVALID/);
 
+    // A live INSERT cannot claim migration-backfill provenance. That method
+    // is reserved for the locked migration UPDATE of pre-existing history.
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          `INSERT INTO settlement_go_events
+            (tenant_id, decision_id, sequence, event_type, actor_person_id,
+             actor_role, payload, previous_hash, event_hash,
+             event_attestation_method, event_attestation_hmac)
+           VALUES ($1,$2,5,'REVOKED',$3,'ADMIN',
+                   '{"reason":"forged backfill source","version":5}'::jsonb,$4,
+                   repeat('0',64),'MIGRATION_BACKFILL_V1',repeat('0',64))`,
+          [DEMO_TENANT_ID, requested.id, revoker.id, events[3]!.eventHash],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLEMENT_GO_EVENT_BACKFILL_INSERT_FORBIDDEN/);
+
     let executionEntered!: () => void;
     let releaseExecution!: () => void;
     const entered = new Promise<void>((resolve) => { executionEntered = resolve; });
