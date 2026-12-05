@@ -708,8 +708,8 @@
     },
     {
       "file": "142_settlement_go_event_hmac_attestation.sql",
-      "bytes": 6395,
-      "sha256": "3962382e0f4092a59f176ecefe36d4acd50fd0fc26d187c33f80dd33b91d2bfd"
+      "bytes": 6510,
+      "sha256": "d0fb17c22d98099ee01f98a8531864a9a40b3d54e8a810b81363ee66266a8473"
     }
   ]
 }

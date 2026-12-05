@@ -124,7 +124,13 @@ BEGIN
   END IF;
 
   IF NEW.event_attestation_hmac IS NULL
-     OR btrim(NEW.event_attestation_hmac) !~ '^[a-f0-9]{64}  SELECT hmac_key INTO v_hmac_key
+     OR btrim(NEW.event_attestation_hmac) !~ '^[a-f0-9]{64}$'
+  THEN
+    RAISE EXCEPTION 'SETTLEMENT_GO_EVENT_ATTESTATION_REQUIRED'
+      USING ERRCODE = '23514';
+  END IF;
+
+  SELECT hmac_key INTO v_hmac_key
     FROM public.equity_artifact_attestation_keyring
    WHERE singleton = true;
   IF NOT FOUND OR v_hmac_key IS NULL OR octet_length(v_hmac_key) <> 32 THEN
