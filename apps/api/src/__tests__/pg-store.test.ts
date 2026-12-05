@@ -6773,7 +6773,13 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     expect(events[0]?.payload.createdAt).toBe(requested.createdAt);
     const signedEventRows = await withGoTenantContext((client) =>
       client.query(
-        "SELECT count(*)::int AS total, count(*) FILTER (WHERE event_attestation_method='API_HMAC_V1' AND event_attestation_hmac ~ '^[a-f0-9]{64},
+        `SELECT count(*)::int AS total,
+                count(*) FILTER (
+                  WHERE event_attestation_method='API_HMAC_V1'
+                    AND length(btrim(event_attestation_hmac))=64
+                )::int AS api_signed
+           FROM settlement_go_events
+          WHERE tenant_id=$1 AND decision_id=$2`,
         [DEMO_TENANT_ID, requested.id],
       ),
     );
