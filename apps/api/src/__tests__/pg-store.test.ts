@@ -6876,13 +6876,13 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
         client.query(
           `INSERT INTO settlement_go_events
             (tenant_id, decision_id, sequence, event_type, actor_person_id,
-             actor_role, payload, previous_hash, event_hash)
+             actor_role, payload, previous_hash, event_hash, event_attestation_hmac)
            VALUES ($1,$2,5,'REVOKED',$3,'ADMIN',
-                   '{"reason":"orphan event","version":5}'::jsonb,$4,repeat('0',64))`,
+                   '{"reason":"orphan event","version":5}'::jsonb,$4,repeat('0',64),repeat('0',64))`,
           [DEMO_TENANT_ID, requested.id, revoker.id, events[3]!.eventHash],
         ),
       ),
-    ).rejects.toThrow(/SETTLEMENT_GO_EVENT_SEQUENCE_MISMATCH/);
+    ).rejects.toThrow(/SETTLEMENT_GO_EVENT_ATTESTATION_INVALID/);
 
     let executionEntered!: () => void;
     let releaseExecution!: () => void;
