@@ -124,74 +124,7 @@ BEGIN
   END IF;
 
   IF NEW.event_attestation_hmac IS NULL
-     OR btrim(NEW.event_attestation_hmac) !~ '^[a-f0-9]{64}
-
-  SELECT hmac_key INTO v_hmac_key
-    FROM public.equity_artifact_attestation_keyring
-   WHERE singleton = true;
-  IF NOT FOUND OR v_hmac_key IS NULL OR octet_length(v_hmac_key) <> 32 THEN
-    RAISE EXCEPTION 'SETTLEMENT_GO_EVENT_ATTESTATION_KEY_NOT_PROVISIONED'
-      USING ERRCODE = '23514';
-  END IF;
-
-  v_expected := encode(
-    public.hmac(
-      convert_to(public.settlement_go_event_attestation_payload(
-        NEW.event_attestation_method,
-        NEW.tenant_id,
-        NEW.decision_id,
-        NEW.sequence,
-        NEW.event_type,
-        NEW.actor_person_id,
-        NEW.actor_role,
-        NEW.previous_hash,
-        NEW.event_hash,
-        NEW.created_at
-      ), 'UTF8'),
-      v_hmac_key,
-      'sha256'
-    ),
-    'hex'
-  );
-
-  IF lower(btrim(NEW.event_attestation_hmac)) <> v_expected THEN
-    RAISE EXCEPTION 'SETTLEMENT_GO_EVENT_ATTESTATION_INVALID'
-      USING ERRCODE = '23514';
-  END IF;
-  RETURN NEW;
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.settlement_go_event_attestation_payload(
-  text, uuid, uuid, integer, text, uuid, text, text, text, timestamptz
-) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.verify_settlement_go_event_attestation() FROM PUBLIC;
-
-CREATE TRIGGER settlement_go_event_attestation_guard
-  BEFORE INSERT ON settlement_go_events
-  FOR EACH ROW
-  EXECUTE FUNCTION public.verify_settlement_go_event_attestation();
-
-CREATE TRIGGER settlement_go_events_immutable
-  BEFORE UPDATE OR DELETE ON settlement_go_events
-  FOR EACH ROW
-  EXECUTE FUNCTION reject_settlement_go_append_only_mutation();
-
-COMMENT ON COLUMN settlement_go_events.event_attestation_method IS
-  'API_HMAC_V1 identifies live API-signed events; MIGRATION_BACKFILL_V1 identifies legacy events re-attested by the migrator after integrity verification.';
-COMMENT ON COLUMN settlement_go_events.event_attestation_hmac IS
-  'Domain-separated HMAC over the immutable event envelope and provenance method; verified by DB using keyring inaccessible to anari_app.';
-COMMENT ON TRIGGER settlement_go_event_attestation_guard ON settlement_go_events IS
-  'Verifies event source method and HMAC; app-role direct SQL cannot forge D-07 approval or revocation evidence.';
-
-COMMIT;
-
-  THEN
-    RAISE EXCEPTION 'SETTLEMENT_GO_EVENT_ATTESTATION_REQUIRED'
-      USING ERRCODE = '23514';
-  END IF;
-
-  SELECT hmac_key INTO v_hmac_key
+     OR btrim(NEW.event_attestation_hmac) !~ '^[a-f0-9]{64}  SELECT hmac_key INTO v_hmac_key
     FROM public.equity_artifact_attestation_keyring
    WHERE singleton = true;
   IF NOT FOUND OR v_hmac_key IS NULL OR octet_length(v_hmac_key) <> 32 THEN
