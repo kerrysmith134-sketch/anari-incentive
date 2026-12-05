@@ -257,32 +257,37 @@ try {
   }
 
   for (const migration of pending) {
-    // Run this only after migrations 123-141 have created the D-07 schema.
-    // The check must happen immediately before 142 re-attests those rows.
-    if (migration.ordinal === 142) {
-      const { rows: decisions } = await client.query(
-        `SELECT id, tenant_id, version, status, pilot_acceptance_run_id,
-                cycle_id, report_hash, source_snapshot_hash, evidence_manifest_hash,
-                legal_entity_refs, currencies, payout_scopes, effective_from,
-                expires_at, requested_by, requested_at, finance_approved_by,
-                management_approved_by, legal_approved_by, rejected_by,
-                rejected_stage, rejection_reason, revoked_by, revoke_reason, created_at
-           FROM settlement_go_decisions
-          ORDER BY tenant_id, id`,
-      );
-      const { rows: events } = await client.query(
-        `SELECT tenant_id, decision_id, sequence, event_type, actor_person_id,
-                actor_role, payload, previous_hash, event_hash, created_at
-           FROM settlement_go_events
-          ORDER BY tenant_id, decision_id, sequence`,
-      );
-      assertSettlementGoHistoryIntegrity(decisions, events);
-      console.log(
-        `D-07 migration preflight OK (${decisions.length} decisions / ${events.length} events; hashes, actors, scopes and states verified)`,
-      );
-    }
     await client.query("BEGIN");
     try {
+      // Hold write-blocking table locks from the final legacy-history read
+      // through HMAC backfill and trigger installation. This closes the
+      // rolling-upgrade window in which an old API instance could append an
+      // unchecked event after preflight but before migration 142 acquires DDL locks.
+      if (migration.ordinal === 142) {
+        await client.query(
+          "LOCK TABLE public.settlement_go_decisions, public.settlement_go_events IN SHARE MODE",
+        );
+        const { rows: decisions } = await client.query(
+          `SELECT id, tenant_id, version, status, pilot_acceptance_run_id,
+                  cycle_id, report_hash, source_snapshot_hash, evidence_manifest_hash,
+                  legal_entity_refs, currencies, payout_scopes, effective_from,
+                  expires_at, requested_by, requested_at, finance_approved_by,
+                  management_approved_by, legal_approved_by, rejected_by,
+                  rejected_stage, rejection_reason, revoked_by, revoke_reason, created_at
+             FROM settlement_go_decisions
+            ORDER BY tenant_id, id`,
+        );
+        const { rows: events } = await client.query(
+          `SELECT tenant_id, decision_id, sequence, event_type, actor_person_id,
+                  actor_role, payload, previous_hash, event_hash, created_at
+             FROM settlement_go_events
+            ORDER BY tenant_id, decision_id, sequence`,
+        );
+        assertSettlementGoHistoryIntegrity(decisions, events);
+        console.log(
+          `D-07 migration preflight OK (${decisions.length} decisions / ${events.length} events; hashes, actors, scopes and states verified)`,
+        );
+      }
       const executableSql = stripOuterTransactionEnvelope(
         migration.sql,
         migration.file,
