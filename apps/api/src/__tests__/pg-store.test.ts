@@ -6561,7 +6561,30 @@ evidenceOpened: 1,rationale: "Self",
 
 describePg("PgPlatformStore D-07 settlement GO", () => {
   const goPool = createPlatformPool(databaseUrl);
+  const goAppPool = new Pool({
+    connectionString: databaseUrl?.replace("anari:anari", "anari_app:anari_app"),
+  });
   const platformStore = new PgPlatformStore(goPool);
+
+  async function withGoAppTenantContext<T>(
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await goAppPool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+        DEMO_TENANT_ID,
+      ]);
+      const result = await operation(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 
   async function withGoTenantContext<T>(
     operation: (client: PoolClient) => Promise<T>,
@@ -6585,6 +6608,49 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
 
   afterAll(async () => {
     await goPool.end();
+    await goAppPool.end();
+  });
+
+  it("keeps D-07 HMAC keyring unavailable to the app role while the DB verifier remains usable", async () => {
+    const privileges = await withGoAppTenantContext((client) =>
+      client.query(
+        `SELECT
+           has_table_privilege(current_user, 'public.equity_artifact_attestation_keyring', 'SELECT') AS can_select,
+           has_table_privilege(current_user, 'public.equity_artifact_attestation_keyring', 'INSERT') AS can_insert,
+           has_table_privilege(current_user, 'public.equity_artifact_attestation_keyring', 'UPDATE') AS can_update,
+           has_table_privilege(current_user, 'public.equity_artifact_attestation_keyring', 'DELETE') AS can_delete,
+           has_table_privilege(current_user, 'public.equity_artifact_attestation_keyring', 'TRUNCATE') AS can_truncate`,
+      ),
+    );
+    expect(privileges.rows[0]).toEqual({
+      can_select: false,
+      can_insert: false,
+      can_update: false,
+      can_delete: false,
+      can_truncate: false,
+    });
+
+    await expect(
+      withGoAppTenantContext((client) =>
+        client.query("SELECT hmac_key FROM public.equity_artifact_attestation_keyring"),
+      ),
+    ).rejects.toThrow(/permission denied/);
+
+    // The app role cannot read the key, but the SECURITY DEFINER trigger
+    // must still verify an attempted API insert against the protected keyring.
+    await expect(
+      withGoAppTenantContext((client) =>
+        client.query(
+          `INSERT INTO settlement_go_events
+            (tenant_id, decision_id, sequence, event_type, actor_person_id,
+             actor_role, payload, previous_hash, event_hash,
+             event_attestation_method, event_attestation_hmac)
+           VALUES ($1,$2,1,'REQUESTED',$3,'TENANT_ADMIN','{}'::jsonb,NULL,
+                   repeat('0',64),'API_HMAC_V1',repeat('0',64))`,
+          [DEMO_TENANT_ID, randomUUID(), randomUUID()],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLEMENT_GO_EVENT_ATTESTATION_INVALID/);
   });
 
   it("persists, verifies, revokes and protects the complete GO event chain", async () => {
