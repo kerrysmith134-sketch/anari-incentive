@@ -53,7 +53,7 @@ async function readAppRole(): Promise<AppRoleState | undefined> {
     "  EXISTS (",
     "    SELECT 1 FROM pg_auth_members membership",
     "    WHERE membership.member = role.oid",
-    "  ) AS \\"hasMemberships\\",",
+    "  ) AS \"hasMemberships\",",
     "  (",
     "    EXISTS (",
     "      SELECT 1",
@@ -71,7 +71,7 @@ async function readAppRole(): Promise<AppRoleState | undefined> {
     "    )",
     "    OR NULLIF(current_setting('app.platform_admin', true), '') IS NOT NULL",
     "    OR NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL",
-    "  ) AS \\"hasPersistentRlsContext\\"",
+    "  ) AS \"hasPersistentRlsContext\"",
     "FROM pg_roles role",
     "WHERE role.rolname = 'anari_app'",
   ].join("\n");
