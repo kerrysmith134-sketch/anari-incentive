@@ -80,22 +80,18 @@ if [ "$DEMO_TENANTS" != "0" ] || [ "$METRIC_ROWS" != "0" ]; then
 fi
 echo "production verify-only validated anari_app without creating demo tenant or metric definitions"
 RUNTIME_ACL="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
-  "SELECT CASE WHEN has_schema_privilege('anari_app','public','USAGE') AND has_table_privilege('anari_app','public.people','SELECT') AND has_table_privilege('anari_app','public.people','INSERT') AND has_table_privilege('anari_app','public.people','UPDATE') AND has_table_privilege('anari_app','public.people','DELETE') THEN 'SAFE' ELSE 'MISSING' END")"
+  "SELECT CASE WHEN has_schema_privilege('anari_app','public','USAGE') AND has_table_privilege('anari_app','public.people','SELECT') AND has_table_privilege('anari_app','public.people','INSERT') AND has_table_privilege('anari_app','public.people','UPDATE') AND has_table_privilege('anari_app','public.people','DELETE') AND NOT has_table_privilege('anari_app','public.schema_migrations','SELECT') THEN 'SAFE' ELSE 'MISSING_OR_OVERBROAD' END")"
 if [ "$RUNTIME_ACL" != "SAFE" ]; then
-  echo "production verify-only did not provision required least-privilege runtime ACLs" >&2
+  echo "production verify-only did not provision the intended business-table ACLs or exposed schema_migrations" >&2
   exit 1
 fi
-docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
-  "CREATE TABLE public.seed_default_privilege_probe (id integer PRIMARY KEY)"
-FUTURE_TABLE_ACL="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
-  "SELECT CASE WHEN has_table_privilege('anari_app','public.seed_default_privilege_probe','SELECT') AND has_table_privilege('anari_app','public.seed_default_privilege_probe','INSERT') THEN 'SAFE' ELSE 'MISSING' END")"
-docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
-  "DROP TABLE public.seed_default_privilege_probe"
-if [ "$FUTURE_TABLE_ACL" != "SAFE" ]; then
-  echo "migrator-owner default privileges were not applied to a newly created table" >&2
+KEYRING_ACL="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
+  "SELECT CASE WHEN to_regclass('public.equity_artifact_attestation_keyring') IS NULL OR (NOT has_table_privilege('anari_app','public.equity_artifact_attestation_keyring','SELECT') AND NOT has_table_privilege('anari_app','public.equity_artifact_attestation_keyring','INSERT')) THEN 'SAFE' ELSE 'EXPOSED' END")"
+if [ "$KEYRING_ACL" != "SAFE" ]; then
+  echo "production verify-only exposed the DBA-only equity artifact keyring" >&2
   exit 1
 fi
-echo "production verify-only provisioned current and future runtime table ACLs"
+echo "production verify-only provisioned current business-table ACLs while protecting migration metadata and the keyring"
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "DROP OWNED BY anari_app; DROP ROLE anari_app"
 
