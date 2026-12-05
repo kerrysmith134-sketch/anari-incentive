@@ -86,7 +86,7 @@ if [ "$RUNTIME_ACL" != "SAFE" ]; then
   exit 1
 fi
 KEYRING_ACL="$(docker exec "$CONTAINER" psql -U anari -d anari_incentive -qAt -v ON_ERROR_STOP=1 -c \
-  "SELECT CASE WHEN to_regclass('public.equity_artifact_attestation_keyring') IS NULL OR (NOT has_table_privilege('anari_app','public.equity_artifact_attestation_keyring','SELECT') AND NOT has_table_privilege('anari_app','public.equity_artifact_attestation_keyring','INSERT')) THEN 'SAFE' ELSE 'EXPOSED' END")"
+  "SELECT CASE WHEN to_regclass('public.equity_artifact_attestation_keyring') IS NULL THEN 'SAFE' WHEN NOT has_table_privilege('anari_app','public.equity_artifact_attestation_keyring','SELECT') AND NOT has_table_privilege('anari_app','public.equity_artifact_attestation_keyring','INSERT') THEN 'SAFE' ELSE 'EXPOSED' END")"
 if [ "$KEYRING_ACL" != "SAFE" ]; then
   echo "production verify-only exposed the DBA-only equity artifact keyring" >&2
   exit 1
