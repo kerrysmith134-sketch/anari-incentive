@@ -267,7 +267,12 @@ SQL
 echo "legacy RSU/SAR guard OK: migration 135 rejected the active exercise"
 
 echo "== phase 2: rolling upgrade (apply remainder, idempotent) =="
+# Stop at 141, create a real legacy SHA-256 D-07 event, then let migration 142
+# validate the existing history and HMAC-backfill it under the table lock.
+DATABASE_URL="$MIGRATION_URL" npx tsx scripts/migrate.ts --until 141
+DATABASE_URL="$MIGRATION_URL" npx tsx scripts/settlement-go-pre142-fixture.ts seed
 DATABASE_URL="$MIGRATION_URL" npm run db:migrate
+DATABASE_URL="$MIGRATION_URL" npx tsx scripts/settlement-go-pre142-fixture.ts verify
 # 二次幂等：全部 skip，checksum 必须一致（历史迁移不可变）
 DATABASE_URL="$MIGRATION_URL" npm run db:migrate | grep -q "migrations complete"
 
