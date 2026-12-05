@@ -2,6 +2,7 @@
  * NPV2-013：预算与财务 Adapter（BudgetPort，方法体逐字平移）。
  */
 import { randomUUID } from "node:crypto";
+import { verifyEquityPaymentSourceAttestationHmac } from "../../equity-artifact-verifier.js";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import {
   divRound,
@@ -616,9 +617,67 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
       functionalAmount?: string;
       taxRate?: string;
       taxAmount?: string;
+      equityExerciseId?: string;
+      equityPaymentSourceClientId?: string;
+      equityPaymentSourceAttestationHmac?: string;
     }): Promise<FinancialFact> {
       if (!this.tenants.has(input.tenantId)) notFound("Tenant", input.tenantId);
       const recognitionStatus = input.recognitionStatus ?? "DRAFT";
+      if (input.equityExerciseId) {
+        const exercise = this.equityExercises.get(input.equityExerciseId);
+        if (!exercise || exercise.tenantId !== input.tenantId) {
+          notFound("EquityExercise", input.equityExerciseId);
+        }
+        const grant = this.equityGrants.get(exercise.grantId);
+        if (!grant || grant.tenantId !== input.tenantId) {
+          notFound("EquityGrant", exercise.grantId);
+        }
+        if (
+          exercise.status !== "APPROVED" ||
+          grant.grantType !== "OPTION" ||
+          input.factType !== "EQUITY_EXERCISE_PAYMENT" ||
+          recognitionStatus !== "POSTED" ||
+          input.qualityStatus !== "VALID" ||
+          input.instrumentType !== "PAYMENT" ||
+          input.documentType !== "PAYMENT" ||
+          !input.documentId ||
+          !input.contractRef ||
+          input.contractRef !== grant.grantCode ||
+          input.legalEntityId !== grant.legalEntityRef ||
+          input.currency.trim().toUpperCase() !== exercise.currency.trim().toUpperCase() ||
+          parseDecimal(input.amount) !== parseDecimal(exercise.totalCost) ||
+          parseDecimal(exercise.totalCost) <= 0n
+        ) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_MISMATCH");
+        }
+        const signingKey = process.env.EQUITY_ARTIFACT_ATTESTATION_KEY;
+        if (
+          !signingKey ||
+          !input.equityPaymentSourceClientId ||
+          !input.equityPaymentSourceAttestationHmac ||
+          !verifyEquityPaymentSourceAttestationHmac(signingKey, {
+            tenantId: input.tenantId,
+            exerciseId: input.equityExerciseId,
+            sourceSystem: input.sourceSystem,
+            sourceRecordId: input.sourceRecordId,
+            sourceClientId: input.equityPaymentSourceClientId,
+            factType: input.factType,
+            amount: input.amount,
+            currency: input.currency,
+            qualityStatus: input.qualityStatus,
+            recognitionStatus,
+            legalEntityId: input.legalEntityId ?? "",
+            contractRef: input.contractRef ?? "",
+            instrumentType: input.instrumentType ?? "",
+            documentType: input.documentType ?? "",
+            documentId: input.documentId ?? "",
+            accountingPeriod: input.accountingPeriod ?? "",
+            sourceVersion: input.sourceVersion ?? "",
+          }, input.equityPaymentSourceAttestationHmac)
+        ) {
+          throw new ConflictError("EQUITY_PAYMENT_SOURCE_ATTESTATION_INVALID");
+        }
+      }
       if (
         recognitionStatus === "POSTED" &&
         (!input.legalEntityId ||
@@ -763,6 +822,42 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
         input.factType,
       ].join(":");
       const existing = this.financialFacts.get(key);
+      if (existing?.equityExerciseId) {
+        if (existing.equityExerciseId !== input.equityExerciseId) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+        }
+        const matches =
+          existing.factType === input.factType &&
+          parseDecimal(existing.amount) === parseDecimal(input.amount) &&
+          existing.currency === input.currency &&
+          existing.qualityStatus === input.qualityStatus &&
+          existing.recognitionStatus === recognitionStatus &&
+          existing.legalEntityId === input.legalEntityId &&
+          existing.contractRef === input.contractRef &&
+          existing.instrumentType === input.instrumentType &&
+          existing.accountingPeriod === input.accountingPeriod &&
+          existing.sourceVersion === input.sourceVersion &&
+          existing.documentType === input.documentType &&
+          existing.documentId === input.documentId &&
+          existing.equityPaymentSourceClientId === input.equityPaymentSourceClientId;
+        if (!matches) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+        }
+        return existing;
+      }
+      if (input.equityExerciseId) {
+        if (existing) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+        }
+        const alreadyLinked = [...this.financialFacts.values()].find(
+          (fact) =>
+            fact.tenantId === input.tenantId &&
+            fact.equityExerciseId === input.equityExerciseId,
+        );
+        if (alreadyLinked) {
+          throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_ALREADY_EXISTS");
+        }
+      }
       if (existing) {
         if (
           existing.recognitionStatus === "POSTED" &&
@@ -850,6 +945,7 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
           functionalAmount: existing.functionalAmount,
           taxRate: existing.taxRate,
           taxAmount: existing.taxAmount,
+          equityExerciseId: existing.equityExerciseId,
         };
         revisions.push(revisionEntry);
         this.financialFactRevisions.set(existing.id, revisions);
@@ -899,6 +995,8 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
         : formatDecimal(parseDecimal(input.functionalAmount));
       fact.taxRate = taxRate;
       fact.taxAmount = taxAmount;
+      fact.equityExerciseId = input.equityExerciseId;
+      fact.equityPaymentSourceClientId = input.equityPaymentSourceClientId;
       fact.totalAmount =
         taxAmount === undefined
           ? undefined
@@ -933,6 +1031,7 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
         documentType?: FinancialFact["documentType"];
         documentId?: string;
         relatedFactId?: string;
+        equityExerciseId?: string;
       },
     ): Promise<FinancialFact[]> {
       if (!this.tenants.has(tenantId)) notFound("Tenant", tenantId);
@@ -940,6 +1039,8 @@ export function MemoryBudgetMixin(Base: abstract new (...args: ConstructorParame
         .filter(
           (fact) =>
             fact.tenantId === tenantId &&
+            (!filter?.equityExerciseId ||
+              fact.equityExerciseId === filter.equityExerciseId) &&
             (!filter?.factType || fact.factType === filter.factType) &&
             (!filter?.sourceSystem ||
               fact.sourceSystem === filter.sourceSystem) &&

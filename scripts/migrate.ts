@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { Pool, type PoolClient } from "pg";
+import { assertSettlementGoHistoryIntegrity } from "./settlement-go-history.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -206,6 +207,48 @@ try {
       !applied.has(migration.version) &&
       (until === undefined || migration.ordinal <= until),
   );
+  const attestationMigration = migrations.find((migration) => migration.ordinal === 138);
+  const attestationSelected = Boolean(attestationMigration && (until === undefined || until >= 138));
+  const attestationKey = process.env.EQUITY_ARTIFACT_ATTESTATION_KEY;
+  if (attestationSelected && (!attestationKey || !/^[a-f0-9]{64}$/i.test(attestationKey))) {
+    throw new Error("EQUITY_ARTIFACT_ATTESTATION_KEY must be provisioned as a 32-byte key encoded in 64 hex characters before applying migration 138");
+  }
+
+  // Validate an existing keyring BEFORE running any pending migrations. A bad
+  // release secret must not let later DDL commit and only fail at process exit.
+  // Also fail closed when migration 138 and its keyring table/row disagree:
+  // silently creating a replacement key would invalidate every prior HMAC.
+  if (attestationSelected && attestationMigration) {
+    const { rows: tableRows } = await client.query<{ present: boolean }>(
+      "SELECT to_regclass('public.equity_artifact_attestation_keyring') IS NOT NULL AS present",
+    );
+    const keyringExists = tableRows[0]?.present === true;
+    const migrationAlreadyApplied = applied.has(attestationMigration.version);
+    if (keyringExists !== migrationAlreadyApplied) {
+      throw new Error(
+        "equity artifact attestation keyring state does not match migration 138; refusing automatic repair",
+      );
+    }
+    if (keyringExists) {
+      const { rows: keyringRows } = await client.query<{
+        row_count: number;
+        key_matches: boolean;
+      }>(
+        "SELECT count(*)::int AS row_count, coalesce(bool_and(hmac_key = decode($1, 'hex')), false) AS key_matches FROM public.equity_artifact_attestation_keyring",
+        [attestationKey!],
+      );
+      if (keyringRows[0]?.row_count !== 1) {
+        throw new Error(
+          "equity artifact attestation keyring row is missing or ambiguous; automatic re-provisioning is forbidden",
+        );
+      }
+      if (keyringRows[0]?.key_matches !== true) {
+        throw new Error(
+          "EQUITY_ARTIFACT_ATTESTATION_KEY does not match the provisioned database keyring; automatic rotation is forbidden. Use a separately reviewed, versioned re-attestation procedure.",
+        );
+      }
+    }
+  }
   if (until !== undefined) {
     const selected = migrations.filter((migration) => migration.ordinal <= until);
     console.log(
@@ -216,11 +259,68 @@ try {
   for (const migration of pending) {
     await client.query("BEGIN");
     try {
+      // Hold write-blocking table locks from the final legacy-history read
+      // through HMAC backfill and trigger installation. This closes the
+      // rolling-upgrade window in which an old API instance could append an
+      // unchecked event after preflight but before migration 142 acquires DDL locks.
+      if (migration.ordinal === 142) {
+        // Freeze the signing key after re-validating it. An out-of-band DBA
+        // rotation between the runner's initial key check and this migration
+        // would otherwise backfill with a different key than the API holds.
+        await client.query(
+          "LOCK TABLE public.equity_artifact_attestation_keyring IN SHARE MODE",
+        );
+        const { rows: lockedKeyring } = await client.query<{
+          row_count: number;
+          key_matches: boolean;
+        }>(
+          "SELECT count(*)::int AS row_count, coalesce(bool_and(hmac_key = decode($1, 'hex')), false) AS key_matches FROM public.equity_artifact_attestation_keyring",
+          [attestationKey!],
+        );
+        if (lockedKeyring[0]?.row_count !== 1 || lockedKeyring[0]?.key_matches !== true) {
+          throw new Error(
+            "EQUITY_ARTIFACT_ATTESTATION_KEY does not match the DBA keyring at migration 142 cutover; refusing HMAC backfill",
+          );
+        }
+        await client.query(
+          "LOCK TABLE public.settlement_go_decisions, public.settlement_go_events IN SHARE MODE",
+        );
+        const { rows: decisions } = await client.query(
+          `SELECT id, tenant_id, version, status, pilot_acceptance_run_id,
+                  cycle_id, report_hash, source_snapshot_hash, evidence_manifest_hash,
+                  legal_entity_refs, currencies, payout_scopes, effective_from,
+                  expires_at, requested_by, requested_at, finance_approved_by,
+                  management_approved_by, legal_approved_by, rejected_by,
+                  rejected_stage, rejection_reason, revoked_by, revoke_reason, created_at
+             FROM settlement_go_decisions
+            ORDER BY tenant_id, id`,
+        );
+        const { rows: events } = await client.query(
+          `SELECT tenant_id, decision_id, sequence, event_type, actor_person_id,
+                  actor_role, payload, previous_hash, event_hash, created_at
+             FROM settlement_go_events
+            ORDER BY tenant_id, decision_id, sequence`,
+        );
+        assertSettlementGoHistoryIntegrity(decisions, events);
+        console.log(
+          `D-07 migration preflight OK (${decisions.length} decisions / ${events.length} events; hashes, actors, scopes and states verified)`,
+        );
+      }
       const executableSql = stripOuterTransactionEnvelope(
         migration.sql,
         migration.file,
       );
       await client.query(executableSql);
+      if (attestationSelected && migration.ordinal === 138) {
+        // Schema, migration ledger and initial signing key commit atomically.
+        const { rowCount } = await client.query(
+          "INSERT INTO public.equity_artifact_attestation_keyring (singleton, hmac_key) VALUES (true, decode($1, 'hex'))",
+          [attestationKey!],
+        );
+        if (rowCount !== 1) {
+          throw new Error("equity artifact attestation keyring was not initialized atomically");
+        }
+      }
       await client.query(
         `INSERT INTO schema_migrations (version, filename, checksum)
          VALUES ($1,$2,$3)`,
@@ -234,6 +334,15 @@ try {
     }
   }
 
+  if (attestationSelected) {
+    const { rows: keyringRows } = await client.query<{ row_count: number; key_matches: boolean }>(
+      "SELECT count(*)::int AS row_count, coalesce(bool_and(hmac_key = decode($1, 'hex')), false) AS key_matches FROM public.equity_artifact_attestation_keyring",
+      [attestationKey!],
+    );
+    if (keyringRows[0]?.row_count !== 1 || keyringRows[0]?.key_matches !== true) {
+      throw new Error("equity artifact attestation keyring failed post-migration verification");
+    }
+  }
   console.log(
     `migrations complete (applied ${pending.length}; database at ${Math.max(highestAppliedOrdinal, ...pending.map((migration) => migration.ordinal))})`,
   );

@@ -514,6 +514,9 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
       functionalAmount?: string;
       taxRate?: string;
       taxAmount?: string;
+      equityExerciseId?: string;
+      equityPaymentSourceClientId?: string;
+      equityPaymentSourceAttestationHmac?: string;
     }): Promise<FinancialFact> {
       const recognitionStatus = input.recognitionStatus ?? "DRAFT";
       if (
@@ -672,6 +675,55 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
             [input.tenantId, input.sourceSystem, input.sourceRecordId, input.factType],
           );
           const existing = current[0];
+          if (existing?.equity_exercise_id) {
+            if (existing.equity_exercise_id !== input.equityExerciseId) {
+              throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+            }
+            const matches = existing.fact_type === input.factType &&
+              parseDecimal(String(existing.amount)) === parseDecimal(input.amount) &&
+              String(existing.currency).trim() === input.currency &&
+              existing.quality_status === input.qualityStatus &&
+              existing.recognition_status === recognitionStatus &&
+              existing.legal_entity_id === input.legalEntityId &&
+              existing.contract_ref === input.contractRef &&
+              existing.instrument_type === (input.instrumentType ?? null) &&
+              existing.accounting_period === (input.accountingPeriod ?? null) &&
+              existing.source_version === (input.sourceVersion ?? null) &&
+              existing.document_type === input.documentType &&
+              existing.document_id === input.documentId;
+            if (!matches || existing.equity_payment_source_client_id !== input.equityPaymentSourceClientId) {
+              throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+            }
+            return this.mapSubledgerFact(existing);
+          }
+          if (input.equityExerciseId && existing) {
+            throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+          }
+          if (input.equityExerciseId) {
+            const { rows: er } = await client.query(
+              "SELECT e.*, g.grant_type, g.grant_code, g.legal_entity_ref FROM equity_exercises e JOIN equity_grants g ON g.tenant_id=e.tenant_id AND g.id=e.grant_id WHERE e.tenant_id=$1 AND e.id=$2 FOR UPDATE OF e, g",
+              [input.tenantId, input.equityExerciseId],
+            );
+            const exercise = er[0];
+            if (!exercise) notFound("EquityExercise", input.equityExerciseId);
+            if (exercise.status !== "APPROVED" || exercise.grant_type !== "OPTION" ||
+                input.factType !== "EQUITY_EXERCISE_PAYMENT" || recognitionStatus !== "POSTED" ||
+                input.qualityStatus !== "VALID" || input.instrumentType !== "PAYMENT" ||
+                input.documentType !== "PAYMENT" || !input.documentId || !input.contractRef ||
+                input.contractRef !== exercise.grant_code || input.legalEntityId !== exercise.legal_entity_ref ||
+                input.currency.trim().toUpperCase() !== String(exercise.currency).trim().toUpperCase() ||
+                parseDecimal(input.amount) !== parseDecimal(String(exercise.total_cost)) || parseDecimal(String(exercise.total_cost)) <= 0n) {
+              throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_MISMATCH");
+            }
+            const { rows: linked } = await client.query(
+              "SELECT id FROM financial_facts WHERE tenant_id=$1 AND equity_exercise_id=$2 LIMIT 1",
+              [input.tenantId, input.equityExerciseId],
+            );
+            if (linked[0]) throw new ConflictError("EQUITY_EXERCISE_PAYMENT_FACT_ALREADY_EXISTS");
+            if (!input.equityPaymentSourceClientId || !input.equityPaymentSourceAttestationHmac || !/^[a-f0-9]{64}$/i.test(input.equityPaymentSourceAttestationHmac)) {
+              throw new ConflictError("EQUITY_PAYMENT_SOURCE_ATTESTATION_REQUIRED");
+            }
+          }
           if (existing) {
             if (
               existing.recognition_status === "POSTED" &&
@@ -742,10 +794,10 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
                   source_version, reversal_of, reopening_ref,
                   document_type, document_id, related_fact_id,
                   fx_rate, functional_currency, functional_amount,
-                  tax_rate, tax_amount)
+                  tax_rate, tax_amount, equity_exercise_id)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb,
                        $11, $12, $13, $14, $15, $16, $17::jsonb, $18, $19, $20,
-                       $21, $22, $23, $24, $25, $26, $27, $28)`,
+                       $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
               [
                 input.tenantId,
                 existing.id,
@@ -775,6 +827,7 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
                 existing.functional_amount ?? null,
                 existing.tax_rate ?? null,
                 existing.tax_amount ?? null,
+                existing.equity_exercise_id ?? null,
               ],
             );
           }
@@ -788,10 +841,11 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
                source_version, reversal_of, reopening_ref,
                document_type, document_id, related_fact_id,
                fx_rate, functional_currency, functional_amount,
-               tax_rate, tax_amount)
+               tax_rate, tax_amount, equity_exercise_id,
+               equity_payment_source_client_id, equity_payment_source_attestation_hmac)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,
                     $13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,$22,
-                    $23,$24,$25,$26,$27,$28,$29,$30)
+                    $23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)
             ON CONFLICT (tenant_id, source_system, source_record_id, fact_type)
             DO UPDATE SET period_start=EXCLUDED.period_start,
                           period_end=EXCLUDED.period_end,
@@ -818,7 +872,10 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
                           functional_currency=EXCLUDED.functional_currency,
                           functional_amount=EXCLUDED.functional_amount,
                           tax_rate=EXCLUDED.tax_rate,
-                          tax_amount=EXCLUDED.tax_amount
+                          tax_amount=EXCLUDED.tax_amount,
+                          equity_exercise_id=EXCLUDED.equity_exercise_id,
+                          equity_payment_source_client_id=EXCLUDED.equity_payment_source_client_id,
+                          equity_payment_source_attestation_hmac=EXCLUDED.equity_payment_source_attestation_hmac
             RETURNING *`,
             [
               existing?.id ?? randomUUID(),
@@ -851,6 +908,9 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
               input.functionalAmount ?? null,
               taxRate ?? null,
               taxAmount ?? null,
+              input.equityExerciseId ?? null,
+              input.equityPaymentSourceClientId ?? null,
+              input.equityPaymentSourceAttestationHmac ?? null,
             ],
           );
           return this.mapSubledgerFact(rows[0]);
@@ -895,11 +955,16 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
         documentType?: FinancialFact["documentType"];
         documentId?: string;
         relatedFactId?: string;
+        equityExerciseId?: string;
       },
     ): Promise<FinancialFact[]> {
       await this.assertTenant(tenantId);
       const params: string[] = [tenantId];
       let sql = "SELECT * FROM financial_facts WHERE tenant_id=$1";
+      if (filter?.equityExerciseId) {
+        params.push(filter.equityExerciseId);
+        sql += " AND equity_exercise_id=$" + params.length;
+      }
       if (filter?.factType) {
         params.push(filter.factType);
         sql += ` AND fact_type=$${params.length}`;
@@ -1686,6 +1751,8 @@ export function PgBudgetMixin(Base: abstract new (...args: ConstructorParameters
         documentType: row.document_type ?? undefined,
         documentId: row.document_id ?? undefined,
         relatedFactId: row.related_fact_id ?? undefined,
+        equityExerciseId: row.equity_exercise_id ?? undefined,
+        equityPaymentSourceClientId: row.equity_payment_source_client_id ?? undefined,
         fxRate:
           row.fx_rate === null || row.fx_rate === undefined
             ? undefined

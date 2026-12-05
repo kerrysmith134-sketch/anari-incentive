@@ -30,6 +30,7 @@ import {
 } from "../modules/governance/activity-monitoring.js";
 import { MemoryPlatformStore } from "../platform-store.js";
 import { Store } from "../store.js";
+import { computeEquityArtifactAttestationHmac, computeEquityPaymentSourceAttestationHmac } from "../equity-artifact-verifier.js";
 import { seedApprovedSettlementGoFixture, seedSettlementContracts } from "./settlement-go-fixture.js";
 import { REFERENCE_POLICY_ID } from "../policy-registry.js";
 import { CHARGING_POLICY_ID, EQUIPMENT_POLICY_ID } from "./pack-ids.js";
@@ -38,6 +39,8 @@ const OWNER = "00000000-0000-4000-8000-000000000001";
 const MEMBER = "00000000-0000-4000-8000-000000000002";
 const ADJUDICATOR = "00000000-0000-4000-8000-000000000003";
 const CYCLE = "00000000-0000-4000-8000-000000000020";
+const TEST_EQUITY_ARTIFACT_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+process.env.EQUITY_ARTIFACT_ATTESTATION_KEY = TEST_EQUITY_ARTIFACT_KEY;
 
 const TEST_APPLICABILITY = {
   legalEntity: "N-Perform Test Entity",
@@ -269,7 +272,7 @@ beforeEach(() => {
       ],
     },
   });
-  app = buildApp(appStore, undefined, undefined, platformStore);
+  app = buildApp(appStore, undefined, undefined, platformStore, { equityArtifactVerifier: { async verify({ expectedSha256 }) { return { sha256: expectedSha256.toLowerCase(), objectVersion: "test-vault-version-1", sizeBytes: 1024, verifiedAt: "2026-12-04T00:00:00.000Z", method: "VAULT_MOUNT_SHA256_V1" }; } }, equityArtifactAttestationKey: TEST_EQUITY_ARTIFACT_KEY });
 });
 
 describe("authentication", () => {
@@ -2385,7 +2388,7 @@ describe("equity ledger", () => {
       grantCode: "OPT-2026-001",
       grantType: "OPTION",
       totalUnits: "10000",
-      strikePrice: "1.5",
+      strikePrice: "1.234567",
       currency: "CNY",
       grantDate: "2025-01-01T00:00:00Z",
       vestingStart: "2025-01-01T00:00:00Z",
@@ -2431,8 +2434,39 @@ describe("equity ledger", () => {
       { units: "1000", requestedBy: OWNER },
     );
     expect(exercise.status).toBe(201);
-    expect(exercise.body.data.totalCost).toBe("1500");
+    expect(exercise.body.data.totalCost).toBe("1234.567");
     expect(exercise.body.data.status).toBe("PENDING");
+
+    const precisionExercise = await call(
+      "POST",
+      `/api/v1/equity-grants/${grantId}/exercises`,
+      { units: "1.234567", requestedBy: OWNER },
+    );
+    expect(precisionExercise.status).toBe(201);
+    expect(precisionExercise.body.data.totalCost).toBe("1.524156");
+
+    const halfUpGrant = await call("POST", "/api/v1/equity-grants", {
+      personId: OWNER,
+      legalEntityRef: "ANARI_CN",
+      grantCode: "OPT-HALF-UP-2026",
+      grantType: "OPTION",
+      totalUnits: "10",
+      strikePrice: "0.5",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    expect(halfUpGrant.status).toBe(201);
+    const halfUpBoundaryExercise = await call(
+      "POST",
+      `/api/v1/equity-grants/${halfUpGrant.body.data.id}/exercises`,
+      { units: "1.000001", requestedBy: OWNER },
+    );
+    expect(halfUpBoundaryExercise.status).toBe(201);
+    expect(halfUpBoundaryExercise.body.data.totalCost).toBe("0.500001");
+
     const excessive = await call(
       "POST",
       `/api/v1/equity-grants/${grantId}/exercises`,
@@ -2462,15 +2496,138 @@ describe("equity ledger", () => {
       currencies: ["CNY"],
       payoutScopes: ["EQUITY_EXERCISE"],
     });
+    const settler = await platformStore.createPerson({
+      tenantId: "tenant-demo",
+      employeeCode: "E004-EQ-SETTLER",
+      displayName: "Independent Equity Settlement Operator",
+    });
+    const blockedWithoutEvidence = await call(
+      "POST",
+      `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
+      { settledBy: settler.id },
+    );
+    expect(blockedWithoutEvidence.status).toBe(409);
+    expect(blockedWithoutEvidence.body.error.message).toContain(
+      "EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED",
+    );
+    expect(
+      (await platformStore.getEquityExercise("tenant-demo", exercise.body.data.id)).status,
+    ).toBe("APPROVED");
+
+    const paymentFact = await platformStore.createFinancialFact({
+      tenantId: "tenant-demo",
+      sourceSystem: "BANK_FEED",
+      sourceRecordId: `BANK-EQ-${exercise.body.data.id}`,
+      factType: "EQUITY_EXERCISE_PAYMENT",
+      amount: exercise.body.data.totalCost,
+      currency: "CNY",
+      qualityStatus: "VALID",
+      payload: { bankTransactionRef: `BANK-EQ-${exercise.body.data.id}` },
+      legalEntityId: "ANARI_CN",
+      contractRef: "OPT-2026-001",
+      instrumentType: "PAYMENT",
+      recognitionStatus: "POSTED",
+      accountingPeriod: "2026-12",
+      sourceVersion: "1",
+      documentType: "PAYMENT",
+      documentId: `EQ-PAY-${exercise.body.data.id}`,
+      equityExerciseId: exercise.body.data.id,
+      equityPaymentSourceClientId: "bank-connector-client",
+      equityPaymentSourceAttestationHmac: computeEquityPaymentSourceAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, {
+        tenantId: "tenant-demo",
+        exerciseId: exercise.body.data.id,
+        sourceSystem: "BANK_FEED",
+        sourceRecordId: `BANK-EQ-${exercise.body.data.id}`,
+        sourceClientId: "bank-connector-client",
+        factType: "EQUITY_EXERCISE_PAYMENT",
+        amount: exercise.body.data.totalCost,
+        currency: "CNY",
+        qualityStatus: "VALID",
+        recognitionStatus: "POSTED",
+        legalEntityId: "ANARI_CN",
+        contractRef: "OPT-2026-001",
+        instrumentType: "PAYMENT",
+        documentType: "PAYMENT",
+        documentId: `EQ-PAY-${exercise.body.data.id}`,
+        accountingPeriod: "2026-12",
+        sourceVersion: "1",
+      }),
+    });
+    const crossTenantArtifact = await call(
+      "POST",
+      `/api/v1/equity-exercises/${exercise.body.data.id}/delivery-evidence`,
+      {
+        units: "1000",
+        registrySystem: "ANARI_CAP_TABLE",
+        registryReference: `CROSS-TENANT-${exercise.body.data.id}`,
+        artifactRef: `vault://equity/another-tenant/${exercise.body.data.id}/certificate.pdf`,
+        artifactSha256: "a".repeat(64),
+        issuedAt: new Date().toISOString(),
+        verifiedBy: MEMBER,
+      },
+    );
+    expect(crossTenantArtifact.status).toBe(403);
+    expect(crossTenantArtifact.body.error.code).toBe("EQUITY_ARTIFACT_REFERENCE_SCOPE_MISMATCH");
+
+    const delivery = await call(
+      "POST",
+      `/api/v1/equity-exercises/${exercise.body.data.id}/delivery-evidence`,
+      {
+        units: "1000",
+        registrySystem: "ANARI_CAP_TABLE",
+        registryReference: `CERT-${exercise.body.data.id}`,
+        artifactRef: `vault://equity/tenant-demo/${exercise.body.data.id}/certificate.pdf`,
+        artifactSha256: "a".repeat(64),
+        issuedAt: new Date().toISOString(),
+        verifiedBy: MEMBER,
+      },
+    );
+    expect(delivery.status).toBe(201);
+    const deliveryRead = await call(
+      "GET",
+      `/api/v1/equity-exercises/${exercise.body.data.id}/delivery-evidence`,
+    );
+    expect(deliveryRead.status).toBe(200);
+    expect(deliveryRead.body.data.units).toBe("1000");
+    const paymentFactRead = await call(
+      "GET",
+      `/api/v1/financial-facts?equityExerciseId=${exercise.body.data.id}`,
+    );
+    expect(paymentFactRead.status).toBe(200);
+    expect(paymentFactRead.body.data).toHaveLength(1);
+    const blockedWithoutJournal = await call(
+      "POST",
+      `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
+      { settledBy: settler.id },
+    );
+    expect(blockedWithoutJournal.status).toBe(409);
+    expect(blockedWithoutJournal.body.error.message).toContain(
+      "EQUITY_EXERCISE_GL_JOURNAL_REQUIRED",
+    );
+    await platformStore.createJournalEntry({
+      tenantId: "tenant-demo",
+      documentType: "PAYMENT",
+      documentId: paymentFact.documentId!,
+      legalEntityId: "ANARI_CN",
+      accountingPeriod: "2026-12",
+      currency: "CNY",
+      sourceFactId: paymentFact.id,
+      lines: [
+        { accountCode: "CASH", debit: paymentFact.amount },
+        { accountCode: "EQUITY_CONTRIBUTION", credit: paymentFact.amount },
+      ],
+    });
     const settled = await call(
       "POST",
       `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
+      { settledBy: settler.id },
     );
     expect(settled.status).toBe(200);
     expect(settled.body.data.status).toBe("SETTLED");
     const reSettle = await call(
       "POST",
       `/api/v1/equity-exercises/${exercise.body.data.id}/settle`,
+      { settledBy: settler.id },
     );
     expect(reSettle.status).toBe(409);
 
@@ -2478,13 +2635,241 @@ describe("equity ledger", () => {
       "GET",
       `/api/v1/equity-grants?personId=${OWNER}`,
     );
-    expect(grants.body.data).toHaveLength(1);
+    expect(grants.body.data).toHaveLength(2);
     const exercises = await call(
       "GET",
       `/api/v1/equity-exercises?grantId=${grantId}`,
     );
-    expect(exercises.body.data).toHaveLength(1);
+    expect(exercises.body.data).toHaveLength(2);
   });
+  it("supports cashless OPTION delivery and rejects RSU/SAR until dedicated lifecycles", async () => {
+    const rsuGrant = await platformStore.createEquityGrant({
+      tenantId: "tenant-demo",
+      personId: OWNER,
+      legalEntityRef: "ANARI_CN",
+      grantCode: `RSU-ZERO-CASH-${Date.now()}`,
+      grantType: "RSU",
+      totalUnits: "100",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    await expect(
+      platformStore.createEquityExercise({
+        tenantId: "tenant-demo",
+        grantId: rsuGrant.id,
+        units: "1",
+        requestedBy: OWNER,
+      }),
+    ).rejects.toThrow("EQ_EXERCISE_OPTION_ONLY");
+
+    const zeroStrikeGrant = await platformStore.createEquityGrant({
+      tenantId: "tenant-demo",
+      personId: OWNER,
+      legalEntityRef: "ANARI_CN",
+      grantCode: `ZERO-STRIKE-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "100",
+      strikePrice: "0",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    const freeOptionExercise = await platformStore.createEquityExercise({
+      tenantId: "tenant-demo",
+      grantId: zeroStrikeGrant.id,
+      units: "1",
+      requestedBy: OWNER,
+    });
+    expect(freeOptionExercise.totalCost).toBe("0");
+    await platformStore.approveEquityExercise({
+      tenantId: "tenant-demo",
+      exerciseId: freeOptionExercise.id,
+      approvedBy: ADJUDICATOR,
+    });
+    const freeIssuedAt = new Date().toISOString();
+    const freeEvidenceFields = {
+      tenantId: "tenant-demo",
+      exerciseId: freeOptionExercise.id,
+      personId: freeOptionExercise.personId,
+      units: "1",
+      legalEntityRef: "ANARI_CN",
+      registrySystem: "ANARI_CAP_TABLE",
+      registryReference: `FREE-CERT-${freeOptionExercise.id}`,
+      artifactRef: `vault://equity/tenant-demo/${freeOptionExercise.id}/certificate.pdf`,
+      artifactSha256: "d".repeat(64),
+      artifactVersion: "test-fs-version-d",
+      artifactSizeBytes: 64,
+      artifactVerifiedAt: "2026-12-04T00:00:00.000Z",
+      artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1" as const,
+      issuedAt: freeIssuedAt,
+      verifiedBy: MEMBER,
+    };
+    const freeEvidenceHmac = computeEquityArtifactAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, freeEvidenceFields);
+    await platformStore.createEquityExerciseDeliveryEvidence({
+      tenantId: freeEvidenceFields.tenantId,
+      exerciseId: freeEvidenceFields.exerciseId,
+      units: freeEvidenceFields.units,
+      registrySystem: freeEvidenceFields.registrySystem,
+      registryReference: freeEvidenceFields.registryReference,
+      artifactRef: freeEvidenceFields.artifactRef,
+      artifactSha256: freeEvidenceFields.artifactSha256,
+      artifactVersion: freeEvidenceFields.artifactVersion,
+      artifactSizeBytes: freeEvidenceFields.artifactSizeBytes,
+      artifactVerifiedAt: freeEvidenceFields.artifactVerifiedAt,
+      artifactVerificationMethod: freeEvidenceFields.artifactVerificationMethod,
+      artifactAttestationHmac: freeEvidenceHmac,
+      issuedAt: freeEvidenceFields.issuedAt,
+      verifiedBy: freeEvidenceFields.verifiedBy,
+    });
+    const freeSettler = await platformStore.createPerson({
+      tenantId: "tenant-demo",
+      employeeCode: `E-FREE-SETTLE-${Date.now()}`,
+      displayName: "Free Option Settlement Operator",
+    });
+    const freeSettled = await platformStore.settleEquityExercise({
+      tenantId: "tenant-demo",
+      exerciseId: freeOptionExercise.id,
+      expectedCurrency: "CNY",
+      expectedLegalEntityRef: "ANARI_CN",
+      settledBy: freeSettler.id,
+    });
+    expect(freeSettled.status).toBe("SETTLED");
+
+    const sarGrant = await platformStore.createEquityGrant({
+      tenantId: "tenant-demo",
+      personId: OWNER,
+      legalEntityRef: "ANARI_CN",
+      grantCode: `SAR-UNSUPPORTED-${Date.now()}`,
+      grantType: "SAR",
+      totalUnits: "100",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    await expect(
+      platformStore.createEquityExercise({
+        tenantId: "tenant-demo",
+        grantId: sarGrant.id,
+        units: "1",
+        requestedBy: OWNER,
+      }),
+    ).rejects.toThrow("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
+  });
+  it("requires an explicit integration role and exact source/client binding for linked equity payment facts", async () => {
+    const grant = await platformStore.createEquityGrant({
+      tenantId: "tenant-demo",
+      personId: OWNER,
+      legalEntityRef: "ANARI_CN",
+      grantCode: `INT-PAYMENT-ROLE-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "100",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    const exercise = await platformStore.createEquityExercise({
+      tenantId: "tenant-demo", grantId: grant.id, units: "1", requestedBy: OWNER,
+    });
+    await platformStore.approveEquityExercise({
+      tenantId: "tenant-demo", exerciseId: exercise.id, approvedBy: ADJUDICATOR,
+    });
+    const payload = {
+      sourceSystem: "TEST_BANK_FEED",
+      sourceRecordId: `BANK-${exercise.id}`,
+      factType: "EQUITY_EXERCISE_PAYMENT",
+      amount: exercise.totalCost,
+      currency: exercise.currency,
+      qualityStatus: "VALID",
+      payload: { bankTransactionRef: `BANK-${exercise.id}` },
+      legalEntityId: "ANARI_CN",
+      contractRef: grant.grantCode,
+      instrumentType: "PAYMENT",
+      recognitionStatus: "POSTED",
+      accountingPeriod: "2026-12",
+      sourceVersion: "1",
+      documentType: "PAYMENT",
+      documentId: `EQ-PAY-${exercise.id}`,
+      equityExerciseId: exercise.id,
+    };
+    const adminOnlyApp = buildApp(appStore, undefined, {
+      async authenticate() {
+        return { tenantId: "tenant-demo", userId: "admin-only-test", roles: ["admin"], personId: ADJUDICATOR };
+      },
+    }, platformStore);
+    const adminResponse = await adminOnlyApp.inject({
+      method: "POST", url: "/api/v1/financial-facts", payload,
+    } as never);
+    expect(adminResponse.statusCode).toBe(403);
+
+    const humanIntegrationApp = buildApp(appStore, undefined, {
+      async authenticate() {
+        return { tenantId: "tenant-demo", userId: "human-integration-test", roles: ["integration"], personId: ADJUDICATOR };
+      },
+    }, platformStore);
+    const humanIntegrationResponse = await humanIntegrationApp.inject({
+      method: "POST", url: "/api/v1/financial-facts", payload,
+    } as never);
+    expect(humanIntegrationResponse.statusCode).toBe(403);
+
+    const paymentSourceBindings = { TEST_BANK_FEED: ["test-bank-client"] };
+    const integrationApp = buildApp(appStore, undefined, {
+      async authenticate() {
+        return {
+          tenantId: "tenant-demo",
+          userId: "integration-test",
+          roles: ["integration"],
+          servicePrincipal: true,
+          servicePrincipalClientId: "test-bank-client",
+        };
+      },
+    }, platformStore, { equityPaymentSourceClientIds: paymentSourceBindings, equityArtifactAttestationKey: TEST_EQUITY_ARTIFACT_KEY });
+    const wrongSourceResponse = await integrationApp.inject({
+      method: "POST",
+      url: "/api/v1/financial-facts",
+      payload: { ...payload, sourceSystem: "OTHER_BANK_FEED" },
+    } as never);
+    expect(wrongSourceResponse.statusCode).toBe(403);
+
+    const wrongClientApp = buildApp(appStore, undefined, {
+      async authenticate() {
+        return {
+          tenantId: "tenant-demo",
+          userId: "other-integration-test",
+          roles: ["integration"],
+          servicePrincipal: true,
+          servicePrincipalClientId: "other-bank-client",
+        };
+      },
+    }, platformStore, { equityPaymentSourceClientIds: paymentSourceBindings });
+    const wrongClientResponse = await wrongClientApp.inject({
+      method: "POST", url: "/api/v1/financial-facts", payload,
+    } as never);
+    expect(wrongClientResponse.statusCode).toBe(403);
+
+    const integrationResponse = await integrationApp.inject({
+      method: "POST", url: "/api/v1/financial-facts", payload,
+    } as never);
+    expect(integrationResponse.statusCode).toBe(201);
+    expect(integrationResponse.json().data.equityExerciseId).toBe(exercise.id);
+    expect(integrationResponse.json().data.equityPaymentSourceClientId).toBe("test-bank-client");
+    await adminOnlyApp.close();
+    await humanIntegrationApp.close();
+    await wrongClientApp.close();
+    await integrationApp.close();
+  });
+
 });
 
 describe("bounty marketplace", () => {

@@ -109,7 +109,7 @@ describe("round 42: exercises cannot exceed available units", () => {
     const grant = await call("POST", "/api/v1/equity-grants", {
       personId: OWNER,
       grantCode: "G-TDD-EX",
-      grantType: "RSU",
+      grantType: "OPTION",
       totalUnits: "1200",
       strikePrice: "0",
       currency: "CNY",

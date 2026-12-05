@@ -1057,6 +1057,10 @@ export interface FinancialFact {
   sourceVersion?: string;
   reversalOf?: string;
   reopeningRef?: string;
+  /** Linked OPTION exercise payment. Immutable once set. */
+  equityExerciseId?: UUID;
+  /** Authenticated OIDC azp asserted by the trusted API for linked exercise payment. */
+  equityPaymentSourceClientId?: string;
   /**
    * 财务子账（迁移 111）：业务文档身份、关联事实与功能币金额。
    * 全部可选，既有事实保持原样。
@@ -1158,6 +1162,9 @@ export const GL_ACCOUNT_SEED: ReadonlyArray<{
   // 既有租户由各 adapter 的 ensureGlAccounts 在首次记账时补齐，无需回填历史。
   { code: "INCENTIVE_EXPENSE", name: "Incentive Expense", accountType: "EXPENSE", normalBalance: "DEBIT" },
   { code: "PAYABLE", name: "Accounts Payable", accountType: "LIABILITY", normalBalance: "CREDIT" },
+  // Employee cash paid on OPTION exercise; the legal-entity chart maps this
+  // control account to share capital / share premium under the approved plan.
+  { code: "EQUITY_CONTRIBUTION", name: "Equity Contributions from Option Exercises", accountType: "EQUITY", normalBalance: "CREDIT" },
 ];
 
 export const GL_ACCOUNT_CODES = {
@@ -1170,6 +1177,7 @@ export const GL_ACCOUNT_CODES = {
   ALLOWANCE: "ALLOWANCE",
   INCENTIVE_EXPENSE: "INCENTIVE_EXPENSE",
   PAYABLE: "PAYABLE",
+  EQUITY_CONTRIBUTION: "EQUITY_CONTRIBUTION",
 } as const;
 
 // ----------------------------------------------------------------------
@@ -1898,9 +1906,33 @@ export interface EquityExercise {
   approvedBy?: UUID;
   approvedAt?: string;
   settledAt?: string;
+  settledBy?: UUID;
   createdAt: string;
   updatedAt: string;
   version: number;
+}
+
+/** Immutable external share-register evidence, attested by an independent verifier. */
+export interface EquityExerciseDeliveryEvidence {
+  id: UUID;
+  tenantId: UUID;
+  exerciseId: UUID;
+  personId: UUID;
+  units: DecimalString;
+  legalEntityRef: string;
+  registrySystem: string;
+  registryReference: string;
+  artifactRef: string;
+  artifactSha256: string;
+  artifactVersion: string;
+  artifactSizeBytes: number;
+  artifactVerifiedAt: string;
+  artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1" | "CALLER_ATTESTED_LEGACY";
+  artifactAttestationHmac?: string;
+  issuedAt: string;
+  verifiedBy: UUID;
+  verifiedAt: string;
+  createdAt: string;
 }
 
 export interface EquityVesting {

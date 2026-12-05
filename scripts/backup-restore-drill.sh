@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# ANARI incentive — backup / restore drill (default migration baseline 001–133)
+# ANARI incentive — backup / restore drill (default migration baseline 001–138)
 #
 # 演练内容（全临时容器，不触碰任何既有数据库）：
 #   1. docker postgres:16 启动源库 → 应用完整迁移基线 → seed；
@@ -23,6 +23,8 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Disposable test-only key for the isolated restore drill; never use in production.
+export EQUITY_ARTIFACT_ATTESTATION_KEY="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 cd "$ROOT"
 
 # Unique defaults prevent a local drill from deleting a container created by

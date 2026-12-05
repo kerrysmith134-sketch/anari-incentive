@@ -3,6 +3,7 @@
  */
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
 import type { AccountingPeriodChangeRequest } from "@anari/domain";
+import { ForbiddenError } from "@anari/auth";
 import type { BudgetPort } from "../../store-ports.js";
 import type { IncentiveStore } from "../../store-interface.js";
 import {
@@ -24,12 +25,15 @@ import {
   requireActorRequired,
 } from "../../http-helpers.js";
 import { registerFinancialSubledgerRoutes } from "./financial-subledger.routes.js";
+import { computeEquityPaymentSourceAttestationHmac, EquityArtifactVerificationError } from "../../equity-artifact-verifier.js";
 
 export function registerBudgetRoutes(deps: {
   platformStore: BudgetPort;
   storeFor: (request: FastifyRequest) => IncentiveStore;
+  equityPaymentSourceClientIds?: Record<string, string[]>;
+  equityPaymentSourceAttestationKey?: string;
 }): FastifyPluginAsync {
-  const { platformStore, storeFor } = deps;
+  const { platformStore, storeFor, equityPaymentSourceClientIds, equityPaymentSourceAttestationKey } = deps;
   return async (app: FastifyInstance) => {
   type PeriodNotificationInput = {
     recipientPersonId?: string;
@@ -205,9 +209,53 @@ export function registerBudgetRoutes(deps: {
   });
 
   app.post("/api/v1/financial-facts", async (request, reply) => {
-    // INT-210：同步 worker 使用 integration 角色写财务事实（审计授权边界）。
-    requireRoles(request, "finance", "integration");
     const body = parse(createFinancialFactSchema, request.body);
+    // Exercise-payment facts require a machine identity explicitly bound to this sourceSystem.
+    let equityPaymentSourceClientId: string | undefined;
+    let equityPaymentSourceAttestationHmac: string | undefined;
+    if (body.equityExerciseId) {
+      // requireRoles intentionally grants the admin override used by human
+      // operations; linked cash evidence is machine-originated and must carry
+      // the integration role explicitly, even on a token that also has admin.
+      const clientId = request.authContext?.servicePrincipalClientId;
+      const sourceClients = equityPaymentSourceClientIds?.[body.sourceSystem] ?? [];
+      if (
+        request.authContext?.servicePrincipal !== true ||
+        !(request.authContext?.roles ?? []).includes("integration") ||
+        !clientId ||
+        !sourceClients.includes(clientId)
+      ) {
+        throw new ForbiddenError("equity exercise payment source is not bound to this integration client");
+      }
+      if (!equityPaymentSourceAttestationKey) {
+        throw new EquityArtifactVerificationError("EQUITY_PAYMENT_SOURCE_ATTESTATION_KEY_MISSING", "equity payment source attestation signing key is not configured", 503);
+      }
+      equityPaymentSourceClientId = clientId;
+      equityPaymentSourceAttestationHmac = computeEquityPaymentSourceAttestationHmac(
+        equityPaymentSourceAttestationKey,
+        {
+          tenantId: tenantOf(request),
+          exerciseId: body.equityExerciseId,
+          sourceSystem: body.sourceSystem,
+          sourceRecordId: body.sourceRecordId,
+          sourceClientId: clientId,
+          factType: body.factType,
+          amount: body.amount,
+          currency: body.currency,
+          qualityStatus: body.qualityStatus ?? "UNVERIFIED",
+          recognitionStatus: body.recognitionStatus ?? "DRAFT",
+          legalEntityId: body.legalEntityId ?? "",
+          contractRef: body.contractRef ?? "",
+          instrumentType: body.instrumentType ?? "",
+          documentType: body.documentType ?? "",
+          documentId: body.documentId ?? "",
+          accountingPeriod: body.accountingPeriod ?? "",
+          sourceVersion: body.sourceVersion ?? "",
+        },
+      );
+    } else {
+      requireRoles(request, "finance", "integration");
+    }
     return reply.status(201).send(
       data(
         await platformStore.createFinancialFact({
@@ -235,6 +283,9 @@ export function registerBudgetRoutes(deps: {
           documentType: body.documentType,
           documentId: body.documentId,
           relatedFactId: body.relatedFactId,
+          equityExerciseId: body.equityExerciseId,
+          equityPaymentSourceClientId,
+          equityPaymentSourceAttestationHmac,
           fxRate: body.fxRate,
           functionalCurrency: body.functionalCurrency,
           functionalAmount: body.functionalAmount,
@@ -407,13 +458,14 @@ export function registerBudgetRoutes(deps: {
   });
 
   app.get("/api/v1/financial-facts", async (request) => {
-    requireRoles(request, "manager", "finance");
+    requireRoles(request, "manager", "finance", "admin");
     const query = request.query as {
       factType?: string;
       sourceSystem?: string;
       legalEntityId?: string;
       accountingPeriod?: string;
       recognitionStatus?: string;
+      equityExerciseId?: string;
     };
     const recognitionStatus =
       query.recognitionStatus === "POSTED" || query.recognitionStatus === "DRAFT"
@@ -426,6 +478,7 @@ export function registerBudgetRoutes(deps: {
         legalEntityId: query.legalEntityId,
         accountingPeriod: query.accountingPeriod,
         recognitionStatus,
+        equityExerciseId: query.equityExerciseId,
       }),
       request,
     );

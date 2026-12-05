@@ -83,6 +83,7 @@ describe("OIDC authenticator", () => {
     ).resolves.toMatchObject({
       tenantId: "tenant-a",
       servicePrincipal: true,
+      servicePrincipalClientId: "worker-client",
       allowedTenantIds: ["tenant-b", "tenant-c"],
     });
 
@@ -144,6 +145,36 @@ describe("OIDC authenticator", () => {
     );
     await expect(
       auth.authenticate({ authorization: `Bearer ${malformedPersonToken}` }),
+    ).rejects.toMatchObject({ code: "PERSON_CLAIM_INVALID" });
+
+    const emptyPersonToken = await signTestToken(
+      privateKey,
+      {
+        sub: "worker-1",
+        tenant_id: "tenant-a",
+        person_id: "",
+        azp: "worker-client",
+        roles: ["integration"],
+      },
+      { issuer: "https://issuer.example", audience: "anari-incentive" },
+    );
+    await expect(
+      auth.authenticate({ authorization: `Bearer ${emptyPersonToken}` }),
+    ).rejects.toMatchObject({ code: "PERSON_CLAIM_INVALID" });
+
+    const nullPersonToken = await signTestToken(
+      privateKey,
+      {
+        sub: "worker-1",
+        tenant_id: "tenant-a",
+        person_id: null,
+        azp: "worker-client",
+        roles: ["integration"],
+      },
+      { issuer: "https://issuer.example", audience: "anari-incentive" },
+    );
+    await expect(
+      auth.authenticate({ authorization: `Bearer ${nullPersonToken}` }),
     ).rejects.toMatchObject({ code: "PERSON_CLAIM_INVALID" });
 
     const blankTenantToken = await signTestToken(

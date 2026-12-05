@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import { sha256 } from "@anari/policy-dsl";
-import { assertRuntimeConfig } from "./config.js";
+import { assertRuntimeConfig, resolveEquityPaymentSourceClientIds } from "./config.js";
+import { createMountedVaultArtifactVerifier } from "./equity-artifact-verifier.js";
 import { resolveLlmConfigFromEnv } from "./llm.js";
 import {
   AgentRuntime,
@@ -306,6 +307,9 @@ const app = buildApp(
   platformStore,
   {
     // NPV2-031：Agent 步骤/工具调用持久化（按租户，postgres 模式）。
+    equityArtifactVerifier: process.env.EQUITY_ARTIFACTS_ROOT ? createMountedVaultArtifactVerifier(process.env.EQUITY_ARTIFACTS_ROOT, Number(process.env.MAX_EQUITY_ARTIFACT_BYTES || 20 * 1024 * 1024)) : undefined,
+    equityArtifactAttestationKey: process.env.EQUITY_ARTIFACT_ATTESTATION_KEY,
+    equityPaymentSourceClientIds: resolveEquityPaymentSourceClientIds(process.env),
     agentStepRepositoryFor: usePostgres
       ? (tenantId) => new PgAgentTaskRepository(pool!, tenantId)
       : undefined,

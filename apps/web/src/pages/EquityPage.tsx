@@ -394,7 +394,7 @@ export function EquityPage() {
       <PageHeader
         eyebrow="核心业务"
         title="期权股权"
-        description="OPTION / RSU / SAR 授予，悬崖 + 按月归属；行权需审批人≠申请人，归属与可用额度实时可查。"
+        description="支持 OPTION / RSU / SAR 授予与归属台账；当前仅 OPTION 开放行权，RSU 股份释放与 SAR 现金结算需专用流程。"
         actions={
           <Button variant="secondary" onClick={() => grants.reload()}>
             刷新
@@ -433,7 +433,7 @@ export function EquityPage() {
               <EmptyState
                 icon="rewards"
                 title="暂无授予记录"
-                description="为员工创建期权/RSU/SAR 授予后，这里会展示台账、归属进度与行权状态。"
+                description="为员工创建 OPTION / RSU / SAR 授予后，这里会展示台账与归属进度；仅 OPTION 使用当前行权流程。"
               />
             ) : (
               <table className="table">
@@ -492,17 +492,19 @@ export function EquityPage() {
                               修正
                             </Button>
                           ) : null}
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
-                              setExerciseTarget(grant);
-                              setExerciseUnits("");
-                              setExerciseError(null);
-                            }}
-                          >
-                            行权
-                          </Button>
+                          {grant.grantType === "OPTION" ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setExerciseTarget(grant);
+                                setExerciseUnits("");
+                                setExerciseError(null);
+                              }}
+                            >
+                              行权
+                            </Button>
+                          ) : null}
                         </div>
                       </td>
                     </tr>

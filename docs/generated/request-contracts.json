@@ -45,6 +45,12 @@
         "weight"
       ]
     },
+    "ApproveEquityExercise": {
+      "required": [
+        "approvedBy"
+      ],
+      "optional": []
+    },
     "ApprovePayrollRun": {
       "required": [
         "approvedBy"
@@ -285,6 +291,25 @@
         "variableShareCapRate"
       ]
     },
+    "CreateEquityExercise": {
+      "required": [
+        "requestedBy",
+        "units"
+      ],
+      "optional": []
+    },
+    "CreateEquityExerciseDeliveryEvidence": {
+      "required": [
+        "artifactRef",
+        "artifactSha256",
+        "issuedAt",
+        "registryReference",
+        "registrySystem",
+        "units",
+        "verifiedBy"
+      ],
+      "optional": []
+    },
     "CreateEquityGrant": {
       "required": [
         "currency",
@@ -331,6 +356,7 @@
         "contractRef",
         "documentId",
         "documentType",
+        "equityExerciseId",
         "functionalAmount",
         "functionalCurrency",
         "fxRate",
@@ -844,6 +870,12 @@
         "cancelReason",
         "trialEndsAt"
       ]
+    },
+    "SettleEquityExercise": {
+      "required": [
+        "settledBy"
+      ],
+      "optional": []
     },
     "SettlementGoReason": {
       "required": [

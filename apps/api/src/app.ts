@@ -402,6 +402,7 @@ import { registerEvidencePackageRoutes } from "./modules/evidence/evidence-packa
 import { registerApprovalRoutes } from "./modules/approvals/approval-requests.routes.js";
 import { registerPayrollRoutes } from "./modules/settlement/payroll.routes.js";
 import { registerRewardsRoutes } from "./modules/rewards/rewards.routes.js";
+import type { EquityArtifactVerifier } from "./equity-artifact-verifier.js";
 import { registerSettlementRoutes } from "./modules/settlement/settlement-budget.routes.js";
 import { registerWorkPackageRoutes } from "./modules/workpackages/work-packages.routes.js";
 import { registerDecisionRoutes } from "./modules/decisions/decision.routes.js";
@@ -452,6 +453,12 @@ export type AgentRuntimeFactory = (
 ) => AgentRuntime;
 
 export interface BuildAppOptions {
+  /** Controlled storage reader that hashes actual share-register artifact bytes. */
+  equityArtifactVerifier?: EquityArtifactVerifier;
+  /** HMAC key shared only with the migration/DBA-provisioned database verifier. */
+  equityArtifactAttestationKey?: string;
+  /** Exact sourceSystem -> allowlisted OIDC azp clients for linked equity payment facts. */
+  equityPaymentSourceClientIds?: Record<string, string[]>;
   /** Action types that must carry a matching approvalRequestId. */
   requiredApprovals?: string[];
   /** HMAC secrets by webhook source name for POST /api/v1/webhooks/:source. */
@@ -1601,7 +1608,7 @@ export function buildApp(
       formalCoverageBlockers,
     }),
   );
-  app.register(registerBudgetRoutes({ platformStore, storeFor }));
+  app.register(registerBudgetRoutes({ platformStore, storeFor, equityPaymentSourceClientIds: options.equityPaymentSourceClientIds, equityPaymentSourceAttestationKey: options.equityArtifactAttestationKey }));
   app.register(registerCommercialRoutes({ platformStore }));
   app.register(registerWorkItemRoutes({ platformStore }));
   app.register(
@@ -1670,7 +1677,7 @@ export function buildApp(
         ),
     }),
   );
-  app.register(registerRewardsRoutes({ platformStore, storeFor, countEvent }));
+  app.register(registerRewardsRoutes({ platformStore, storeFor, countEvent, equityArtifactVerifier: options.equityArtifactVerifier, equityArtifactAttestationKey: options.equityArtifactAttestationKey }));
   app.register(
     registerSettlementRoutes({
       platformStore,

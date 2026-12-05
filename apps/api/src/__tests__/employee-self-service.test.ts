@@ -154,7 +154,7 @@ describe("employee self-service: equity", () => {
     const grant = await call("POST", "/api/v1/equity-grants", {
       personId,
       grantCode: `G-${personId.slice(-4)}`,
-      grantType: "RSU",
+      grantType: "OPTION",
       totalUnits: "1200",
       strikePrice: "0",
       currency: "CNY",

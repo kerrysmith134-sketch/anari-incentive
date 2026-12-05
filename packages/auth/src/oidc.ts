@@ -73,20 +73,22 @@ export class OidcJwtAuthenticator implements Authenticator {
       const rawPersonId = payload[this.options.personClaim ?? "person_id"];
       if (
         rawPersonId !== undefined &&
-        rawPersonId !== null &&
         (typeof rawPersonId !== "string" ||
-          (rawPersonId.length > 0 && rawPersonId.trim().length === 0))
+          rawPersonId.length === 0 ||
+          rawPersonId.trim().length === 0)
       ) {
         throw new AuthError(
           "PERSON_CLAIM_INVALID",
-          "person identity claim must be a non-empty string or absent",
+          "person identity claim must be a non-empty, non-blank string or absent",
         );
       }
       const personId = typeof rawPersonId === "string" ? rawPersonId : undefined;
       const azp = typeof payload.azp === "string" ? payload.azp : undefined;
       const allowed = this.options.servicePrincipalClientIds ?? [];
+      // Only an absent person claim can be a machine identity. Empty
+      // strings are malformed, not an alternate spelling of "no person".
       const servicePrincipal =
-        (personId === undefined || personId.length === 0) &&
+        personId === undefined &&
         azp !== undefined &&
         allowed.includes(azp);
       let allowedTenantIds: string[] | undefined;
@@ -121,7 +123,7 @@ export class OidcJwtAuthenticator implements Authenticator {
         ...(typeof personId === "string" && personId.length > 0
           ? { personId }
           : {}),
-        ...(servicePrincipal ? { servicePrincipal: true } : {}),
+        ...(servicePrincipal ? { servicePrincipal: true, servicePrincipalClientId: azp! } : {}),
         ...(allowedTenantIds ? { allowedTenantIds } : {}),
       };
     } catch (error) {

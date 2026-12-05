@@ -8,6 +8,7 @@
  * All rules are pure functions of the environment so they can be unit tested.
  */
 
+import { isAbsolute } from "node:path";
 import { MIN_INTEGRATION_KEY_LENGTH } from "./integration-crypto.js";
 
 export interface RuntimeConfigIssues {
@@ -22,6 +23,62 @@ const truthy = (value: string | undefined): boolean =>
 
 const hasText = (value: string | undefined): value is string =>
   typeof value === "string" && value.trim().length > 0;
+
+/**
+ * Exact sourceSystem -> OIDC azp binding for machine-originated equity payment facts.
+ * Every bound client must also be in SERVICE_PRINCIPAL_CLIENT_IDS.
+ */
+export function resolveEquityPaymentSourceClientIds(
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string[]> {
+  const raw = env.EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON;
+  if (!hasText(raw)) return {};
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON must be valid JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON must be a JSON object");
+  }
+
+  const entries = Object.entries(parsed as Record<string, unknown>);
+  if (entries.length === 0) {
+    throw new Error("EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON must bind at least one sourceSystem");
+  }
+  const globallyAllowed = new Set(
+    (env.SERVICE_PRINCIPAL_CLIENT_IDS ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
+  const bindings: Record<string, string[]> = {};
+  for (const [sourceSystem, rawIds] of entries) {
+    if (!/^[A-Z][A-Z0-9_.-]{0,63}$/.test(sourceSystem)) {
+      throw new Error(`invalid equity payment sourceSystem key: ${sourceSystem}`);
+    }
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      throw new Error(`equity payment source ${sourceSystem} must have at least one client ID`);
+    }
+    const ids: string[] = [];
+    for (const rawId of rawIds) {
+      if (typeof rawId !== "string" || !rawId || rawId.trim() !== rawId) {
+        throw new Error(`equity payment source ${sourceSystem} contains an invalid client ID`);
+      }
+      if (ids.includes(rawId)) {
+        throw new Error(`equity payment source ${sourceSystem} contains duplicate client ID ${rawId}`);
+      }
+      if (!globallyAllowed.has(rawId)) {
+        throw new Error(`equity payment client ID ${rawId} is not in SERVICE_PRINCIPAL_CLIENT_IDS`);
+      }
+      ids.push(rawId);
+    }
+    bindings[sourceSystem] = ids;
+  }
+  return bindings;
+}
 
 export function validateRuntimeConfig(
   env: NodeJS.ProcessEnv = process.env,
@@ -74,6 +131,26 @@ export function validateRuntimeConfig(
 
   if (usePostgres && !env.DATABASE_URL) {
     fatal.push("STORE=postgres requires DATABASE_URL");
+  }
+  if (hasText(env.EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON)) {
+    try {
+      resolveEquityPaymentSourceClientIds(env);
+    } catch (error) {
+      fatal.push(error instanceof Error ? error.message : "invalid equity payment source bindings");
+    }
+  } else if (production) {
+    warnings.push(
+      "EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON is unset; linked equity payment facts remain fail-closed",
+    );
+  }
+  if (production) {
+    if (!hasText(env.EQUITY_ARTIFACTS_ROOT)) fatal.push("EQUITY_ARTIFACTS_ROOT is required in production for controlled share-register artifact verification");
+    else if (!isAbsolute(env.EQUITY_ARTIFACTS_ROOT)) fatal.push("EQUITY_ARTIFACTS_ROOT must be an absolute path to the read-only Vault artifact mount");
+    if (!hasText(env.EQUITY_ARTIFACT_ATTESTATION_KEY) || !/^[a-f0-9]{64}$/i.test(env.EQUITY_ARTIFACT_ATTESTATION_KEY)) fatal.push("EQUITY_ARTIFACT_ATTESTATION_KEY must be a 32-byte high-entropy key encoded as 64 hexadecimal characters");
+  }
+  if (env.MAX_EQUITY_ARTIFACT_BYTES !== undefined) {
+    const n = Number(env.MAX_EQUITY_ARTIFACT_BYTES);
+    if (!Number.isSafeInteger(n) || n < 1 || n > 100 * 1024 * 1024) fatal.push("MAX_EQUITY_ARTIFACT_BYTES must be an integer between 1 and 104857600");
   }
 
   // NP-009 / 2026-11-21 audit: webhook signatures and raw-payload encryption

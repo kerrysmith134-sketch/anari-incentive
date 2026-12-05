@@ -22,12 +22,15 @@ import { calculatePayroll } from "../payroll.js";
 import { PgStore, DEMO_TENANT_ID } from "../pg-store.js";
 import { REFERENCE_POLICY_ID } from "../policy-registry.js";
 import { ConflictError } from "../store.js";
+import { computeEquityArtifactAttestationHmac, computeEquityPaymentSourceAttestationHmac } from "../equity-artifact-verifier.js";
 import { CHARGING_POLICY_ID, EQUIPMENT_POLICY_ID } from "./pack-ids.js";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
 const MEMBER = "00000000-0000-4000-8000-000000000002";
 const ADJUDICATOR = "00000000-0000-4000-8000-000000000003";
 const CYCLE = "00000000-0000-4000-8000-000000000020";
+const TEST_EQUITY_ARTIFACT_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+process.env.EQUITY_ARTIFACT_ATTESTATION_KEY = TEST_EQUITY_ARTIFACT_KEY;
 
 const TEST_APPLICABILITY = {
   legalEntity: "N-Perform Test Entity",
@@ -3729,13 +3732,195 @@ evidenceOpened: 1,rationale: "Self",
       grantCode: `PG-EQ-${Date.now()}`,
       grantType: "OPTION",
       totalUnits: "10000",
-      strikePrice: "1.5",
+      strikePrice: "1.234567",
       currency: "CNY",
       grantDate: "2025-01-01T00:00:00Z",
       vestingStart: "2025-01-01T00:00:00Z",
       cliffMonths: 12,
       vestingMonths: 48,
     });
+    const rsuGrant = await platform.createEquityGrant({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
+      grantCode: `PG-RSU-ZERO-CASH-${Date.now()}`,
+      grantType: "RSU",
+      totalUnits: "100",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    await expect(
+      platform.createEquityExercise({
+        tenantId: DEMO_TENANT_ID,
+        grantId: rsuGrant.id,
+        units: "1",
+        requestedBy: OWNER,
+      }),
+    ).rejects.toThrow("EQ_EXERCISE_OPTION_ONLY");
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `INSERT INTO equity_exercises
+             (tenant_id, grant_id, person_id, units, strike_price, total_cost,
+              currency, status, requested_by, version)
+           SELECT tenant_id, id, person_id, '1', strike_price, '1',
+                  currency, 'PENDING', $3, 1
+             FROM equity_grants WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, rsuGrant.id, OWNER],
+        ),
+      ),
+    ).rejects.toThrow(/EQ_EXERCISE_OPTION_ONLY/);
+
+    const zeroStrikeGrant = await platform.createEquityGrant({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
+      grantCode: `PG-ZERO-STRIKE-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "100",
+      strikePrice: "0",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    const freeOptionExercise = await platform.createEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      grantId: zeroStrikeGrant.id,
+      units: "1",
+      requestedBy: OWNER,
+    });
+    expect(freeOptionExercise.totalCost).toBe("0");
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `INSERT INTO equity_exercises
+             (tenant_id, grant_id, person_id, units, strike_price, total_cost,
+              currency, status, requested_by, settled_by, settled_at, version)
+           SELECT tenant_id, id, person_id, '1', strike_price, '0',
+                  currency, 'SETTLED', $3, $4, now(), 1
+             FROM equity_grants WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, zeroStrikeGrant.id, OWNER, MEMBER],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_INITIAL_STATE_INVALID/);
+    await platform.approveEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: freeOptionExercise.id,
+      approvedBy: ADJUDICATOR,
+    });
+    const freeIssuedAt = new Date().toISOString();
+    const freeEvidenceFields = {
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: freeOptionExercise.id,
+      personId: freeOptionExercise.personId,
+      units: "1",
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
+      registrySystem: "ANARI_PG_CAP_TABLE",
+      registryReference: `PG-FREE-CERT-${freeOptionExercise.id}`,
+      artifactRef: `vault://equity/${DEMO_TENANT_ID}/${freeOptionExercise.id}/certificate.pdf`,
+      artifactSha256: "d".repeat(64),
+      artifactVersion: "test-fs-version-d",
+      artifactSizeBytes: 64,
+      artifactVerifiedAt: "2026-12-04T00:00:00.000Z",
+      artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1" as const,
+      issuedAt: freeIssuedAt,
+      verifiedBy: MEMBER,
+    };
+    const freeEvidenceHmac = computeEquityArtifactAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, freeEvidenceFields);
+    const foreignPathFields = {
+      ...freeEvidenceFields,
+      artifactRef: `vault://equity/00000000-0000-4000-8000-000000000099/${freeOptionExercise.id}/certificate.pdf`,
+    };
+    const foreignPathHmac = computeEquityArtifactAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, foreignPathFields);
+    await expect(withTenantContext(DEMO_TENANT_ID, (client) => client.query(
+      `INSERT INTO equity_exercise_delivery_evidence
+        (tenant_id,exercise_id,person_id,units,legal_entity_ref,registry_system,registry_reference,
+         artifact_ref,artifact_sha256,artifact_version,artifact_size_bytes,artifact_verified_at,
+         artifact_verification_method,artifact_attestation_hmac,issued_at,verified_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      [DEMO_TENANT_ID, freeOptionExercise.id, freeOptionExercise.personId, "1", "ANARI_PG_TEST_ENTITY",
+       "ANARI_PG_CAP_TABLE", `FOREIGN-PATH-${freeOptionExercise.id}`, foreignPathFields.artifactRef,
+       foreignPathFields.artifactSha256, foreignPathFields.artifactVersion, foreignPathFields.artifactSizeBytes,
+       foreignPathFields.artifactVerifiedAt, foreignPathFields.artifactVerificationMethod, foreignPathHmac,
+       foreignPathFields.issuedAt, foreignPathFields.verifiedBy],
+    ))).rejects.toMatchObject({ code: "23514" });
+    await platform.createEquityExerciseDeliveryEvidence({
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: freeOptionExercise.id,
+      units: freeEvidenceFields.units,
+      registrySystem: freeEvidenceFields.registrySystem,
+      registryReference: freeEvidenceFields.registryReference,
+      artifactRef: freeEvidenceFields.artifactRef,
+      artifactSha256: freeEvidenceFields.artifactSha256,
+      artifactVersion: freeEvidenceFields.artifactVersion,
+      artifactSizeBytes: freeEvidenceFields.artifactSizeBytes,
+      artifactVerifiedAt: freeEvidenceFields.artifactVerifiedAt,
+      artifactVerificationMethod: freeEvidenceFields.artifactVerificationMethod,
+      artifactAttestationHmac: freeEvidenceHmac,
+      issuedAt: freeEvidenceFields.issuedAt,
+      verifiedBy: freeEvidenceFields.verifiedBy,
+    });
+    const freeDeliveryRead = await platform.getEquityExerciseDeliveryEvidence(
+      DEMO_TENANT_ID,
+      freeOptionExercise.id,
+    );
+    expect(freeDeliveryRead?.units).toBe("1");
+    // Direct SQL through anari_app must not forge a verified marker. The
+    // SECURITY DEFINER trigger can read its keyring; anari_app cannot.
+    await expect(withTenantContext(DEMO_TENANT_ID, (client) => client.query(
+      `INSERT INTO equity_exercise_delivery_evidence
+        (tenant_id,exercise_id,person_id,units,legal_entity_ref,registry_system,registry_reference,
+         artifact_ref,artifact_sha256,artifact_version,artifact_size_bytes,artifact_verified_at,
+         artifact_verification_method,artifact_attestation_hmac,issued_at,verified_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      [DEMO_TENANT_ID, freeOptionExercise.id, freeOptionExercise.personId, "1", "ANARI_PG_TEST_ENTITY",
+       "ANARI_PG_CAP_TABLE", `FORGED-${freeOptionExercise.id}`, freeEvidenceFields.artifactRef,
+       "d".repeat(64), "forged-version", 64, freeEvidenceFields.artifactVerifiedAt,
+       "VAULT_MOUNT_SHA256_V1", "0".repeat(64), freeEvidenceFields.issuedAt, MEMBER],
+    ))).rejects.toThrow("EQUITY_ARTIFACT_ATTESTATION_INVALID");
+    const freeSettler = await platform.createPerson({
+      tenantId: DEMO_TENANT_ID,
+      employeeCode: `PG-FREE-SETTLE-${Date.now()}`,
+      displayName: "Free Option Settlement Operator",
+    });
+    const freeSettled = await platform.settleEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: freeOptionExercise.id,
+      expectedCurrency: "CNY",
+      expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+      settledBy: freeSettler.id,
+    });
+    expect(freeSettled.status).toBe("SETTLED");
+
+    const sarGrant = await platform.createEquityGrant({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
+      grantCode: `PG-SAR-UNSUPPORTED-${Date.now()}`,
+      grantType: "SAR",
+      totalUnits: "100",
+      strikePrice: "1",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    await expect(
+      platform.createEquityExercise({
+        tenantId: DEMO_TENANT_ID,
+        grantId: sarGrant.id,
+        units: "1",
+        requestedBy: OWNER,
+      }),
+    ).rejects.toThrow("EQUITY_EXERCISE_TYPE_NOT_SUPPORTED");
+
     const vesting = await platform.getEquityVesting(
       DEMO_TENANT_ID,
       grant.id,
@@ -3743,13 +3928,43 @@ evidenceOpened: 1,rationale: "Self",
     );
     expect(vesting.vestedUnits).toBe("2500");
     expect(vesting.availableUnits).toBe("2500");
+    const precisionExercise = await platform.createEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      grantId: grant.id,
+      units: "1.234567",
+      requestedBy: OWNER,
+    });
+    expect(precisionExercise.totalCost).toBe("1.524156");
+
+    const halfUpGrant = await platform.createEquityGrant({
+      tenantId: DEMO_TENANT_ID,
+      personId: OWNER,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
+      grantCode: `PG-EQ-HALF-UP-${Date.now()}`,
+      grantType: "OPTION",
+      totalUnits: "10",
+      strikePrice: "0.5",
+      currency: "CNY",
+      grantDate: "2025-01-01T00:00:00Z",
+      vestingStart: "2025-01-01T00:00:00Z",
+      cliffMonths: 0,
+      vestingMonths: 12,
+    });
+    const halfUpBoundaryExercise = await platform.createEquityExercise({
+      tenantId: DEMO_TENANT_ID,
+      grantId: halfUpGrant.id,
+      units: "1.000001",
+      requestedBy: OWNER,
+    });
+    expect(halfUpBoundaryExercise.totalCost).toBe("0.500001");
+
     const exercise = await platform.createEquityExercise({
       tenantId: DEMO_TENANT_ID,
       grantId: grant.id,
       units: "1000",
       requestedBy: OWNER,
     });
-    expect(exercise.totalCost).toBe("1500");
+    expect(exercise.totalCost).toBe("1234.567");
     await expect(
       platform.approveEquityExercise({
         tenantId: DEMO_TENANT_ID,
@@ -3757,6 +3972,17 @@ evidenceOpened: 1,rationale: "Self",
         approvedBy: OWNER,
       }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE equity_exercises
+              SET status='APPROVED', approved_by=$3, approved_at=now(),
+                  updated_at=now(), version=version+1
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, exercise.id, OWNER],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_APPROVAL_INTEGRITY_FAILED/);
     const approved = await platform.approveEquityExercise({
       tenantId: DEMO_TENANT_ID,
       exerciseId: exercise.id,
@@ -3764,29 +3990,370 @@ evidenceOpened: 1,rationale: "Self",
     });
     expect(approved.status).toBe("APPROVED");
     await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE equity_exercises
+              SET status='SETTLED', total_cost='1499', settled_by=$3,
+                  settled_at=now(), updated_at=now(), version=version+1
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, exercise.id, MEMBER],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_APPROVED_FIELDS_IMMUTABLE/);
+    const settler = await platform.createPerson({
+      tenantId: DEMO_TENANT_ID,
+      employeeCode: `PG-EQ-SETTLER-${Date.now()}`,
+      displayName: "Independent Equity Settlement Operator",
+    });
+    await expect(
       platform.settleEquityExercise({
         tenantId: DEMO_TENANT_ID,
         exerciseId: exercise.id,
         expectedCurrency: "EUR",
         expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+        settledBy: settler.id,
       }),
     ).rejects.toThrow("EQUITY_EXERCISE_SCOPE_CHANGED");
+    await expect(
+      platform.settleEquityExercise({
+        tenantId: DEMO_TENANT_ID,
+        exerciseId: exercise.id,
+        expectedCurrency: "CNY",
+        expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+        settledBy: settler.id,
+      }),
+    ).rejects.toThrow("EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED");
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE equity_exercises
+              SET status = 'SETTLED', settled_by = $3, settled_at = now(),
+                  updated_at = now(), version = version + 1
+            WHERE tenant_id = $1 AND id = $2`,
+          [DEMO_TENANT_ID, exercise.id, settler.id],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_PAYMENT_EVIDENCE_REQUIRED/);
+    expect(
+      (await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id)).status,
+    ).toBe("APPROVED");
+    await expect(withTenantContext(DEMO_TENANT_ID, (client) =>
+      client.query(
+        `INSERT INTO financial_facts
+          (id,tenant_id,source_system,source_record_id,fact_type,amount,currency,quality_status,payload,
+           legal_entity_id,contract_ref,instrument_type,recognition_status,accounting_period,source_version,
+           document_type,document_id,equity_exercise_id)
+         VALUES ($1,$2,$3,$4,'EQUITY_EXERCISE_PAYMENT',$5,$6,'VALID',$7::jsonb,
+                 $8,$9,'PAYMENT','POSTED',$10,$11,'PAYMENT',$12,$13)`,
+        [randomUUID(), DEMO_TENANT_ID, "PG_DIRECT_SQL_BANK", `PG-DIRECT-EQ-${exercise.id}`,
+         exercise.totalCost, exercise.currency, JSON.stringify({ bankTransactionRef: "direct-sql" }),
+         "ANARI_PG_TEST_ENTITY", grant.grantCode, "2026-12", "1", "PG-DIRECT-PAYMENT", exercise.id],
+      ),
+    )).rejects.toThrow("EQUITY_PAYMENT_SOURCE_ATTESTATION_REQUIRED");
+    await expect(withTenantContext(DEMO_TENANT_ID, (client) =>
+      client.query(
+        `INSERT INTO financial_facts
+          (id,tenant_id,source_system,source_record_id,fact_type,amount,currency,quality_status,payload,
+           legal_entity_id,contract_ref,instrument_type,recognition_status,accounting_period,source_version,
+           document_type,document_id,equity_exercise_id,equity_payment_source_client_id,equity_payment_source_attestation_hmac)
+         VALUES ($1,$2,$3,$4,'EQUITY_EXERCISE_PAYMENT',$5,$6,'VALID',$7::jsonb,
+                 $8,$9,'PAYMENT','POSTED',$10,$11,'PAYMENT',$12,$13,$14,$15)`,
+        [randomUUID(), DEMO_TENANT_ID, "PG_FORGED_SQL_BANK", `PG-FORGED-EQ-${exercise.id}`,
+         exercise.totalCost, exercise.currency, JSON.stringify({ bankTransactionRef: "forged-sql" }),
+         "ANARI_PG_TEST_ENTITY", grant.grantCode, "2026-12", "1", "PG-FORGED-PAYMENT", exercise.id,
+         "forged-bank-client", "0".repeat(64)],
+      ),
+    )).rejects.toThrow("EQUITY_PAYMENT_SOURCE_ATTESTATION_INVALID");
+    await platform.createFinancialFact({
+      tenantId: DEMO_TENANT_ID,
+      sourceSystem: "PG_BANK_FEED",
+      sourceRecordId: `PG-BANK-EQ-${exercise.id}`,
+      factType: "EQUITY_EXERCISE_PAYMENT",
+      amount: exercise.totalCost,
+      currency: exercise.currency,
+      qualityStatus: "VALID",
+      payload: { bankTransactionRef: `PG-BANK-EQ-${exercise.id}` },
+      legalEntityId: "ANARI_PG_TEST_ENTITY",
+      contractRef: grant.grantCode,
+      instrumentType: "PAYMENT",
+      recognitionStatus: "POSTED",
+      accountingPeriod: "2026-12",
+      sourceVersion: "1",
+      documentType: "PAYMENT",
+      documentId: `PG-EQ-PAY-${exercise.id}`,
+      equityExerciseId: exercise.id,
+      equityPaymentSourceClientId: "pg-bank-client",
+      equityPaymentSourceAttestationHmac: computeEquityPaymentSourceAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, {
+        tenantId: DEMO_TENANT_ID,
+        exerciseId: exercise.id,
+        sourceSystem: "PG_BANK_FEED",
+        sourceRecordId: `PG-BANK-EQ-${exercise.id}`,
+        sourceClientId: "pg-bank-client",
+        factType: "EQUITY_EXERCISE_PAYMENT",
+        amount: exercise.totalCost,
+        currency: exercise.currency,
+        qualityStatus: "VALID",
+        recognitionStatus: "POSTED",
+        legalEntityId: "ANARI_PG_TEST_ENTITY",
+        contractRef: grant.grantCode,
+        instrumentType: "PAYMENT",
+        documentType: "PAYMENT",
+        documentId: `PG-EQ-PAY-${exercise.id}`,
+        accountingPeriod: "2026-12",
+        sourceVersion: "1",
+      }),
+    });
+    // A re-signed payment snapshot must not be accepted as an idempotent replay
+    // when its accounting period or source version differs from the immutable fact.
+    for (const changedSnapshot of [
+      { accountingPeriod: "2026-11", sourceVersion: "1" },
+      { accountingPeriod: "2026-12", sourceVersion: "2" },
+    ]) {
+      await expect(platform.createFinancialFact({
+        tenantId: DEMO_TENANT_ID,
+        sourceSystem: "PG_BANK_FEED",
+        sourceRecordId: `PG-BANK-EQ-${exercise.id}`,
+        factType: "EQUITY_EXERCISE_PAYMENT",
+        amount: exercise.totalCost,
+        currency: exercise.currency,
+        qualityStatus: "VALID",
+        payload: { bankTransactionRef: `PG-BANK-EQ-${exercise.id}` },
+        legalEntityId: "ANARI_PG_TEST_ENTITY",
+        contractRef: grant.grantCode,
+        instrumentType: "PAYMENT",
+        recognitionStatus: "POSTED",
+        accountingPeriod: changedSnapshot.accountingPeriod,
+        sourceVersion: changedSnapshot.sourceVersion,
+        documentType: "PAYMENT",
+        documentId: `PG-EQ-PAY-${exercise.id}`,
+        equityExerciseId: exercise.id,
+        equityPaymentSourceClientId: "pg-bank-client",
+        equityPaymentSourceAttestationHmac: computeEquityPaymentSourceAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, {
+          tenantId: DEMO_TENANT_ID,
+          exerciseId: exercise.id,
+          sourceSystem: "PG_BANK_FEED",
+          sourceRecordId: `PG-BANK-EQ-${exercise.id}`,
+          sourceClientId: "pg-bank-client",
+          factType: "EQUITY_EXERCISE_PAYMENT",
+          amount: exercise.totalCost,
+          currency: exercise.currency,
+          qualityStatus: "VALID",
+          recognitionStatus: "POSTED",
+          legalEntityId: "ANARI_PG_TEST_ENTITY",
+          contractRef: grant.grantCode,
+          instrumentType: "PAYMENT",
+          documentType: "PAYMENT",
+          documentId: `PG-EQ-PAY-${exercise.id}`,
+          accountingPeriod: changedSnapshot.accountingPeriod,
+          sourceVersion: changedSnapshot.sourceVersion,
+        }),
+      })).rejects.toThrow("EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE");
+    }
+    const paidIssuedAt = new Date().toISOString();
+    const paidEvidenceFields = {
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: exercise.id,
+      personId: exercise.personId,
+      units: exercise.units,
+      legalEntityRef: "ANARI_PG_TEST_ENTITY",
+      registrySystem: "ANARI_PG_CAP_TABLE",
+      registryReference: `PG-CERT-${exercise.id}`,
+      artifactRef: `vault://equity/${DEMO_TENANT_ID}/${exercise.id}/certificate.pdf`,
+      artifactSha256: "b".repeat(64),
+      artifactVersion: "test-fs-version-b",
+      artifactSizeBytes: 64,
+      artifactVerifiedAt: "2026-12-04T00:00:00.000Z",
+      artifactVerificationMethod: "VAULT_MOUNT_SHA256_V1" as const,
+      issuedAt: paidIssuedAt,
+      verifiedBy: MEMBER,
+    };
+    const paidEvidenceHmac = computeEquityArtifactAttestationHmac(TEST_EQUITY_ARTIFACT_KEY, paidEvidenceFields);
+    await platform.createEquityExerciseDeliveryEvidence({
+      tenantId: DEMO_TENANT_ID,
+      exerciseId: exercise.id,
+      units: paidEvidenceFields.units,
+      registrySystem: paidEvidenceFields.registrySystem,
+      registryReference: paidEvidenceFields.registryReference,
+      artifactRef: paidEvidenceFields.artifactRef,
+      artifactSha256: paidEvidenceFields.artifactSha256,
+      artifactVersion: paidEvidenceFields.artifactVersion,
+      artifactSizeBytes: paidEvidenceFields.artifactSizeBytes,
+      artifactVerifiedAt: paidEvidenceFields.artifactVerifiedAt,
+      artifactVerificationMethod: paidEvidenceFields.artifactVerificationMethod,
+      artifactAttestationHmac: paidEvidenceHmac,
+      issuedAt: paidEvidenceFields.issuedAt,
+      verifiedBy: paidEvidenceFields.verifiedBy,
+    });
     expect(
       (await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id)).status,
     ).toBe("APPROVED");
 
-    const settled = await platform.settleEquityExercise({
+    const { rows: linkedPaymentRows } = await withTenantContext(
+      DEMO_TENANT_ID,
+      (client) => client.query(
+        "SELECT id FROM financial_facts WHERE tenant_id=$1 AND equity_exercise_id=$2",
+        [DEMO_TENANT_ID, exercise.id],
+      ),
+    );
+    const linkedPaymentId = linkedPaymentRows[0]?.id as string | undefined;
+    expect(linkedPaymentId).toBeTruthy();
+    await expect(
+      platform.settleEquityExercise({
+        tenantId: DEMO_TENANT_ID,
+        exerciseId: exercise.id,
+        expectedCurrency: "CNY",
+        expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+        settledBy: settler.id,
+      }),
+    ).rejects.toThrow("EQUITY_EXERCISE_GL_JOURNAL_REQUIRED");
+
+    const paymentJournal = await platform.createJournalEntry({
       tenantId: DEMO_TENANT_ID,
-      exerciseId: exercise.id,
-      expectedCurrency: "CNY",
-      expectedLegalEntityRef: "ANARI_PG_TEST_ENTITY",
+      documentType: "PAYMENT",
+      documentId: `PG-EQ-PAY-${exercise.id}`,
+      legalEntityId: "ANARI_PG_TEST_ENTITY",
+      accountingPeriod: "2026-12",
+      currency: "CNY",
+      sourceFactId: linkedPaymentId!,
+      lines: [
+        { accountCode: "CASH", debit: exercise.totalCost },
+        { accountCode: "EQUITY_CONTRIBUTION", credit: exercise.totalCost },
+      ],
     });
+    expect(paymentJournal.totalDebit).toBe(exercise.totalCost);
+    expect(paymentJournal.totalCredit).toBe(exercise.totalCost);
+
+    // Hold the exercise row exactly as settlement does, then race a bank
+    // reversal through the real FinancialFact adapter. The reversal trigger
+    // must wait on the exercise row and re-check the committed SETTLED state.
+    let signalExerciseLocked!: () => void;
+    let releaseSettlement!: () => void;
+    const exerciseLocked = new Promise<void>((resolve) => { signalExerciseLocked = resolve; });
+    const settlementRelease = new Promise<void>((resolve) => { releaseSettlement = resolve; });
+    const settlementTransaction = withTenantContext(DEMO_TENANT_ID, async (client) => {
+      await client.query(
+        "SELECT id FROM equity_exercises WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+        [DEMO_TENANT_ID, exercise.id],
+      );
+      signalExerciseLocked();
+      await settlementRelease;
+      await client.query(
+        `UPDATE equity_exercises
+            SET status='SETTLED', settled_by=$3, settled_at=now(),
+                updated_at=now(), version=version+1
+          WHERE tenant_id=$1 AND id=$2 AND status='APPROVED'`,
+        [DEMO_TENANT_ID, exercise.id, settler.id],
+      );
+    });
+    await exerciseLocked;
+    const reversalAttempt = platform.createFinancialFact({
+      tenantId: DEMO_TENANT_ID,
+      sourceSystem: "PG_BANK_REVERSAL_FEED",
+      sourceRecordId: `PG-REV-${exercise.id}`,
+      factType: "EQUITY_EXERCISE_PAYMENT_REVERSAL",
+      amount: exercise.totalCost,
+      currency: exercise.currency,
+      qualityStatus: "VALID",
+      payload: { reversalRef: `PG-REV-${exercise.id}` },
+      legalEntityId: "ANARI_PG_TEST_ENTITY",
+      contractRef: grant.grantCode,
+      instrumentType: "PAYMENT",
+      recognitionStatus: "POSTED",
+      accountingPeriod: "2026-12",
+      sourceVersion: "1",
+      reversalOf: linkedPaymentId!,
+      relatedFactId: linkedPaymentId!,
+      documentType: "REVERSAL",
+      documentId: `PG-EQ-REV-${exercise.id}`,
+    });
+    const reversalWhileLocked = await Promise.race([
+      reversalAttempt.then(() => "completed" as const, () => "rejected" as const),
+      new Promise<"blocked">((resolve) => setTimeout(() => resolve("blocked"), 100)),
+    ]);
+    expect(reversalWhileLocked).toBe("blocked");
+    releaseSettlement();
+    await settlementTransaction;
+    await expect(reversalAttempt).rejects.toThrow(
+      /SETTLED_EQUITY_PAYMENT_REVERSAL_REQUIRES_RECOVERY/,
+    );
+    const settled = await platform.getEquityExercise(DEMO_TENANT_ID, exercise.id);
     expect(settled.status).toBe("SETTLED");
-    expect(
-      (
-        await platform.listEquityExercises(DEMO_TENANT_ID, grant.id)
-      ).map((candidate) => candidate.id),
-    ).toEqual([exercise.id]);
+    expect(settled.settledBy).toBe(settler.id);
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          "UPDATE gl_journals SET description=description WHERE tenant_id=$1 AND id=$2",
+          [DEMO_TENANT_ID, paymentJournal.id],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLED_EQUITY_EXERCISE_GL_JOURNAL_IMMUTABLE/);
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          "DELETE FROM gl_journal_lines WHERE tenant_id=$1 AND journal_id=$2",
+          [DEMO_TENANT_ID, paymentJournal.id],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLED_EQUITY_EXERCISE_GL_JOURNAL_IMMUTABLE/);
+
+    // Direct SQL must not be able to rewrite or remove the payment assertion.
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE financial_facts SET payload = payload
+            WHERE tenant_id = $1 AND equity_exercise_id = $2`,
+          [DEMO_TENANT_ID, exercise.id],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE/);
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `DELETE FROM financial_facts
+            WHERE tenant_id = $1 AND equity_exercise_id = $2`,
+          [DEMO_TENANT_ID, exercise.id],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_PAYMENT_FACT_IMMUTABLE/);
+
+    // Delivery proof and a SETTLED exercise are immutable at the DB boundary.
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE equity_exercise_delivery_evidence
+              SET registry_reference = registry_reference
+            WHERE tenant_id = $1 AND exercise_id = $2`,
+          [DEMO_TENANT_ID, exercise.id],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_DELIVERY_EVIDENCE_APPEND_ONLY/);
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `DELETE FROM equity_exercise_delivery_evidence
+            WHERE tenant_id = $1 AND exercise_id = $2`,
+          [DEMO_TENANT_ID, exercise.id],
+        ),
+      ),
+    ).rejects.toThrow(/EQUITY_EXERCISE_DELIVERY_EVIDENCE_APPEND_ONLY/);
+    await expect(
+      withTenantContext(DEMO_TENANT_ID, (client) =>
+        client.query(
+          `UPDATE equity_exercises SET settled_at = settled_at
+            WHERE tenant_id = $1 AND id = $2`,
+          [DEMO_TENANT_ID, exercise.id],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLED_EQUITY_EXERCISE_IMMUTABLE/);
+
+    const persistedExercises = await platform.listEquityExercises(
+      DEMO_TENANT_ID,
+      grant.id,
+    );
+    expect(persistedExercises.map((candidate) => candidate.id)).toEqual(
+      expect.arrayContaining([precisionExercise.id, exercise.id]),
+    );
+    expect(persistedExercises).toHaveLength(2);
   });
 
   it("persists and enforces immutable legal-entity ownership on award lines", async () => {
@@ -5994,7 +6561,30 @@ evidenceOpened: 1,rationale: "Self",
 
 describePg("PgPlatformStore D-07 settlement GO", () => {
   const goPool = createPlatformPool(databaseUrl);
+  const goAppPool = new Pool({
+    connectionString: databaseUrl?.replace("anari:anari", "anari_app:anari_app"),
+  });
   const platformStore = new PgPlatformStore(goPool);
+
+  async function withGoAppTenantContext<T>(
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await goAppPool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [
+        DEMO_TENANT_ID,
+      ]);
+      const result = await operation(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 
   async function withGoTenantContext<T>(
     operation: (client: PoolClient) => Promise<T>,
@@ -6018,6 +6608,49 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
 
   afterAll(async () => {
     await goPool.end();
+    await goAppPool.end();
+  });
+
+  it("keeps D-07 HMAC keyring unavailable to the app role while the DB verifier remains usable", async () => {
+    const privileges = await withGoAppTenantContext((client) =>
+      client.query(
+        `SELECT
+           has_table_privilege(current_user, 'public.equity_artifact_attestation_keyring', 'SELECT') AS can_select,
+           has_table_privilege(current_user, 'public.equity_artifact_attestation_keyring', 'INSERT') AS can_insert,
+           has_table_privilege(current_user, 'public.equity_artifact_attestation_keyring', 'UPDATE') AS can_update,
+           has_table_privilege(current_user, 'public.equity_artifact_attestation_keyring', 'DELETE') AS can_delete,
+           has_table_privilege(current_user, 'public.equity_artifact_attestation_keyring', 'TRUNCATE') AS can_truncate`,
+      ),
+    );
+    expect(privileges.rows[0]).toEqual({
+      can_select: false,
+      can_insert: false,
+      can_update: false,
+      can_delete: false,
+      can_truncate: false,
+    });
+
+    await expect(
+      withGoAppTenantContext((client) =>
+        client.query("SELECT hmac_key FROM public.equity_artifact_attestation_keyring"),
+      ),
+    ).rejects.toThrow(/permission denied/);
+
+    // The app role cannot read the key, but the SECURITY DEFINER trigger
+    // must still verify an attempted API insert against the protected keyring.
+    await expect(
+      withGoAppTenantContext((client) =>
+        client.query(
+          `INSERT INTO settlement_go_events
+            (tenant_id, decision_id, sequence, event_type, actor_person_id,
+             actor_role, payload, previous_hash, event_hash,
+             event_attestation_method, event_attestation_hmac)
+           VALUES ($1,$2,1,'REQUESTED',$3,'TENANT_ADMIN','{}'::jsonb,NULL,
+                   repeat('0',64),'API_HMAC_V1',repeat('0',64))`,
+          [DEMO_TENANT_ID, randomUUID(), randomUUID()],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLEMENT_GO_EVENT_ATTESTATION_INVALID/);
   });
 
   it("persists, verifies, revokes and protects the complete GO event chain", async () => {
@@ -6204,7 +6837,19 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
     ]);
     expect(events[0]?.payload.requestedAt).toBe(requested.requestedAt);
     expect(events[0]?.payload.createdAt).toBe(requested.createdAt);
-
+    const signedEventRows = await withGoTenantContext((client) =>
+      client.query(
+        `SELECT count(*)::int AS total,
+                count(*) FILTER (
+                  WHERE event_attestation_method='API_HMAC_V1'
+                    AND length(btrim(event_attestation_hmac))=64
+                )::int AS api_signed
+           FROM settlement_go_events
+          WHERE tenant_id=$1 AND decision_id=$2`,
+        [DEMO_TENANT_ID, requested.id],
+      ),
+    );
+    expect(signedEventRows.rows[0]).toMatchObject({ total: 4, api_signed: 4 });
     const visiblePilotRows = await withGoTenantContext((client) =>
       client.query(
         "SELECT id FROM pilot_acceptance_runs WHERE tenant_id=$1 AND id=$2",
@@ -6279,6 +6924,56 @@ describePg("PgPlatformStore D-07 settlement GO", () => {
         ),
       ),
     ).rejects.toThrow(/must be inserted as an unapproved REQUESTED decision/);
+
+    // A direct SQL state transition cannot commit unless its exact D-07 event
+    // is appended in the same transaction.
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          `UPDATE settlement_go_decisions
+              SET status='REVOKED', revoked_by=$3, revoked_at=now(),
+                  revoke_reason='direct SQL without event', updated_at=now(),
+                  version=version+1
+            WHERE tenant_id=$1 AND id=$2`,
+          [DEMO_TENANT_ID, requested.id, revoker.id],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLEMENT_GO_TRANSITION_EVENT_REQUIRED/);
+    expect((await platformStore.getActiveSettlementGo(DEMO_TENANT_ID))?.id).toBe(requested.id);
+
+    // An event cannot be appended to an already-approved decision without a
+    // corresponding new decision version/state transition.
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          `INSERT INTO settlement_go_events
+            (tenant_id, decision_id, sequence, event_type, actor_person_id,
+             actor_role, payload, previous_hash, event_hash, event_attestation_method,
+             event_attestation_hmac)
+           VALUES ($1,$2,5,'REVOKED',$3,'ADMIN',
+                   '{"reason":"orphan event","version":5}'::jsonb,$4,repeat('0',64),
+                   'API_HMAC_V1',repeat('0',64))`,
+          [DEMO_TENANT_ID, requested.id, revoker.id, events[3]!.eventHash],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLEMENT_GO_EVENT_ATTESTATION_INVALID/);
+
+    // A live INSERT cannot claim migration-backfill provenance. That method
+    // is reserved for the locked migration UPDATE of pre-existing history.
+    await expect(
+      withGoTenantContext((client) =>
+        client.query(
+          `INSERT INTO settlement_go_events
+            (tenant_id, decision_id, sequence, event_type, actor_person_id,
+             actor_role, payload, previous_hash, event_hash,
+             event_attestation_method, event_attestation_hmac)
+           VALUES ($1,$2,5,'REVOKED',$3,'ADMIN',
+                   '{"reason":"forged backfill source","version":5}'::jsonb,$4,
+                   repeat('0',64),'MIGRATION_BACKFILL_V1',repeat('0',64))`,
+          [DEMO_TENANT_ID, requested.id, revoker.id, events[3]!.eventHash],
+        ),
+      ),
+    ).rejects.toThrow(/SETTLEMENT_GO_EVENT_BACKFILL_INSERT_FORBIDDEN/);
 
     let executionEntered!: () => void;
     let releaseExecution!: () => void;

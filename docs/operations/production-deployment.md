@@ -24,6 +24,9 @@
 | `AUTH_MODE=oidc` | ✅ | 生产禁用 dev 头认证 |
 | `OIDC_ISSUER` / `OIDC_AUDIENCE` / `OIDC_JWKS_URL` | ✅(oidc) | JWT 校验；audience 必须与 IdP 签发的 API access token `aud` 一致，缺失时 API 拒绝启动 |
 | `OIDC_TENANT_SCOPE_CLAIM` | 可选 | 多租户服务主体的签名租户清单 claim 名；默认 `tenant_ids`；多租户 Worker 未授权租户切换 403 |
+| `EQUITY_ARTIFACTS_ROOT` | ✅ (production) | 只读 Vault sidecar mount 的绝对路径，必须包含 `equity/` 命名空间；API 不应对该挂载有写权限 |
+| `MAX_EQUITY_ARTIFACT_BYTES` | 可选 | 股权登记文件最大字节数；默认 20 MiB，最大 100 MiB |
+| `EQUITY_ARTIFACT_ATTESTATION_KEY` | ✅ (production) | 32 字节高熵密钥的 64 位 hex；同一密钥由 Secret Manager 注入 API 和一次性 migrator。DB keyring 仅迁移/DBA 角色可访问，`anari_app` 不可访问；当前单活动密钥，禁止直接替换或自动轮换 |
 | `LOG_LEVEL=info` | 建议 | 请求日志 |
 | `RATE_LIMIT_PER_MINUTE` | 建议 | 单副本限流;多副本在网关层做共享限流 |
 | `REQUIRE_APPROVAL_FOR` | 按治理 | 强制审批的动作清单 |
@@ -32,7 +35,8 @@
 | `WEBHOOK_SECRET_<SOURCE>` / `WEBHOOK_SCHEME_<SOURCE>` | 按集成 | webhook 验签 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | 可选 | OTLP 追踪导出 |
 | worker:`WORKER_TOKEN` 或 `OIDC_TOKEN_URL`+`OIDC_CLIENT_ID`+`OIDC_CLIENT_SECRET` | ✅ | 单租户模式下 token 的 `tenant_id` 必须匹配 `TENANT_ID`; `WORKER_MULTI_TENANT=1` 时还必须是白名单服务主体，并在签名的 `tenant_ids` 中列出所有需要访问的租户 |
-| api:`SERVICE_PRINCIPAL_CLIENT_IDS` | 推荐 | 逗号分隔的 OAuth client id（azp）白名单：这些机器身份可在审计中以"代办"记录 body actor；只有这些服务主体可使用 IdP 签名的 `tenant_ids` 清单切换租户，超出清单一律 403。**未列出的无 person 令牌无法代办任何 actor 写入或切换租户（fail-closed）** |
+| api:`SERVICE_PRINCIPAL_CLIENT_IDS` | 机器身份写入/多租户 Worker 时必填 | 逗号分隔的 OAuth client id（azp）白名单；只允许列入的机器身份执行对应服务端代办/多租户操作，其他无 person 令牌 fail-closed |
+| `EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON` | 启用付费 OPTION 行权时必填 | 精确的 `sourceSystem -> [azp client IDs]` JSON 映射；每个 ID 必须同时在 `SERVICE_PRINCIPAL_CLIENT_IDS` 中。缺失映射、来源不匹配或 human token 均拒绝创建 linked payment fact |
 
 ### PostgreSQL connection budget
 
@@ -91,6 +95,7 @@ Worker 直接执行 `./node_modules/.bin/tsx apps/worker/src/index.ts`。
 # 前置:由 DBA/secret manager 预建 anari_app 强密码角色；seed 仅验证 least-privilege
 # 属性、无角色成员关系且无 role/database/server-level app.platform_admin/app.tenant_id 默认值；有效 current_setting() 必须为空。
 # 发现角色缺失或不安全配置时 seed fail-closed；开发默认口令开关不得用于生产。
+EQUITY_ARTIFACT_ATTESTATION_KEY="${EQUITY_ARTIFACT_ATTESTATION_KEY:?inject 32-byte hex key from secret manager}" \
 NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
   npm run db:migrate && \
 NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
@@ -100,11 +105,18 @@ NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migra
 APPROVED_BY=<person-uuid> npm run seed:packs
 
 # 3) 启动 API 与 worker
+# Paid OPTION exercise is fail-closed unless both source variables are configured.
+# Only populate the mapping after a real bank-statement connector is staged and reconciled.
 docker run -d --name anari-api \
   -e NODE_ENV=production -e STORE=postgres \
   -e DATABASE_URL=... -e AUTH_MODE=oidc \
   -e OIDC_ISSUER=... -e OIDC_JWKS_URL=... -e OIDC_AUDIENCE=... \
-  -e SERVICE_PRINCIPAL_CLIENT_IDS=anari-worker \
+  -e SERVICE_PRINCIPAL_CLIENT_IDS="${SERVICE_PRINCIPAL_CLIENT_IDS:?inject exact approved machine azp IDs}" \
+  -e EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON="${EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON:-}" \
+  -e EQUITY_ARTIFACTS_ROOT=/run/vault/equity-artifacts \
+  -e MAX_EQUITY_ARTIFACT_BYTES=20971520 \
+  -e EQUITY_ARTIFACT_ATTESTATION_KEY=... \
+  -v <approved-vault-sidecar-mount>:/run/vault/equity-artifacts:ro \
   -e LOG_LEVEL=info -e RATE_LIMIT_PER_MINUTE=600 \
   -p 3000:3000 <image>
 docker run -d --name anari-worker \
@@ -192,9 +204,15 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 - [ ] `anari_app` 已由 DBA 以 secret manager 强密码预建，`NOSUPERUSER NOBYPASSRLS`、无角色成员关系、无 role/database/server-level 持久 RLS GUC，且有效 `current_setting()` 为空；生产 seed 的 `NODE_ENV=production` 已设置且 `ALLOW_DEV_APP_ROLE_BOOTSTRAP` 未开启;
 - [ ] API/Worker 使用 app-role `DATABASE_URL`; migrator-only `MIGRATOR_DATABASE_URL` 未注入运行时容器;
 - [ ] 启用多租户 Worker 时，服务主体 azp 已列入白名单且签名 `tenant_ids` 完整覆盖目标租户；未授权租户切换返回 403;
-- [ ] 迁移已应用,`schema_migrations` 无失败记录;
+- [ ] 执行 migration 135–140 前，使用全租户可见的授权只读角色运行 `equity-exercise-migration-preflight.sql`，归档汇总/明细结果并先解决所有 legacy SETTLED、活动 RSU/SAR、法人或科目冲突；先完成备份和恢复验证;
+- [ ] 迁移 135–142 已通过 `npm run db:migrate` 应用,`schema_migrations` checksum 一致；migration 138 keyring 已由 DBA/migrator 安全 provision，API 与迁移任务使用同一 Secret Manager 密钥，`anari_app` 无权读取 keyring；migration 140 验证 API 对 sourceSystem/OIDC azp 绑定签发的付款来源 HMAC，142 执行前 migrator 会锁定并复核 keyring，再锁定 D-07 决策/事件表，重算历史 SHA-256 链并校验事件角色、请求快照和最终状态，校验失败即阻止补签；历史事件标记为 `MIGRATION_BACKFILL_V1`，新 API 事件标记为 `API_HMAC_V1`，采用不同 HMAC 协议域；数据库新 INSERT 只接受 `API_HMAC_V1`，迁移来源只可由锁定的 migrator UPDATE 写入；禁止在切换窗口轮换 key，也禁止绕过 migrator 手工应用 142；D-07 事件写接口需排空旧版未签名 API，确认新版本已全量接管后再恢复写入;
+- [ ] 股权登记 Vault sidecar 在生产只读挂载下完成真实文件验收：实际字节 SHA-256、大小限制、租户/行权路径隔离、对象版本指纹均符合预期；不能以 CI 临时文件代替生产验收;
+- [ ] 启用付费 OPTION 行权前，真实银行流水/收款 Provider 已按 `sourceSystem` 绑定独立 OIDC `azp`，并完成银行流水、VALID/POSTED FinancialFact 与 migration 136 平衡 GL journal 的逐笔对账；未完成时不得配置为可用来源或打开 Settlement GO;
+- [ ] 注意：当前 `ANARI_BAOXIAO` Finance connector 是报销/费用事实来源，输出 `qualityStatus=UNVERIFIED`，不是银行到账证明；不能仅通过将它加入 `EQUITY_PAYMENT_SOURCE_CLIENT_IDS_JSON` 来启用行权付款;
 - [ ] 审计耐久性配置就绪(`GET /audit-events/durability`,WORM/镜像/TSA);
 - [ ] 备份计划与恢复演练完成(见 backup-restore.md);
 - [ ] 网关限流、TLS、安全头(产品已内置 CSP/nosniff/frame denial);
 - [ ] 告警接通,`/metrics` 被采集;
 - [ ] 法务门禁材料(民主程序、告知签收、DPIA)按 PRD LG-01..10 落档。
+
+> 股权行权的 135–140 迁移是证据链升级，不是单纯 schema 扩列：135 拒绝无法证明的历史 SETTLED/非 OPTION 行权；136 固化付款事实与平衡 GL journal 的关系；137 将旧的调用方自报摘要证据标为不可结算；138 以受保护 keyring 和数据库 HMAC trigger 约束交付证据直写；139 将 Vault artifactRef 绑定租户和具体行权；140 对已验证 OIDC sourceSystem/azp 的付款来源声明执行数据库 HMAC 验证；141 将 D-07 决策版本、审批人、事件载荷和前序哈希绑定，并要求每次决策写入在同一事务提交对应事件；142 为每条 D-07 事件增加数据库 HMAC 验证，复用 migration 138 的 DBA keyring 并采用独立协议域，阻止 app-role 直接伪造审批事件。不要通过关闭 trigger、手工补 keyring 或伪造 VALID/POSTED 来源绕过任何门禁。

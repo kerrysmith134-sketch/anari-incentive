@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T19:10:01.924Z",
+  "generatedAt": "2026-12-05T07:41:31.789Z",
   "migrations": [
     {
       "file": "001_core_schema.sql",
@@ -670,6 +670,46 @@
       "file": "134_notification_read_receipts.sql",
       "bytes": 1078,
       "sha256": "fb8da9ba99d371d5a8630ba9a8117edfc8474119b32c0b12cf692bc82c2755dd"
+    },
+    {
+      "file": "135_equity_exercise_evidence.sql",
+      "bytes": 17372,
+      "sha256": "0914d15f94fdd0e9b9626a06c6dee7787f848d358fc6430cf43fdcff9ad0b11e"
+    },
+    {
+      "file": "136_equity_exercise_gl_journal_evidence.sql",
+      "bytes": 11309,
+      "sha256": "2fd93d40105923cf97cc518f0c620f16bb8412ae62e355de1364e4e3ee5bdf79"
+    },
+    {
+      "file": "137_equity_artifact_content_verification.sql",
+      "bytes": 2817,
+      "sha256": "40ee954b5a6b06f5be2f2d3aeb1b61f65c80719ab688055ea653918cef99ba5f"
+    },
+    {
+      "file": "138_equity_artifact_attestation_guard.sql",
+      "bytes": 3904,
+      "sha256": "442f5ccf70cc33049eb0612b40bcaea8698d1163b7a58088daebec1435ecef6c"
+    },
+    {
+      "file": "139_equity_artifact_tenant_scope.sql",
+      "bytes": 1071,
+      "sha256": "1b55bdf395d94ffd3f1504531d9ac312eaa642796b3fec82cedb65974a5495c8"
+    },
+    {
+      "file": "140_equity_payment_source_attestation.sql",
+      "bytes": 4684,
+      "sha256": "983a7110dfa72439fe8bf8fceb029494522c26b42c5609b79e82a09c60fefdd6"
+    },
+    {
+      "file": "141_settlement_go_transition_event_guard.sql",
+      "bytes": 8322,
+      "sha256": "4b0e9c48df1678f4ea438bd08533a1f27fa18d5bff44526e921cf3bb08f74f5a"
+    },
+    {
+      "file": "142_settlement_go_event_hmac_attestation.sql",
+      "bytes": 6510,
+      "sha256": "d0fb17c22d98099ee01f98a8531864a9a40b3d54e8a810b81363ee66266a8473"
     }
   ]
 }

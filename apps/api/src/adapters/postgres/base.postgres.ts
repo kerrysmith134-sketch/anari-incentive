@@ -1387,6 +1387,7 @@ export class PgPlatformStoreBase {
       sourceVersion: row.source_version ?? undefined,
       reversalOf: row.reversal_of ?? undefined,
       reopeningRef: row.reopening_ref ?? undefined,
+      equityExerciseId: row.equity_exercise_id ?? undefined,
     };
   }
 
@@ -1785,6 +1786,7 @@ export class PgPlatformStoreBase {
       approvedBy: row.approved_by ?? undefined,
       approvedAt: iso(row.approved_at),
       settledAt: iso(row.settled_at),
+      settledBy: row.settled_by ?? undefined,
       createdAt: iso(row.created_at) ?? new Date().toISOString(),
       updatedAt: iso(row.updated_at) ?? new Date().toISOString(),
       version: Number(row.version),

@@ -4,6 +4,8 @@ RUN_SUFFIX="$(date +%s)-$RANDOM-$RANDOM"
 CONTAINER="${CONTAINER:-anari-incentive-pg-test-$RUN_SUFFIX}"
 PORT="${PORT:-$((55000 + RANDOM % 1000))}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Disposable CI-only HMAC key; production keys are provisioned from the secret manager.
+export EQUITY_ARTIFACT_ATTESTATION_KEY="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 source "$ROOT/scripts/docker-container-ownership.sh"
 
 cleanup() { drill_cleanup_owned_containers; }

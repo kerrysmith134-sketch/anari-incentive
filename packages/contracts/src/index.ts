@@ -1131,6 +1131,7 @@ export const createFinancialFactSchema = z
       .optional(),
     fxSnapshot: fxSnapshotSchema.optional(),
     sourceVersion: z.string().min(1).max(256).optional(),
+    equityExerciseId: uuidSchema.optional(),
     reversalOf: z.string().min(1).optional(),
     reopeningRef: z.string().min(1).optional(),
     /** 财务子账语义（迁移 111，全部可选，兼容既有调用方）。 */
@@ -1145,6 +1146,21 @@ export const createFinancialFactSchema = z
     taxAmount: subledgerDecimal.optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.equityExerciseId && (
+      value.recognitionStatus !== "POSTED" ||
+      value.qualityStatus !== "VALID" ||
+      value.instrumentType !== "PAYMENT" ||
+      value.documentType !== "PAYMENT" ||
+      !value.documentId ||
+      !value.contractRef ||
+      Number(value.amount) <= 0
+    )) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["equityExerciseId"],
+        message: "equityExerciseId requires a VALID POSTED PAYMENT with positive amount, documentId and contractRef",
+      });
+    }
     if (value.recognitionStatus !== "POSTED") return;
     for (const field of [
       "legalEntityId",
@@ -2228,6 +2244,26 @@ export const approveEquityExerciseSchema = z.object({
 });
 export type ApproveEquityExerciseBody = z.infer<
   typeof approveEquityExerciseSchema
+>;
+
+export const createEquityExerciseDeliveryEvidenceSchema = z.object({
+  units: decimal,
+  registrySystem: z.string().trim().min(1).max(128),
+  registryReference: z.string().trim().min(1).max(256),
+  artifactRef: z.string().trim().min(1).max(1024),
+  artifactSha256: z.string().regex(/^[a-f0-9]{64}$/i),
+  issuedAt: z.string().datetime(),
+  verifiedBy: uuidSchema,
+});
+export type CreateEquityExerciseDeliveryEvidenceBody = z.infer<
+  typeof createEquityExerciseDeliveryEvidenceSchema
+>;
+
+export const settleEquityExerciseSchema = z.object({
+  settledBy: uuidSchema,
+});
+export type SettleEquityExerciseBody = z.infer<
+  typeof settleEquityExerciseSchema
 >;
 
 export const createBountySchema = z.object({
@@ -3842,6 +3878,10 @@ export const requestSchemaRegistry = {
   CreateDsar: createDsarSchema,
   CreateEmploymentContract: createEmploymentContractSchema,
   CreateEquityGrant: createEquityGrantSchema,
+  CreateEquityExercise: createEquityExerciseSchema,
+  ApproveEquityExercise: approveEquityExerciseSchema,
+  CreateEquityExerciseDeliveryEvidence: createEquityExerciseDeliveryEvidenceSchema,
+  SettleEquityExercise: settleEquityExerciseSchema,
   CreateEvidence: createEvidenceSchema,
   CreateFinancialFact: createFinancialFactSchema,
   CreateFinancialInvoice: createFinancialInvoiceSchema,
