@@ -128,27 +128,37 @@ async function assertAppRole(): Promise<void> {
 async function ensureRuntimeRolePrivileges(): Promise<void> {
   const client = await pool.connect();
   try {
-    await client.query("GRANT USAGE ON SCHEMA public TO anari_app");
-    await client.query(
-      "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anari_app",
-    );
-    await client.query(
-      "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO anari_app",
-    );
-    await client.query(
-      "REVOKE ALL ON TABLE public.schema_migrations FROM anari_app",
-    );
+    await client.query("BEGIN");
+    try {
+      // The migrator applies grants after the latest RLS migrations, as one
+      // atomic ACL change so anari_app never observes the keyring grant.
+      await client.query("REVOKE CREATE ON SCHEMA public FROM PUBLIC");
+      await client.query("GRANT USAGE ON SCHEMA public TO anari_app");
+      await client.query(
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anari_app",
+      );
+      await client.query(
+        "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO anari_app",
+      );
+      await client.query(
+        "REVOKE ALL ON TABLE public.schema_migrations FROM anari_app",
+      );
 
-    const { rows } = await client.query<{ present: boolean }>(
-      "SELECT to_regclass('public.equity_artifact_attestation_keyring') IS NOT NULL AS present",
-    );
-    if (rows[0]?.present === true) {
-      await client.query(
-        "REVOKE ALL ON TABLE public.equity_artifact_attestation_keyring FROM PUBLIC",
+      const { rows } = await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.equity_artifact_attestation_keyring') IS NOT NULL AS present",
       );
-      await client.query(
-        "REVOKE ALL ON TABLE public.equity_artifact_attestation_keyring FROM anari_app",
-      );
+      if (rows[0]?.present === true) {
+        await client.query(
+          "REVOKE ALL ON TABLE public.equity_artifact_attestation_keyring FROM PUBLIC",
+        );
+        await client.query(
+          "REVOKE ALL ON TABLE public.equity_artifact_attestation_keyring FROM anari_app",
+        );
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
     }
   } finally {
     client.release();
