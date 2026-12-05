@@ -7,7 +7,7 @@
 
 ## 1. 前置条件
 
-- PostgreSQL 16(或兼容版本),已创建数据库；**必须在运行 seed runner 前**通过 DBA/secret manager 预建 `anari_app`，使用高熵独立密码，并设置 `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，且不得加入其他 PostgreSQL 角色。SQL seed 不创建应用角色。本地 Demo 数据只允许 `NODE_ENV=development` + `SEED_MODE=demo`；生产/Staging 必须使用 `NODE_ENV=production` + `SEED_MODE=verify-only`，后者只核验 DBA 预置角色、**不执行任何 seed SQL**。生产模式缺少显式 `SEED_MODE`、角色缺失或角色不安全均立即失败；还必须确保 role/database/server 级没有 `app.platform_admin` 或 `app.tenant_id` 持久默认值，且迁移连接的有效 `current_setting()` 为空。
+- PostgreSQL 16(或兼容版本),已创建数据库；**必须在运行 seed runner 前**通过 DBA/secret manager 预建 `anari_app`，使用高熵独立密码，并设置 `LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，且不得加入其他 PostgreSQL 角色。SQL seed 不创建应用角色。本地 Demo 数据只允许 `NODE_ENV=development` + `SEED_MODE=demo`；生产/Staging 必须使用 `NODE_ENV=production` + `SEED_MODE=verify-only`，后者核验 DBA 预置角色、刷新当前业务表/序列的运行时 ACL，并明确撤销 `schema_migrations` 与股权 HMAC keyring 权限；**不执行任何 Demo/业务 seed SQL**。每次迁移批次完成后都应重新执行，以覆盖本次新建的业务表。生产模式缺少显式 `SEED_MODE`、角色缺失或角色不安全均立即失败；还必须确保 role/database/server 级没有 `app.platform_admin` 或 `app.tenant_id` 持久默认值，且迁移连接的有效 `current_setting()` 为空。
 - OIDC 提供方(IdP):签发包含 `tenant_id` claim 的 JWT,暴露 JWKS 端点;
 - 多租户 Worker 还必须签发由同一 IdP 签名的 `tenant_ids` 数组 claim; API 仅对 `SERVICE_PRINCIPAL_CLIENT_IDS` 白名单中的无 person 服务主体接受该租户清单。
 - 容器运行时(推荐)或 Node.js 22+;
@@ -18,7 +18,7 @@
 | 变量 | 必填 | 说明 |
 |---|---|---|
 | `NODE_ENV=production` | ✅ | 触发启动安全校验(见 §3) |
-| `SEED_MODE=verify-only` | seed runner 必填 | 生产/Staging 只核验 `anari_app` 最小权限，不执行 Demo seed SQL；`SEED_MODE=demo` 仅允许本地 `NODE_ENV=development` |
+| `SEED_MODE=verify-only` | seed runner 必填 | 生产/Staging 核验 `anari_app` 最小权限并刷新当前业务表 ACL，不执行 Demo seed SQL；`SEED_MODE=demo` 仅允许本地 `NODE_ENV=development` |
 | `STORE=postgres` | ✅ | 生产禁用内存 store |
 | `DATABASE_URL` | ✅ | API/Worker 运行时连接串(使用 secret manager 中的 `anari_app` 强密码,非 superuser) |
 | `MIGRATOR_DATABASE_URL` | 迁移/seed 任务必填 | 一次性迁移任务使用的独立 DDL/migration 角色连接串；不得注入 API/Worker 运行时容器 |
@@ -91,7 +91,7 @@ Worker 直接执行 `./node_modules/.bin/tsx apps/worker/src/index.ts`。
 # checksum 跟踪幂等;已应用文件被修改会失败。
 # 前置:由 DBA/secret manager 预建 anari_app 强密码角色；seed 仅验证 least-privilege
 # 属性、无角色成员关系且无 role/database/server-level app.platform_admin/app.tenant_id 默认值；有效 current_setting() 必须为空。
-# 发现角色缺失或不安全配置时 seed fail-closed；生产 verify-only 不执行任何 db/seed/*.sql。
+# 发现角色缺失或不安全配置时 seed fail-closed；生产 verify-only 只刷新当前 runtime ACL，不执行 db/seed/*.sql，也不设置宽泛的未来对象默认授权。
 NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
   npm run db:migrate && \
 SEED_MODE=verify-only NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:?inject one-time migrator connection}" \
@@ -99,7 +99,7 @@ SEED_MODE=verify-only NODE_ENV=production DATABASE_URL="${MIGRATOR_DATABASE_URL:
 
 # 仅本地开发数据库可执行固定 ID 的 Demo fixtures：
 # SEED_MODE=demo NODE_ENV=development DATABASE_URL="$DATABASE_URL" npm run db:seed
-# 两个 Demo SQL 文件也要求 runner 在同一数据库会话显式设置 app.seed_mode=demo；
+# verify-only 会授予当前业务表/序列 DML 权限，撤销 schema_migrations 与股权 HMAC keyring 权限；
 # 直接通过 psql 执行而未显式设置该值会被拒绝。生产租户/法人/政策数据应通过
 # 受审批、租户范围约束的正式配置流程建立，不得复制 Demo seed。
 
@@ -194,7 +194,7 @@ worker 在 3100 端口提供相同的 `/health`、`/ready`。
 
 ## 8. 上线前核对清单
 
-- [ ] `NODE_ENV=production` 且无覆盖标志；执行 seed runner 时显式 `SEED_MODE=verify-only`，确认无 Demo SQL 被执行;
+- [ ] `NODE_ENV=production` 且无覆盖标志；执行 seed runner 时显式 `SEED_MODE=verify-only`，确认仅刷新当前业务 ACL、无 Demo SQL 执行且 `schema_migrations` / keyring 对 `anari_app` 不可访问;
 - [ ] OIDC issuer/audience/JWKS 与 IdP 一致,token 含 `tenant_id`;
 - [ ] `anari_app` 已由 DBA 以 secret manager 强密码预建，`NOSUPERUSER NOBYPASSRLS`、无角色成员关系、无 role/database/server-level 持久 RLS GUC，且有效 `current_setting()` 为空；生产 seed 的 `NODE_ENV=production` 已设置且 `ALLOW_DEV_APP_ROLE_BOOTSTRAP` 未开启;
 - [ ] API/Worker 使用 app-role `DATABASE_URL`; migrator-only `MIGRATOR_DATABASE_URL` 未注入运行时容器;
