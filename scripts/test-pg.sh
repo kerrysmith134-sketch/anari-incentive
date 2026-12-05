@@ -101,7 +101,7 @@ docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c 
   "CREATE ROLE anari_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'anari_app'"
 docker exec "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 -c \
   "ALTER DATABASE anari_incentive SET app.platform_admin = 'on'"
-if NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-db-guc-rejection.log" 2>&1; then
+if SEED_MODE=verify-only NODE_ENV=production DATABASE_URL="$MIGRATION_URL" npm run db:seed >"$ROOT/.seed-db-guc-rejection.log" 2>&1; then
   echo "seed unexpectedly accepted a database-level RLS elevation default" >&2
   cat "$ROOT/.seed-db-guc-rejection.log" >&2
   rm -f "$ROOT/.seed-db-guc-rejection.log"
@@ -114,6 +114,21 @@ if ! grep -q "persistent app.platform_admin/app.tenant_id defaults" "$ROOT/.seed
   exit 1
 fi
 rm -f "$ROOT/.seed-db-guc-rejection.log"
+# Direct execution of demo SQL must also fail without the session opt-in.
+if docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
+  < "$ROOT/db/seed/001_demo.sql" >"$ROOT/.seed-sql-opt-in-rejection.log" 2>&1; then
+  echo "direct demo SQL unexpectedly ran without app.seed_mode=demo" >&2
+  cat "$ROOT/.seed-sql-opt-in-rejection.log" >&2
+  rm -f "$ROOT/.seed-sql-opt-in-rejection.log"
+  exit 1
+fi
+if ! grep -q "DEMO_SEED_REQUIRES_EXPLICIT_APP_SEED_MODE" "$ROOT/.seed-sql-opt-in-rejection.log"; then
+  echo "direct demo SQL failed without opt-in for an unexpected reason" >&2
+  cat "$ROOT/.seed-sql-opt-in-rejection.log" >&2
+  rm -f "$ROOT/.seed-sql-opt-in-rejection.log"
+  exit 1
+fi
+rm -f "$ROOT/.seed-sql-opt-in-rejection.log"
 if { printf "SET app.seed_mode = 'demo';\\n"; cat "$ROOT/db/seed/001_demo.sql"; } | \
   docker exec -i "$CONTAINER" psql -U anari -d anari_incentive -v ON_ERROR_STOP=1 \
   >"$ROOT/.seed-sql-db-guc-rejection.log" 2>&1; then
