@@ -1,3 +1,13 @@
+-- These files contain fixed-ID demo tenants/policies and require an explicit
+-- session opt-in set only by scripts/seed.ts in SEED_MODE=demo development mode.
+DO $demo_seed_guard$
+BEGIN
+  IF current_setting('app.seed_mode', true) IS DISTINCT FROM 'demo' THEN
+    RAISE EXCEPTION 'DEMO_SEED_REQUIRES_EXPLICIT_APP_SEED_MODE';
+  END IF;
+END
+$demo_seed_guard$;
+
 -- P0-04: the seven PRD success metrics as versioned metric definitions.
 -- Idempotent: only seeds when the tenant has no metric definitions.
 INSERT INTO metric_definitions
